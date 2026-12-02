@@ -26,6 +26,13 @@ internal object DiffyPluginIcons {
         iconClass = DiffyPluginIcons::class.java
     )
 
+    /** The Review with AI glyph: a magnifying glass with a sparkle. It is drawn for this plugin and is not copied from JetBrains icons. */
+    val reviewWithAi: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/reviewWithAi.svg",
+        newUiPath = "icons/reviewWithAi.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
     /**
      * The "local branch is behind Bitbucket" glyph of the red bar: a local branch (grey) and a red arrow that points
      * down onto a bar. It is drawn for this plugin and is not copied from the JetBrains icons.

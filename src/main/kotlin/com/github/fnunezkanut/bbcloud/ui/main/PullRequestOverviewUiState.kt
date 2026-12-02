@@ -30,7 +30,9 @@ data class DescriptionSectionState(
     /** True while the inline description editor is open. */
     val isEditing: Boolean = false,
     /** True when the PR is Open, the details are loaded, and the JetBrains Air plugin is available. */
-    val isExplainWithAiVisible: Boolean = false
+    val isExplainWithAiVisible: Boolean = false,
+    /** Same condition as [isExplainWithAiVisible], for the "Review this PR with AI" button. */
+    val isReviewWithAiVisible: Boolean = false
 )
 
 /** The status affordance shown on the right of a collapsible section header. */

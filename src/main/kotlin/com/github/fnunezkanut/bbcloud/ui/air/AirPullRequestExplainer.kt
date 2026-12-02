@@ -1,8 +1,8 @@
 package com.github.fnunezkanut.bbcloud.ui.air
 
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.ui.main.AiPullRequestRequest
 import com.github.fnunezkanut.bbcloud.ui.main.AirExplainPullRequestPrompt
-import com.github.fnunezkanut.bbcloud.ui.main.ExplainPullRequestRequest
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.diagnostic.logger
@@ -15,7 +15,7 @@ internal object AirPullRequestExplainer {
     private val LOG = logger<AirPullRequestExplainer>()
 
     /** Call it on the EDT from the button click. */
-    fun explain(project: Project?, request: ExplainPullRequestRequest) {
+    fun explain(project: Project?, request: AiPullRequestRequest) {
         if (project == null) {
             LOG.info("Explain this PR with AI ignored for pull request #${request.pullRequestId}: no project")
             return

@@ -256,7 +256,7 @@ class PullRequestOverviewViewModelTest {
         @Test
         fun `onExplainWithAi - should pass the summary fields and the raw description`() {
             // GIVEN
-            val requests = mutableListOf<ExplainPullRequestRequest>()
+            val requests = mutableListOf<AiPullRequestRequest>()
             val viewModel = createViewModel(isAirAvailable = { true }, onExplainWithAi = { request -> requests += request })
             val scope = CoroutineScope(SupervisorJob())
 
@@ -267,7 +267,7 @@ class PullRequestOverviewViewModelTest {
                 viewModel.onExplainWithAi()
 
                 // THEN
-                requests.single() shouldBe ExplainPullRequestRequest(
+                requests.single() shouldBe AiPullRequestRequest(
                     pullRequestId = 273,
                     title = "Test pull request",
                     webUrl = "https://bitbucket.org/workspace/repository/pull-requests/273",
@@ -315,6 +315,193 @@ class PullRequestOverviewViewModelTest {
                 // WHEN
                 now = now.plus(2.seconds)
                 viewModel.onExplainWithAi()
+
+                // THEN
+                calls shouldBe 2
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Nested
+    inner class ReviewWithAi {
+        @Test
+        fun `showReviewers - should show the button for an open pull request when Air is available`() {
+            // GIVEN
+            val viewModel = createViewModel(isAirAvailable = { true })
+            val scope = CoroutineScope(SupervisorJob())
+
+            try {
+                // WHEN
+                viewModel.showReviewers(details = pullRequestDetails(description = "d"), coroutineScope = scope)
+
+                // THEN
+                viewModel.state.value.description.isReviewWithAiVisible shouldBe true
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `showReviewers - should hide the button for a merged or declined pull request`() {
+            // GIVEN
+            val viewModel = createViewModel(isAirAvailable = { true })
+            val scope = CoroutineScope(SupervisorJob())
+
+            try {
+                // WHEN / THEN
+                for (closed in listOf(PullRequestState.Merged, PullRequestState.Declined)) {
+                    viewModel.showReviewers(details = pullRequestDetails(description = "d", state = closed), coroutineScope = scope)
+                    viewModel.state.value.description.isReviewWithAiVisible shouldBe false
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `showReviewers - should hide the button when Air is not available`() {
+            // GIVEN
+            val viewModel = createViewModel(isAirAvailable = { false })
+            val scope = CoroutineScope(SupervisorJob())
+
+            try {
+                // WHEN
+                viewModel.showReviewers(details = pullRequestDetails(description = "d"), coroutineScope = scope)
+
+                // THEN
+                viewModel.state.value.description.isReviewWithAiVisible shouldBe false
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `reset - should hide the button`() {
+            // GIVEN
+            val viewModel = createViewModel(isAirAvailable = { true })
+            val scope = CoroutineScope(SupervisorJob())
+
+            try {
+                viewModel.showReviewers(details = pullRequestDetails(description = "d"), coroutineScope = scope)
+
+                // WHEN
+                viewModel.reset()
+
+                // THEN
+                viewModel.state.value.description.isReviewWithAiVisible shouldBe false
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `onReviewWithAi - should pass the summary fields and the raw description`() {
+            // GIVEN
+            val requests = mutableListOf<AiPullRequestRequest>()
+            val viewModel = createViewModel(isAirAvailable = { true }, onReviewWithAi = { request -> requests += request })
+            val scope = CoroutineScope(SupervisorJob())
+
+            try {
+                viewModel.showReviewers(details = pullRequestDetails(description = "## Raw"), coroutineScope = scope)
+
+                // WHEN
+                viewModel.onReviewWithAi()
+
+                // THEN
+                requests.single() shouldBe AiPullRequestRequest(
+                    pullRequestId = 273,
+                    title = "Test pull request",
+                    webUrl = "https://bitbucket.org/workspace/repository/pull-requests/273",
+                    sourceBranch = "feature",
+                    destinationBranch = "main",
+                    description = "## Raw"
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `onReviewWithAi - should not call the callback before the details load`() {
+            // GIVEN
+            var calls = 0
+            val viewModel = createViewModel(onReviewWithAi = { calls++ })
+
+            // WHEN
+            viewModel.onReviewWithAi()
+
+            // THEN
+            calls shouldBe 0
+        }
+
+        @Test
+        fun `onReviewWithAi - should ignore a repeated click within two seconds`() {
+            // GIVEN
+            var calls = 0
+            var now = Instant.parse("2026-11-10T10:00:00Z")
+            val viewModel = createViewModel(isAirAvailable = { true }, onReviewWithAi = { calls++ }, clock = { now })
+            val scope = CoroutineScope(SupervisorJob())
+
+            try {
+                viewModel.showReviewers(details = pullRequestDetails(description = "d"), coroutineScope = scope)
+
+                // WHEN
+                viewModel.onReviewWithAi()
+                now = now.plus(1.seconds)
+                viewModel.onReviewWithAi()
+
+                // THEN
+                calls shouldBe 1
+
+                // WHEN
+                now = now.plus(2.seconds)
+                viewModel.onReviewWithAi()
+
+                // THEN
+                calls shouldBe 2
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `onReviewWithAi - should not be suppressed by a recent Explain click`() {
+            // GIVEN
+            var reviews = 0
+            val viewModel = createViewModel(isAirAvailable = { true }, onReviewWithAi = { reviews++ })
+            val scope = CoroutineScope(SupervisorJob())
+
+            try {
+                viewModel.showReviewers(details = pullRequestDetails(description = "d"), coroutineScope = scope)
+
+                // WHEN
+                viewModel.onExplainWithAi()
+                viewModel.onReviewWithAi()
+
+                // THEN
+                reviews shouldBe 1
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `reset - should forget the last Review click`() {
+            // GIVEN
+            var calls = 0
+            val viewModel = createViewModel(isAirAvailable = { true }, onReviewWithAi = { calls++ })
+            val scope = CoroutineScope(SupervisorJob())
+
+            try {
+                viewModel.showReviewers(details = pullRequestDetails(description = "d"), coroutineScope = scope)
+                viewModel.onReviewWithAi()
+
+                // WHEN
+                viewModel.reset()
+                viewModel.showReviewers(details = pullRequestDetails(description = "d"), coroutineScope = scope)
+                viewModel.onReviewWithAi()
 
                 // THEN
                 calls shouldBe 2
@@ -825,7 +1012,8 @@ class PullRequestOverviewViewModelTest {
     private fun createViewModel(
         workspace: String = "acme",
         isAirAvailable: () -> Boolean = { false },
-        onExplainWithAi: (ExplainPullRequestRequest) -> Unit = {},
+        onExplainWithAi: (AiPullRequestRequest) -> Unit = {},
+        onReviewWithAi: (AiPullRequestRequest) -> Unit = {},
         isRebaseAvailable: () -> Boolean = { false },
         onRebaseWithAi: () -> Unit = {},
         onRetryChecksRequested: () -> Unit = {},
@@ -839,6 +1027,7 @@ class PullRequestOverviewViewModelTest {
             openSearchPopup = {},
             isAirAvailable = isAirAvailable,
             onExplainWithAi = onExplainWithAi,
+            onReviewWithAi = onReviewWithAi,
             isRebaseAvailable = isRebaseAvailable,
             onRebaseWithAi = onRebaseWithAi,
             onRetryChecksRequested = onRetryChecksRequested,

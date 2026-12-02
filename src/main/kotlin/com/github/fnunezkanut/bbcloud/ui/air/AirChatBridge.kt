@@ -39,6 +39,7 @@ internal object AirChatBridge {
     private const val NEW_THREAD_ACTION_ID = "AgentThreads.MainToolbar.NewThread"
     private const val COMMENT_LABEL = "comment prompt"
     private const val EXPLAIN_LABEL = "explain prompt"
+    internal const val REVIEW_LABEL = "review prompt"
     internal const val REBASE_LABEL = "rebase prompt"
     private const val PROMPT_INPUT_CLASS_NAME = "com.intellij.air.frontend.prompt.AirPromptEditorTextField"
     private const val RETRY_ATTEMPTS = 10

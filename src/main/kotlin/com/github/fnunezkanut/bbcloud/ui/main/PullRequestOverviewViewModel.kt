@@ -39,7 +39,8 @@ class PullRequestOverviewViewModel(
     private val workspaceSlug: () -> String,
     private val openSearchPopup: (ReviewerSearchRequest) -> Unit,
     private val isAirAvailable: () -> Boolean = { false },
-    private val onExplainWithAi: (ExplainPullRequestRequest) -> Unit = {},
+    private val onExplainWithAi: (AiPullRequestRequest) -> Unit = {},
+    private val onReviewWithAi: (AiPullRequestRequest) -> Unit = {},
     private val isRebaseAvailable: () -> Boolean = { false },
     private val onRebaseWithAi: () -> Unit = {},
     private val onRetryChecksRequested: () -> Unit = {},
@@ -49,8 +50,9 @@ class PullRequestOverviewViewModel(
 
     private var displayedPullRequestId: Long? = null
     private var coroutineScope: CoroutineScope? = null
-    private var explainRequest: ExplainPullRequestRequest? = null
+    private var aiPromptRequest: AiPullRequestRequest? = null
     private var lastExplainClick: Pair<Long, Instant>? = null
+    private var lastReviewClick: Pair<Long, Instant>? = null
 
     // Checks backing data; the card is rendered again when the web URL or the Git request becomes known.
     private var checksResult: MergeChecksResult? = null
@@ -74,8 +76,9 @@ class PullRequestOverviewViewModel(
 
     fun reset() {
         displayedPullRequestId = null
-        explainRequest = null
+        aiPromptRequest = null
         lastExplainClick = null
+        lastReviewClick = null
         checksResult = null
         previousChecks = null
         gitStatus = GitRowStatus.NotLoaded
@@ -122,7 +125,7 @@ class PullRequestOverviewViewModel(
         renderTasks()
         renderDescription(details.description)
         renderTickets(title = details.summary.title, sourceBranch = details.summary.sourceBranch)
-        explainRequest = ExplainPullRequestRequest(
+        aiPromptRequest = AiPullRequestRequest(
             pullRequestId = details.summary.id,
             title = details.summary.title,
             webUrl = details.summary.webUrl,
@@ -130,10 +133,12 @@ class PullRequestOverviewViewModel(
             destinationBranch = details.summary.destinationBranch,
             description = details.description
         )
+        val aiVisible = editable && isAirAvailable()
         state.value = state.value.copy(
             description = state.value.description.copy(
                 isEditable = editable,
-                isExplainWithAiVisible = editable && isAirAvailable()
+                isExplainWithAiVisible = aiVisible,
+                isReviewWithAiVisible = aiVisible
             )
         )
         // The web URL behind the Open in Bitbucket links is known only now.
@@ -163,22 +168,43 @@ class PullRequestOverviewViewModel(
         state.value = state.value.copy(description = state.value.description.copy(isEditing = true))
     }
 
-    /** Hands the pull request to the Air explain flow. A repeated click within [EXPLAIN_DEBOUNCE] is ignored. */
+    /** Hands the pull request to the Air explain flow. A repeated click within [AI_PROMPT_DEBOUNCE] is ignored. */
     fun onExplainWithAi() {
-        val request = explainRequest
+        val request = aiPromptRequest
         if (request == null) {
             LOG.info("Explain this PR with AI ignored: pull request details not loaded")
             return
         }
         val now = clock()
-        val last = lastExplainClick
-        if (last != null && last.first == request.pullRequestId && now - last.second < EXPLAIN_DEBOUNCE) {
+        if (isRepeatedClick(last = lastExplainClick, pullRequestId = request.pullRequestId, now = now)) {
             LOG.info("Explain this PR with AI ignored for pull request #${request.pullRequestId}: repeated click")
             return
         }
         lastExplainClick = request.pullRequestId to now
         LOG.info("User clicked Explain this PR with AI for pull request #${request.pullRequestId}")
         onExplainWithAi(request)
+    }
+
+    /** Hands the pull request to the Air review flow. A repeated click within [AI_PROMPT_DEBOUNCE] is ignored. */
+    fun onReviewWithAi() {
+        val request = aiPromptRequest
+        if (request == null) {
+            LOG.info("Review this PR with AI ignored: pull request details not loaded")
+            return
+        }
+        val now = clock()
+        if (isRepeatedClick(last = lastReviewClick, pullRequestId = request.pullRequestId, now = now)) {
+            LOG.info("Review this PR with AI ignored for pull request #${request.pullRequestId}: repeated click")
+            return
+        }
+        lastReviewClick = request.pullRequestId to now
+        LOG.info("User clicked Review this PR with AI for pull request #${request.pullRequestId}")
+        onReviewWithAi(request)
+    }
+
+    /** True when [last] is a click on [pullRequestId] less than [AI_PROMPT_DEBOUNCE] before [now]. */
+    private fun isRepeatedClick(last: Pair<Long, Instant>?, pullRequestId: Long, now: Instant): Boolean {
+        return last != null && last.first == pullRequestId && now - last.second < AI_PROMPT_DEBOUNCE
     }
 
     fun onCancelDescriptionEdit() {
@@ -348,7 +374,7 @@ class PullRequestOverviewViewModel(
 
     private fun checkRowContext(): CheckRowContext {
         return CheckRowContext(
-            pullRequestWebUrl = explainRequest?.webUrl,
+            pullRequestWebUrl = aiPromptRequest?.webUrl,
             isRebaseAvailable = isRebaseAvailable(),
             gitStatus = gitStatus
         )
@@ -768,7 +794,7 @@ class PullRequestOverviewViewModel(
         private val LOG = logger<PullRequestOverviewViewModel>()
 
         private const val REVIEWER_AVATAR_SIZE = 20
-        private val EXPLAIN_DEBOUNCE = 2.seconds
+        private val AI_PROMPT_DEBOUNCE = 2.seconds
         private const val DETAILS_SEPARATOR = " \u00b7 "
 
         /** The platform shortcut of the collaboration comment editor; the Jewel composer wires the same key itself. */
