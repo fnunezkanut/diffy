@@ -29,4 +29,8 @@ object ActionButtonOutlines {
     fun green(): Color {
         return retrieveColor(key = "Green", default = Color(0xFF59A869))
     }
+
+    fun purple(): Color {
+        return retrieveColor(key = "Purple", default = Color(0xFF955AE0))
+    }
 }

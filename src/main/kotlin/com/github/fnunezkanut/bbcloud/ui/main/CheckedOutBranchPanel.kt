@@ -10,10 +10,12 @@ import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.settings.DiffySettings
 import com.github.fnunezkanut.bbcloud.ui.air.AirChatBridge
 import com.github.fnunezkanut.bbcloud.ui.air.AirPullRequestExplainer
+import com.github.fnunezkanut.bbcloud.ui.air.AirPullRequestReviewer
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.CoroutineScope
 import org.jetbrains.jewel.bridge.compose
@@ -68,6 +70,13 @@ class CheckedOutBranchPanel(
             AirPullRequestExplainer.explain(
                 project = attachedProject,
                 request = request
+            )
+        },
+        onReviewWithAi = { request ->
+            AirPullRequestReviewer.review(
+                project = attachedProject,
+                request = request,
+                comments = reviewPromptComments()
             )
         }
     )
@@ -129,6 +138,19 @@ class CheckedOutBranchPanel(
         // gets the same gap from the editor tab edges (decision A1).
         border = JBUI.Borders.empty(JBUI.scale(8))
         add(detailHost, BorderLayout.CENTER)
+    }
+
+    /** The threads the Activity timeline shows now, including optimistic changes, for the review prompt. */
+    private fun reviewPromptComments(): ReviewPromptComments {
+        val state = conversationViewModel.state.value
+        if (state.loadState != PullRequestConversationLoadState.Loaded) {
+            return ReviewPromptComments.Unavailable
+        }
+        return ReviewPromptCommentMapper.fromThreads(
+            threads = state.threads,
+            isTruncated = state.isTruncated,
+            toPlainText = { html -> StringUtil.stripHtml(html, " ").trim() }
+        )
     }
 
     private fun openReviewerSearchPopup(request: ReviewerSearchRequest) {

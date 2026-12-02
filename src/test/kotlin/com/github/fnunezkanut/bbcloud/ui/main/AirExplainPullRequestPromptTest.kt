@@ -17,8 +17,8 @@ class AirExplainPullRequestPromptTest {
         title: String = "Add cache",
         sourceBranch: String = "feature/abc",
         destinationBranch: String = "main"
-    ): ExplainPullRequestRequest {
-        return ExplainPullRequestRequest(
+    ): AiPullRequestRequest {
+        return AiPullRequestRequest(
             pullRequestId = 42,
             title = title,
             webUrl = "https://bitbucket.org/ws/repo/pull-requests/42",
@@ -28,7 +28,7 @@ class AirExplainPullRequestPromptTest {
         )
     }
 
-    private fun build(request: ExplainPullRequestRequest, path: String? = "/work/repo"): String {
+    private fun build(request: AiPullRequestRequest, path: String? = "/work/repo"): String {
         return AirExplainPullRequestPrompt.build(request = request, repositoryPath = path)
     }
 

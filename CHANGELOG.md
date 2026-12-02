@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## *1.18.0* - 2026-12-02
+* Added: a "Review this PR with AI" button to the left of Explain this PR with AI, shown when the JetBrains Air plugin is installed; it puts a prompt in a new Air chat that asks the agent to review the open pull request for bugs, security, performance, maintainability and testing problems, apply the target branch's codereview.md, skip points the unresolved PR comments already cover, and finish with a verdict
+* Changed: on a narrow PR page, the description buttons move to a second row under the title
+
 ## *1.17.0* - 2026-11-27
 * Changed: the Merge button and the Checks card use all of Bitbucket's mergeability checks (PR state, merge permission, conflicts, merge queue, branch restrictions and app checks). Merge stays disabled with a tooltip naming the blocking checks, such as "Blocked by: 1 of 2 approvals". Before, a failed check request left Merge enabled
 * Added: the Checks card shows merge conflicts as "Has conflicts", with Rebase with AI (in a PR work tree) and Open conflicts in browser links. The conflict check runs after the page loads. A queued pull request shows its queue, and a draining or suspended queue is named

@@ -157,7 +157,7 @@ class BitbucketMainBranchNameResolver(private val clock: () -> Instant = { Clock
 class PlatformUnsavedDocumentChecker : UnsavedDocumentChecker {
     override fun hasUnsavedDocumentUnder(root: Path): Boolean {
         val normalizedRoot = root.toAbsolutePath().normalize()
-        return ReadAction.compute<Boolean, RuntimeException> {
+        return ReadAction.computeBlocking<Boolean, RuntimeException> {
             val manager = FileDocumentManager.getInstance()
             manager.unsavedDocuments.any { document ->
                 val file = manager.getFile(document)

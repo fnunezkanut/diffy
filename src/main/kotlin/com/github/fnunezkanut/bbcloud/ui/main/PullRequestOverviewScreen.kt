@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
@@ -68,6 +69,8 @@ import kotlin.math.abs
 private val LOG = logger<PullRequestOverviewViewModel>()
 
 private val CARD_GAP = 8.dp
+private val TITLE_MIN_WIDTH = 200.dp
+private val ACTIONS_ROW_GAP = 4.dp
 private val LEFT_PANE_MIN_WIDTH = 320.dp
 private val RIGHT_PANE_MIN_WIDTH = 240.dp
 private const val SPLIT_PERSIST_DEBOUNCE_MILLIS = 400L
@@ -112,29 +115,13 @@ fun PullRequestOverviewScreen(
                 ) {
                     TitledCardBox(title = null) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
+                            TitleWithActions(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = state.description.title,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                val showExplain = state.description.isExplainWithAiVisible && !state.description.isEditing
-                                val showEdit = state.description.isEditable && !state.description.isEditing
-                                if (showExplain) {
-                                    ExplainWithAiButton(onClick = viewModel::onExplainWithAi)
-                                }
-                                if (showExplain && showEdit) {
-                                    Spacer(modifier = Modifier.width(CARD_GAP))
-                                }
-                                if (showEdit) {
-                                    EditDescriptionButton(onClick = viewModel::onEditDescription)
-                                }
-                            }
+                                title = { Text(text = state.description.title, fontWeight = FontWeight.Bold) },
+                                actions = { DescriptionActionButtons(state = state.description, viewModel = viewModel) }
+                            )
                             DescriptionBody(viewModel = viewModel)
                         }
                     }
@@ -229,6 +216,87 @@ internal fun ActivityScrollEffect(conversationViewModel: PullRequestConversation
         if (scrollRequest.force || ConversationThreadRules.shouldSnapToTop(offsetPx = scrollState.value)) {
             scrollState.scrollTo(0)
         }
+    }
+}
+
+@Composable
+private fun DescriptionActionButtons(state: DescriptionSectionState, viewModel: PullRequestOverviewViewModel) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(CARD_GAP),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (state.isReviewWithAiVisible && !state.isEditing) {
+            ReviewWithAiButton(onClick = viewModel::onReviewWithAi)
+        }
+        if (state.isExplainWithAiVisible && !state.isEditing) {
+            ExplainWithAiButton(onClick = viewModel::onExplainWithAi)
+        }
+        if (state.isEditable && !state.isEditing) {
+            EditDescriptionButton(onClick = viewModel::onEditDescription)
+        }
+    }
+}
+
+/**
+ * Puts [title] and [actions] on one row when the title keeps at least [TITLE_MIN_WIDTH]; otherwise puts [actions] on a
+ * second row under the title, aligned to the end.
+ */
+@Composable
+private fun TitleWithActions(title: @Composable () -> Unit, actions: @Composable () -> Unit, modifier: Modifier = Modifier) {
+    Layout(
+        contents = listOf(title, actions),
+        modifier = modifier
+    ) { (titleMeasurables, actionsMeasurables), constraints ->
+        val gap = CARD_GAP.roundToPx()
+        val rowGap = ACTIONS_ROW_GAP.roundToPx()
+        val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val actionsPlaceable = actionsMeasurables.map { measurable -> measurable.measure(looseConstraints) }
+        val actionsWidth = actionsPlaceable.maxOfOrNull { placeable -> placeable.width } ?: 0
+        val actionsHeight = actionsPlaceable.maxOfOrNull { placeable -> placeable.height } ?: 0
+        val sideBySideTitleWidth = constraints.maxWidth - actionsWidth - gap
+        val isSideBySide = actionsWidth == 0 || sideBySideTitleWidth >= TITLE_MIN_WIDTH.roundToPx()
+        val titleMaxWidth = if (isSideBySide) {
+            if (actionsWidth == 0) constraints.maxWidth else sideBySideTitleWidth
+        } else {
+            constraints.maxWidth
+        }
+        val titlePlaceable = titleMeasurables.map { measurable ->
+            measurable.measure(looseConstraints.copy(maxWidth = titleMaxWidth))
+        }
+        val titleHeight = titlePlaceable.maxOfOrNull { placeable -> placeable.height } ?: 0
+        val width = constraints.maxWidth
+        if (isSideBySide) {
+            val height = maxOf(titleHeight, actionsHeight)
+            layout(width = width, height = height) {
+                titlePlaceable.forEach { placeable -> placeable.placeRelative(x = 0, y = (height - placeable.height) / 2) }
+                actionsPlaceable.forEach { placeable ->
+                    placeable.placeRelative(x = width - placeable.width, y = (height - placeable.height) / 2)
+                }
+            }
+        } else {
+            val height = titleHeight + rowGap + actionsHeight
+            layout(width = width, height = height) {
+                titlePlaceable.forEach { placeable -> placeable.placeRelative(x = 0, y = 0) }
+                actionsPlaceable.forEach { placeable ->
+                    placeable.placeRelative(x = width - placeable.width, y = titleHeight + rowGap)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewWithAiButton(onClick: () -> Unit) {
+    val label = DiffyBundle.message("main.branch.overview.description.reviewWithAi")
+    val tooltip = DiffyBundle.message("main.branch.overview.description.reviewWithAi.tooltip")
+    Tooltip(tooltip = { Text(text = tooltip) }) {
+        DiffyOutlinedActionButton(
+            text = label,
+            icon = DiffyPluginIcons.reviewWithAi,
+            outlineColor = ActionButtonOutlines.purple(),
+            enabled = true,
+            onClick = onClick
+        )
     }
 }
 
