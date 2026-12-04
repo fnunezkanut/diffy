@@ -4,6 +4,10 @@
       "toolwindow": {
         "prToolWindow.svg": "icons/prToolWindow.svg",
         "prChangesToolWindow.svg": "icons/prChangesToolWindow.svg"
+      },
+      "toolbar": {
+        "gitView.svg": "icons/gitView.svg",
+        "gitViewCommit.svg": "icons/gitViewCommit.svg"
       }
     }
   }

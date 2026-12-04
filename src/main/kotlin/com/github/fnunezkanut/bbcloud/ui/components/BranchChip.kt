@@ -24,6 +24,7 @@ const val BRANCH_ARROW = "\u2192"
 
 /**
  * A gray rounded label naming a branch, shared by the pull-request listing/information card and the worktree banner.
+ * It also names the current project folder in the Pull Requests footer.
  *
  * Bridging the Swing theme color [JBUI.CurrentTheme.ActionButton.hoverBackground] into Compose keeps the pill a
  * visible, theme-aware gray in both light and dark themes.

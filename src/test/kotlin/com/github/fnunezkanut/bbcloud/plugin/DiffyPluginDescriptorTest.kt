@@ -1,6 +1,9 @@
 package com.github.fnunezkanut.bbcloud.plugin
 
+import com.github.fnunezkanut.bbcloud.DiffyBundle
 import io.kotest.assertions.assertSoftly
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
@@ -57,7 +60,9 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyNotificationsHelpEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffEditorOpener",
-                "com.github.fnunezkanut.bbcloud.ui.DiffyToolWindowPanel"
+                "com.github.fnunezkanut.bbcloud.ui.DiffyToolWindowPanel",
+                "com.github.fnunezkanut.bbcloud.ui.gitview.BitbucketGitViewRepositoryLocator",
+                "com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewEditorOpener"
             )
         }
     }
@@ -102,7 +107,9 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyNotificationsHelpEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffEditorOpener",
-                "com.github.fnunezkanut.bbcloud.ui.DiffyToolWindowPanel"
+                "com.github.fnunezkanut.bbcloud.ui.DiffyToolWindowPanel",
+                "com.github.fnunezkanut.bbcloud.ui.gitview.BitbucketGitViewRepositoryLocator",
+                "com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewEditorOpener"
             )
         }
     }
@@ -151,7 +158,8 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.create.DiffyNewPullRequestFileEditorProvider",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpFileEditorProvider",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyNotificationsHelpFileEditorProvider",
-                "com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffFileEditorProvider"
+                "com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffFileEditorProvider",
+                "com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewFileEditorProvider"
             )
             titleProviders.map { it.getAttribute("implementationClass") } shouldContainExactly listOf(
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.DiffyPullRequestEditorTabTitleProvider"
@@ -227,8 +235,114 @@ class DiffyPluginDescriptorTest {
         return services
     }
 
+    @Test
+    fun `plugin xml - should register the bitbucket git view`() {
+        // GIVEN
+        val descriptor = pluginDescriptor()
+
+        // WHEN
+        val extensions = descriptor.getElementsByTagName("extensions").item(0) as Element
+        val fileType = elements(extensions, "fileType").single { it.getAttribute("name") == "Diffy Bitbucket Git View" }
+        val actions = descriptor.getElementsByTagName("actions").item(0) as Element
+        val action = elements(actions, "action").single { it.getAttribute("id") == "Diffy.GitView.Open" }
+        val groups = elements(action, "add-to-group").map { it.getAttribute("group-id") }
+
+        // THEN
+        assertSoftly {
+            action.getAttribute("class") shouldBe "com.github.fnunezkanut.bbcloud.ui.gitview.OpenBitbucketGitViewAction"
+            action.getAttribute("icon") shouldBe "/icons/gitView.svg"
+            groups shouldContainExactly listOf("MainToolbarRight", "Git.MainMenu")
+            fileType.getAttribute("implementationClass") shouldBe "com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewFileType"
+            fileType.hasAttribute("extensions") shouldBe false
+            elements(extensions, "fileEditorProvider").map { it.getAttribute("implementationClass") } shouldContain
+                "com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewFileEditorProvider"
+            serviceRegistrations(descriptor).map { it.implementation } shouldContainAll listOf(
+                "com.github.fnunezkanut.bbcloud.ui.gitview.BitbucketGitViewRepositoryLocator",
+                "com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewEditorOpener"
+            )
+        }
+    }
+
+    @Test
+    fun `plugin xml - should register the PR overview action after the run widget`() {
+        // GIVEN
+        val descriptor = pluginDescriptor()
+
+        // WHEN
+        val actions = descriptor.getElementsByTagName("actions").item(0) as Element
+        val action = elements(actions, "action").single { it.getAttribute("id") == "Diffy.PullRequest.OpenOverview" }
+        val group = elements(action, "add-to-group").single()
+
+        // THEN
+        assertSoftly {
+            action.getAttribute("class") shouldBe "com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.OpenPullRequestOverviewAction"
+            action.getAttribute("icon") shouldBe "/icons/prToolWindow.svg"
+            group.getAttribute("group-id") shouldBe "MainToolbarRight"
+            group.getAttribute("anchor") shouldBe "after"
+            group.getAttribute("relative-to-action") shouldBe "NewUiRunWidget"
+        }
+    }
+
+    @Test
+    fun `air xml - should register the PR overview action after the new session button`() {
+        // GIVEN
+        val descriptor = javaClass.classLoader.getResourceAsStream(AIR_DESCRIPTOR_RESOURCE).use { stream ->
+            readRoot(checkNotNull(stream) { "$AIR_DESCRIPTOR_RESOURCE is not on the test classpath" })
+        }
+
+        // WHEN
+        val actions = descriptor.getElementsByTagName("actions").item(0) as Element
+        val action = elements(actions, "action").single {
+            it.getAttribute("id") == "Diffy.PullRequest.OpenOverview.AfterNewSession"
+        }
+        val group = elements(action, "add-to-group").single()
+
+        // THEN
+        assertSoftly {
+            action.getAttribute("class") shouldBe
+                "com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.OpenPullRequestOverviewAfterNewSessionAction"
+            action.getAttribute("icon") shouldBe "/icons/prToolWindow.svg"
+            group.getAttribute("group-id") shouldBe "MainToolbarRight"
+            group.getAttribute("anchor") shouldBe "after"
+            group.getAttribute("relative-to-action") shouldBe "AgentThreads.MainToolbar.NewThread"
+        }
+    }
+
+    @Test
+    fun `air xml - should move the visual git button after the PR overview button`() {
+        // GIVEN
+        val descriptor = javaClass.classLoader.getResourceAsStream(AIR_DESCRIPTOR_RESOURCE).use { stream ->
+            readRoot(checkNotNull(stream) { "$AIR_DESCRIPTOR_RESOURCE is not on the test classpath" })
+        }
+
+        // WHEN
+        val actions = descriptor.getElementsByTagName("actions").item(0) as Element
+        val reference = elements(actions, "reference").single { it.getAttribute("ref") == "Diffy.GitView.Open" }
+        val group = elements(reference, "add-to-group").single()
+
+        // THEN
+        assertSoftly {
+            group.getAttribute("group-id") shouldBe "MainToolbarRight"
+            group.getAttribute("anchor") shouldBe "after"
+            group.getAttribute("relative-to-action") shouldBe "Diffy.PullRequest.OpenOverview.AfterNewSession"
+        }
+    }
+
+    @Test
+    fun `bundle - should label both PR overview actions PR Overview`() {
+        // GIVEN
+        val keys = listOf("action.Diffy.PullRequest.OpenOverview.text", "action.Diffy.PullRequest.OpenOverview.AfterNewSession.text")
+
+        // WHEN
+        val texts = keys.map { key -> DiffyBundle.message(key) }
+
+        // THEN
+        texts shouldBe listOf("PR Overview", "PR Overview")
+    }
+
     companion object {
         private const val DESCRIPTOR_RESOURCE = "META-INF/plugin.xml"
+        private const val AIR_DESCRIPTOR_RESOURCE = "META-INF/diffy-air.xml"
         private const val PLUGIN_ID = "com.github.fnunezkanut.bbcloud"
     }
 }

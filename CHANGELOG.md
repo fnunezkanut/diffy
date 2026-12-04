@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## *1.19.0* - 2026-12-04
+* Added: in a PR Work Tree of an open pull request, a "PR Overview" button with the Diffy icon in the top-right toolbar, after New Session (or after Run/Debug without the JetBrains Air plugin); it opens the <prNum>.pr tab, or focuses it when it is already open
+* Changed: the Pull Requests footer note is shorter ("Your PRs, current project PRs and Watched Projects") and has an info icon
+* Added: when the current project is not a Bitbucket repository, the Pull Requests footer shows an orange warning with the project folder name in a pill; hover the pill to see the full path. The note and the warning share the footer and wrap on a narrow window
+
 ## *1.18.0* - 2026-12-02
 * Added: a "Review this PR with AI" button to the left of Explain this PR with AI, shown when the JetBrains Air plugin is installed; it puts a prompt in a new Air chat that asks the agent to review the open pull request for bugs, security, performance, maintainability and testing problems, apply the target branch's codereview.md, skip points the unresolved PR comments already cover, and finish with a verdict
 * Changed: on a narrow PR page, the description buttons move to a second row under the title

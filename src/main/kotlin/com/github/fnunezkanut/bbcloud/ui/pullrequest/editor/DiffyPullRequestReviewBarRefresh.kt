@@ -2,7 +2,6 @@ package com.github.fnunezkanut.bbcloud.ui.pullrequest.editor
 
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestPathMatcher
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeLayout
-import java.nio.file.Paths
 
 /**
  * The gate of the refresh of the "Requires review" bar of a file.
@@ -19,9 +18,7 @@ internal object DiffyPullRequestReviewBarRefresh {
      * project.
      */
     fun isPullRequestWorkTree(projectBasePath: String?): Boolean {
-        val basePath = projectBasePath ?: return false
-        val folderName = Paths.get(basePath).fileName?.toString() ?: basePath
-        return PullRequestWorktreeLayout.prNumberFromWorktreeFolderName(folderName) != null
+        return PullRequestWorktreeLayout.prNumberFromProjectBasePath(projectBasePath = projectBasePath) != null
     }
 
     /**

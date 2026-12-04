@@ -276,6 +276,7 @@ class DiffyOtherProjectsPanel(
                         PullRequestsFooter(
                             state = state,
                             currentProject = currentProjectStatus.value,
+                            projectFolder = projectFolderLabelOf(basePath = project.basePath, projectName = project.name),
                             isCreatePullRequestVisible = workspaceHeaderViewModel.state.value.isCreatePullRequestVisible,
                             onCreatePullRequest = workspaceHeaderViewModel::onCreatePullRequestClicked,
                             onGoToWatchedProjects = onGoToWatchedProjects

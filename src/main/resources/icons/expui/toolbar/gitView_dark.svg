@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none">
+  <!-- Diffy Bitbucket Git View glyph, drawn for this plugin; transparent background; filled bucket #548AF7, commit graph #FFFFFF (dark theme tint) -->
+  <path d="M2.3 3.6h11.4l-1.5 9.3a1.1 1.1 0 0 1-1.1.9H4.9a1.1 1.1 0 0 1-1.1-.9z" fill="#548AF7"/>
+  <g stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round">
+    <path d="M6.6 6.4v4.7"/>
+    <path d="M6.6 9.6c0-1.2 1-1.6 2.9-1.6"/>
+  </g>
+  <g fill="#FFFFFF">
+    <circle cx="6.6" cy="6.4" r="1"/>
+    <circle cx="6.6" cy="11.1" r="1"/>
+    <circle cx="9.6" cy="8" r="1"/>
+  </g>
+</svg>

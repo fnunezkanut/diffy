@@ -33,6 +33,7 @@ import com.github.fnunezkanut.bbcloud.ui.main.CommentMentionSource
 import com.github.fnunezkanut.bbcloud.ui.main.DefaultCommentMentionSource
 import com.github.fnunezkanut.bbcloud.ui.main.PullRequestMentionPeople
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.DiffyPullRequestReviewBarRefresh
+import com.intellij.ide.ActivityTracker
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
@@ -56,7 +57,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.nio.file.Paths
 import kotlin.time.Duration.Companion.milliseconds
 
 private data class ChangedFilePathsAndRevisions(val paths: Set<String>, val fileRevisions: Map<String, String>)
@@ -675,7 +675,7 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
                 applyBinding(newBinding = null)
                 return
             }
-            val pullRequestId = pullRequestIdFromWorkTree(basePath = basePath) ?: run {
+            val pullRequestId = PullRequestWorktreeLayout.prNumberFromProjectBasePath(projectBasePath = basePath) ?: run {
                 LOG.info("Review bar context unavailable ($reason): the work tree folder carries no pull request number")
                 applyBinding(newBinding = null)
                 return
@@ -970,6 +970,8 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
             // on this same refresh already reads the resolved branch names rather than the previous binding.
             WorktreeTodoBannerViewModel.getInstance(project).refreshFromSources()
             EditorNotifications.getInstance(project).updateAllNotifications()
+            // Make the toolbars re-evaluate their actions, so the "PR Overview" button follows the binding at once.
+            ActivityTracker.getInstance().inc()
         }
         if (newBinding != null) {
             requestCommentsReload()
@@ -1027,11 +1029,6 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
             pullRequestId = currentBinding.pullRequestId
         )
         DiffyPullRequestDiffCommentService.getInstance(project).refreshOpenEditors()
-    }
-
-    private fun pullRequestIdFromWorkTree(basePath: String): Long? {
-        val folderName = Paths.get(basePath).fileName?.toString() ?: basePath
-        return PullRequestWorktreeLayout.prNumberFromWorktreeFolderName(folderName)
     }
 
     private fun createOpenPullRequestService(configurationService: DiffyConfigurationService): DiffyOpenPullRequestService {
