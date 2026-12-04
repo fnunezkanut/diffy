@@ -45,8 +45,8 @@ dependencies {
         bundledModule("intellij.platform.vcs.impl.shared")
     }
     // Compose runtime is compile-only because IntelliJ's bundled Jewel/Compose modules provide it at runtime.
-    compileOnly("org.jetbrains.compose.runtime:runtime:1.12.1")
-    testCompileOnly("org.jetbrains.compose.runtime:runtime:1.12.1")
+    compileOnly("org.jetbrains.compose.runtime:runtime:1.12.2")
+    testCompileOnly("org.jetbrains.compose.runtime:runtime:1.12.2")
     // The test compiler also applies the Compose compiler plugin, so it needs the API on its compile classpath.
 
     implementation("com.squareup.okhttp3:okhttp:5.5.1") {
