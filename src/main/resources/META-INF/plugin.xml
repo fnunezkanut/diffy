@@ -12,13 +12,14 @@
             <li>📋 <b>Pull Requests tab</b>: one list of PRs from the current repository, your own PRs across the workspace, and your watched projects, open PRs first. Filter by author, assignee, or project, or start a new PR.</li>
             <li>👀 <b>Watched Projects tab</b>: choose which repositories feed the Pull Requests tab. Search by slug, folder, PR number, or branch, and use the master checkbox to toggle every matching row. The Checkout Project button clones, over SSH, a workspace repository that is not in the Projects Directory yet and watches it.</li>
             <li>🕘 <b>Recent Projects tab</b>: your IDE recent projects and PR Work Tree projects in one list.</li>
-            <li>🔖 <b>PR editor tab</b>: each PR opens as a <b><code>&lt;prNum&gt;.pr</code></b> tab with a blue header stripe that shows line-change stats and has buttons to refresh, show file changes, merge, approve, toggle draft, or decline.</li>
+            <li>🔖 <b>PR editor tab</b>: each PR opens as a <b><code>&lt;prNum&gt;.pr</code></b> tab with a blue header stripe that shows line-change stats and has buttons to refresh, show file changes, merge, approve, toggle draft, or decline. Open it at any time from the <b>PR Overview</b> button in the top-right toolbar of a work tree window.</li>
             <li>🕐 <b>Activity timeline</b>: commits, approvals, tasks, builds, and file and inline comment threads in time order. Add PR-level comments or reply in any thread.</li>
             <li>🤖 <b>Send this comment to Air</b>: a button on every comment box that copies the file location and the comment into the JetBrains Air chat input, ready to send. Requires the JetBrains Air plugin.</li>
             <li>✨ <b>Explain this PR with AI</b>: a button next to Edit Description on open PRs that starts a new Air chat with a prompt asking the agent to explain the PR with Mermaid diagrams. Press Enter to run it. Requires the JetBrains Air plugin.</li>
             <li>📁 <b>PR Changes tool window</b>: lists every file in the diff. Open it with the stripe's <b>Show pull request file changes</b> button, then pick a file to view it in the editor or in a diff view.</li>
             <li>✏️ <b>Modified File View and Diff View</b>: see existing comments, add line comments from the gutter or context menu, check added and removed line counts, and mark files as reviewed.</li>
             <li>📝 <b>Rendered Markdown diff</b>: changed Markdown files render side by side, so you review documentation the way readers will see it. The <b>Wrap Lines</b> button in the review bar removes horizontal scrolling and remembers your choice.</li>
+            <li>🧭 <b>Bitbucket git view</b>: the git icon at the top right of the main toolbar opens a <b><code>&lt;project&gt;.bitbucket</code></b> tab with the commit graph, branches, tags, remotes, stashes, pending files with staging, and a diff of the selected file. A lock marks branches checked out in another worktree, and the header shows whether the current branch is checked out elsewhere.</li>
             <li>🆚 <b>Diff this file against main</b>: on a feature branch, right-click a file in the editor or its tab to compare it with the main branch.</li>
             <li>🚀 <b>Create Pull Request</b>: set the title, description, source and destination branches, and reviewers (defaults included), choose whether to clean up the remote branch after merge, then open the new PR in a work tree window.</li>
             <li>🔔 <b>Notifications tab</b>: Bitbucket notifications captured by the <a href="https://github.com/fnunezkanut/diffy/tree/main/diffy-chrome-ext">Diffy Chrome extension</a> or <a href="https://github.com/fnunezkanut/diffy/tree/main/diffy-firefox-ext">Firefox extension</a>, newest first, with time, type, pull request, actor, and message.</li>
@@ -27,8 +28,9 @@
 
     <change-notes><![CDATA[
         <ul>
-            <li>Added: a "Review this PR with AI" button to the left of Explain this PR with AI, shown when the JetBrains Air plugin is installed; it puts a prompt in a new Air chat that asks the agent to review the open pull request for bugs, security, performance, maintainability and testing problems, apply the target branch's codereview.md, skip points the unresolved PR comments already cover, and finish with a verdict</li>
-            <li>Changed: on a narrow PR page, the description buttons move to a second row under the title</li>
+            <li>Added: in a PR Work Tree of an open pull request, a "PR Overview" button with the Diffy icon in the top-right toolbar, after New Session (or after Run/Debug without the JetBrains Air plugin); it opens the &lt;prNum&gt;.pr tab, or focuses it when it is already open</li>
+            <li>Changed: the Pull Requests footer note is shorter ("Your PRs, current project PRs and Watched Projects") and has an info icon</li>
+            <li>Added: when the current project is not a Bitbucket repository, the Pull Requests footer shows an orange warning with the project folder name in a pill; hover the pill to see the full path. The note and the warning share the footer and wrap on a narrow window</li>
         </ul>
     ]]></change-notes>
 
@@ -104,6 +106,8 @@
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyNotificationsHelpEditorOpener"/>
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffEditorOpener"/>
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.DiffyToolWindowPanel"/>
+        <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.gitview.BitbucketGitViewRepositoryLocator"/>
+        <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewEditorOpener"/>
         <projectConfigurable
                 parentId="tools"
                 instance="com.github.fnunezkanut.bbcloud.settings.DiffyToolsConfigurable"
@@ -123,6 +127,8 @@
                 implementationClass="com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyNotificationsHelpFileEditorProvider"/>
         <fileEditorProvider
                 implementationClass="com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffFileEditorProvider"/>
+        <fileEditorProvider
+                implementationClass="com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewFileEditorProvider"/>
         <editorTabTitleProvider
                 implementationClass="com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.DiffyPullRequestEditorTabTitleProvider"/>
         <fileType name="Diffy - Bitbucket PR Review Overview"
@@ -139,6 +145,10 @@
                   fieldName="INSTANCE"/>
         <fileType name="Bitbucket Cloud Markdown Diff"
                   implementationClass="com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffFileType"
+                  fieldName="INSTANCE"/>
+        <!-- No extensions attribute: real *.bitbucket files on disk are not claimed by the git view tab type. -->
+        <fileType name="Diffy Bitbucket Git View"
+                  implementationClass="com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewFileType"
                   fieldName="INSTANCE"/>
         <diff.DiffExtension
                 implementation="com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.PullRequestDiffBarsDiffExtension"/>
@@ -167,6 +177,20 @@
     </extensions>
 
     <actions>
+        <!-- The "PR Overview" button on the right of the new UI main toolbar; hides itself when the Air placement in diffy-air.xml shows. -->
+        <action id="Diffy.PullRequest.OpenOverview"
+                class="com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.OpenPullRequestOverviewAction"
+                icon="/icons/prToolWindow.svg">
+            <add-to-group group-id="MainToolbarRight" anchor="after" relative-to-action="NewUiRunWidget"/>
+        </action>
+        <!-- TODO 1.20.0: the action is hidden for the 1.19.0 release through OpenBitbucketGitViewAction.VISIBLE_IN_UI; change-notes for it wait in CHANGELOG.md. -->
+        <!-- The "Visual git" button right of "PR Overview" on the new UI main toolbar; visible only in projects with a Bitbucket remote. -->
+        <action id="Diffy.GitView.Open"
+                class="com.github.fnunezkanut.bbcloud.ui.gitview.OpenBitbucketGitViewAction"
+                icon="/icons/gitView.svg">
+            <add-to-group group-id="MainToolbarRight" anchor="after" relative-to-action="Diffy.PullRequest.OpenOverview"/>
+            <add-to-group group-id="Git.MainMenu" anchor="last"/>
+        </action>
         <action id="Diffy.PullRequest.AddReviewComment"
                 class="com.github.fnunezkanut.bbcloud.ui.diff.PullRequestAddReviewCommentAction">
             <add-to-group group-id="EditorGutterPopupMenu" anchor="first"/>

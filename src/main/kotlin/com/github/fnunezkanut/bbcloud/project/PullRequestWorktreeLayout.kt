@@ -82,6 +82,16 @@ object PullRequestWorktreeLayout {
     }
 
     /**
+     * Returns the pull request number of the PR Work Tree at [projectBasePath], or null when the path is null or its
+     * folder name does not end with `--pr-<number>`.
+     */
+    fun prNumberFromProjectBasePath(projectBasePath: String?): Long? {
+        val basePath = projectBasePath ?: return null
+        val folderName = Paths.get(basePath).fileName?.toString() ?: basePath
+        return prNumberFromWorktreeFolderName(folderName = folderName)
+    }
+
+    /**
      * The parent of a worktree, which under the flattened layout is the work tree root itself (`.worktrees`). Callers
      * create this folder before adding the worktree, since `git worktree add` does not create missing parent
      * directories.

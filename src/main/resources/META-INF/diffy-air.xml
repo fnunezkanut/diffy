@@ -1,6 +1,19 @@
 <idea-plugin>
     <!--
-      Loaded only when the JetBrains Air plugin is installed. It registers nothing: the Air integration is resolved at runtime
-      by ui/air/AirChatBridge.kt, so this file keeps the optional dependency valid.
+      Loaded only when the JetBrains Air plugin is installed and enabled. It registers the PR Overview toolbar button
+      after the Air "New Session" button; without Air, the same button is registered after Run/Debug in plugin.xml. The
+      chat integration is still resolved at runtime by ui/air/AirChatBridge.kt. It also moves the "Visual git" button
+      to the right of that PR Overview button, so the order is New Session, PR Overview, Visual git.
     -->
+    <resource-bundle>messages.DiffyBundle</resource-bundle>
+    <actions>
+        <action id="Diffy.PullRequest.OpenOverview.AfterNewSession"
+                class="com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.OpenPullRequestOverviewAfterNewSessionAction"
+                icon="/icons/prToolWindow.svg">
+            <add-to-group group-id="MainToolbarRight" anchor="after" relative-to-action="AgentThreads.MainToolbar.NewThread"/>
+        </action>
+        <reference ref="Diffy.GitView.Open">
+            <add-to-group group-id="MainToolbarRight" anchor="after" relative-to-action="Diffy.PullRequest.OpenOverview.AfterNewSession"/>
+        </reference>
+    </actions>
 </idea-plugin>

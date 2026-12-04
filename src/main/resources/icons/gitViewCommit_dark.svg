@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none">
+  <!-- Diffy git view Commit glyph, drawn for this plugin; transparent background; circle and plus #548AF7 -->
+  <circle cx="8" cy="8" r="6.25" stroke="#548AF7" stroke-width="1.2"/>
+  <g stroke="#548AF7" stroke-width="1.2" stroke-linecap="round">
+    <path d="M8 5v6"/>
+    <path d="M5 8h6"/>
+  </g>
+</svg>

@@ -1,5 +1,8 @@
 package com.github.fnunezkanut.bbcloud.git
 
+import io.kotest.assertions.assertSoftly
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Nested
@@ -125,6 +128,80 @@ class WorktreeListOutputTest {
             val path = WorktreeListOutput.worktreeForBranch(porcelainOutput = output, branchName = "main")
 
             path shouldBe Paths.get("/tmp/b")
+        }
+    }
+
+    @Nested
+    inner class Entries {
+        @Test
+        fun `entries - should read main, linked, detached, locked and prunable worktrees`() {
+            // GIVEN
+            val output =
+                """
+                worktree /tmp/projects/my-repo
+                HEAD abcdef1234567890
+                branch refs/heads/main
+
+                worktree /tmp/worktrees/my-repo--pr-42
+                HEAD 1234567890abcdef
+                branch refs/heads/feature/x
+                locked reviewing
+
+                worktree /tmp/worktrees/detached
+                HEAD 0000
+                detached
+                locked
+
+                worktree /tmp/worktrees/gone
+                HEAD 1111
+                branch refs/heads/old
+                prunable gitdir file points to non-existent location
+
+                """.trimIndent()
+
+            // WHEN
+            val entries = WorktreeListOutput.entries(porcelainOutput = output)
+
+            // THEN
+            entries shouldHaveSize 4
+            assertSoftly {
+                entries[0].path shouldBe Paths.get("/tmp/projects/my-repo")
+                entries[0].branchName shouldBe "main"
+                entries[0].isLocked shouldBe false
+                entries[1].branchName shouldBe "feature/x"
+                entries[1].isLocked shouldBe true
+                entries[1].lockReason shouldBe "reviewing"
+                entries[2].isDetached shouldBe true
+                entries[2].branchName.shouldBeNull()
+                entries[2].isLocked shouldBe true
+                entries[2].lockReason.shouldBeNull()
+                entries[3].isPrunable shouldBe true
+                entries[3].head shouldBe "1111"
+            }
+        }
+
+        @Test
+        fun `entries - should read a bare main repository`() {
+            // GIVEN
+            val output = "worktree /tmp/bare.git\nbare\n"
+
+            // WHEN
+            val entry = WorktreeListOutput.entries(porcelainOutput = output).single()
+
+            // THEN
+            assertSoftly(entry) {
+                isBare shouldBe true
+                branchName.shouldBeNull()
+            }
+        }
+
+        @Test
+        fun `entries - should return nothing for empty output`() {
+            // WHEN
+            val entries = WorktreeListOutput.entries(porcelainOutput = "")
+
+            // THEN
+            entries.shouldBeEmpty()
         }
     }
 }

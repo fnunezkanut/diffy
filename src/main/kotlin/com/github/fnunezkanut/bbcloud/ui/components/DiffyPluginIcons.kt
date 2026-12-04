@@ -13,6 +13,31 @@ internal object DiffyPluginIcons {
     val prIcon: Icon
         get() = IconLoader.getIcon("/icons/prToolWindow.svg", DiffyPluginIcons::class.java)
 
+    /**
+     * The Bitbucket Git View glyph of the main toolbar action and the `.bitbucket` tab: a purple diamond around a green
+     * commit graph (a trunk with two commits and one branch). It is drawn for this plugin and is not copied from the Git
+     * logo or the JetBrains icons. `_dark` variants use lighter tints.
+     */
+    val gitViewIcon: Icon
+        get() = IconLoader.getIcon("/icons/gitView.svg", DiffyPluginIcons::class.java)
+
+    /** The Jewel key of [gitViewIcon] for Compose (`icons/expui/toolbar/gitView.svg` on the new UI). */
+    val gitView: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/gitView.svg",
+        newUiPath = "icons/expui/toolbar/gitView.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /**
+     * The Commit button glyph of the git view toolbar: a plus inside a circle. It is drawn for this plugin and is not
+     * copied from the JetBrains icons. `_dark` variants use lighter tints.
+     */
+    val gitViewCommit: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/gitViewCommit.svg",
+        newUiPath = "icons/expui/toolbar/gitViewCommit.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
     val pr: IntelliJIconKey = IntelliJIconKey(
         oldUiPath = "icons/prToolWindow.svg",
         newUiPath = "icons/expui/toolwindow/prToolWindow.svg",

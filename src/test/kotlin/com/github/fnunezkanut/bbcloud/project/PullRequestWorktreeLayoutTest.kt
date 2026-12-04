@@ -3,6 +3,7 @@ package com.github.fnunezkanut.bbcloud.project
 import io.kotest.assertions.assertSoftly
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.nio.file.Paths
@@ -174,6 +175,73 @@ class PullRequestWorktreeLayoutTest {
         assertSoftly {
             parent shouldBe expectedParent
             parent shouldBe worktreePath.parent
+        }
+    }
+
+    @Nested
+    inner class PrNumberFromProjectBasePath {
+        @Test
+        fun `prNumberFromProjectBasePath - returns the number of a work tree folder`() {
+            // GIVEN
+            val projectBasePath = "/tmp/wt/my-repo--pr-42"
+
+            // WHEN
+            val result = PullRequestWorktreeLayout.prNumberFromProjectBasePath(projectBasePath = projectBasePath)
+
+            // THEN
+            result shouldBe 42L
+        }
+
+        @Test
+        fun `prNumberFromProjectBasePath - ignores a trailing separator`() {
+            // GIVEN
+            val projectBasePath = "/tmp/wt/my-repo--pr-7/"
+
+            // WHEN
+            val result = PullRequestWorktreeLayout.prNumberFromProjectBasePath(projectBasePath = projectBasePath)
+
+            // THEN
+            result shouldBe 7L
+        }
+
+        @Test
+        fun `prNumberFromProjectBasePath - returns null for an ordinary project`() {
+            // GIVEN
+            val projectBasePath = "/tmp/projects/my-repo"
+
+            // WHEN
+            val result = PullRequestWorktreeLayout.prNumberFromProjectBasePath(projectBasePath = projectBasePath)
+
+            // THEN
+            result.shouldBeNull()
+        }
+
+        @Test
+        fun `prNumberFromProjectBasePath - returns null for a null path`() {
+            // GIVEN
+            val projectBasePath: String? = null
+
+            // WHEN
+            val result = PullRequestWorktreeLayout.prNumberFromProjectBasePath(projectBasePath = projectBasePath)
+
+            // THEN
+            result.shouldBeNull()
+        }
+
+        @Test
+        fun `prNumberFromProjectBasePath - returns null for a malformed or zero number`() {
+            // GIVEN
+            val malformedPaths = listOf("my-repo--pr-", "my-repo--pr-abc", "my-repo--pr-0")
+
+            // WHEN
+            val results = malformedPaths.map { path ->
+                PullRequestWorktreeLayout.prNumberFromProjectBasePath(projectBasePath = path)
+            }
+
+            // THEN
+            assertSoftly {
+                results.forEach { result -> result.shouldBeNull() }
+            }
         }
     }
 }
