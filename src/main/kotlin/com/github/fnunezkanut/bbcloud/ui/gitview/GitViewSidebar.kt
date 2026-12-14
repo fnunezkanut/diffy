@@ -9,6 +9,7 @@ import androidx.compose.foundation.ContextMenuState
 import androidx.compose.foundation.LocalContextMenuRepresentation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,7 @@ import com.github.fnunezkanut.bbcloud.git.view.RemoteRefNode
 import com.github.fnunezkanut.bbcloud.git.view.isRemoteHead
 import com.github.fnunezkanut.bbcloud.git.view.remoteBranchName
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.contextHelpForeground
 import com.github.fnunezkanut.bbcloud.ui.components.panelBackground
 import com.github.fnunezkanut.bbcloud.ui.components.treeInactiveSelectionBackground
@@ -68,7 +70,6 @@ import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import java.nio.file.Path
@@ -98,13 +99,18 @@ internal fun sidebarRowBackground(highlighted: Boolean, contextMenuOpen: Boolean
  * window. The clicked row is highlighted and shows a spinner for five seconds. The row of the pull request whose work
  * tree this window is open in has a blue dot. Local lists the
  * worktrees (the main one first) with the branch each has checked out; the branches no worktree has checked out sit
- * under the main worktree. Clicking a local branch checks it out in this worktree after any required confirmation;
- * a branch held by another worktree shows a locked warning instead. Clicking a worktree collapses or expands it;
- * clicking a stash asks to apply it; clicking any other entry highlights its commit in the commit table. The Remotes header shows the icon of the hosting service when every
- * remote is on it. Right-clicking a local branch offers Branch (unless a merge, rebase, cherry-pick or revert is in
- * progress), Create Tag (under the same availability rule), Create Pull Request, Attach to Work Tree (or Detach from
- * Work Tree when a linked work tree holds the branch; disabled while a merge, rebase, cherry-pick or revert is in
- * progress) and, for a branch no existing worktree has checked out, Delete Branch. Right-clicking a branch under Remotes offers Checkout, Copy Branch Name,
+ * under the main worktree. Clicking a local branch highlights its tip commit in the commit table; double-clicking it
+ * checks it out in this worktree after any required confirmation, and a branch held by another worktree shows a
+ * locked warning instead. While a merge, rebase, cherry-pick or revert is in progress, double-clicking only
+ * highlights the tip. Clicking a worktree collapses or expands it;
+ * clicking a stash asks to apply it; clicking any other entry also highlights its commit in the commit table. The
+ * Remotes header shows the icon of the hosting service when every
+ * remote is on it. Right-clicking a local branch offers Checkout (disabled for the current branch, while a checkout
+ * or work tree detach runs, and while a merge, rebase, cherry-pick or revert is in progress), Branch (unless a merge,
+ * rebase, cherry-pick or revert is in progress), Create Tag (under the same availability rule), Create Pull Request,
+ * Attach to Work Tree (or Detach from Work Tree when a linked work tree holds the branch; disabled while a merge,
+ * rebase, cherry-pick or revert is in progress) and, for a branch no existing worktree has checked out, Delete Branch.
+ * Right-clicking a branch under Remotes offers Checkout, Copy Branch Name,
  * Delete and Create Pull Request. Right-clicking a stash offers Apply Stash and Delete Stash.
  * Rows with a context menu use the IDE's inactive tree selection fill while the menu is open.
  */
@@ -120,7 +126,7 @@ internal fun GitViewSidebar(
     onAttachWorktree: (GitRefEntry) -> Unit,
     /** Detaches the right-clicked local branch from its work tree; see [detachWorktreeDecision]. */
     onDetachWorktree: (GitRefEntry) -> Unit,
-    onLocalBranchCheckout: (GitRefEntry) -> Unit,
+    onLocalBranchCheckout: (GitRefEntry, LocalBranchCheckoutTrigger) -> Unit,
     onRemoteBranchCheckout: (GitRefEntry) -> Unit,
     onRemoteBranchDelete: (GitRefEntry) -> Unit,
     onStashClick: (GitStashEntry) -> Unit,
@@ -240,6 +246,7 @@ internal fun GitViewSidebar(
                                     !state.branchDeletionInProgress && !state.worktreeDetachInProgress,
                                 branchActionEnabled = state.operationState == GitOperationState.NONE,
                                 tagCreationEnabled = tagCreationEnabled,
+                                checkoutEnabled = localBranchCheckoutEnabled(ref = ref, state = state),
                                 onDelete = { onDeleteBranch(ref) },
                                 onBranch = { onBranchFromRef(ref) },
                                 onCreateTag = { onCreateTag(branchTagTarget(ref = ref, commits = state.commits)) },
@@ -251,7 +258,8 @@ internal fun GitViewSidebar(
                                 detachWorktree = branchShowsDetach(ref = ref, state = state),
                                 detachWorktreeEnabled = worktreeDetachEnabled(ref = ref, state = state),
                                 onDetachWorktree = { onDetachWorktree(ref) },
-                                onCheckout = { onLocalBranchCheckout(ref) }
+                                onSelect = { viewModel.jumpToCommit(hash = ref.targetHash) },
+                                onCheckout = { trigger -> onLocalBranchCheckout(ref, trigger) }
                             )
                         }
                     }
@@ -412,6 +420,7 @@ private fun SidebarRow(
     depth: Int,
     text: String,
     onClick: () -> Unit,
+    onDoubleClick: (() -> Unit)? = null,
     bold: Boolean = false,
     muted: Boolean = false,
     textColor: Color = Color.Unspecified,
@@ -426,11 +435,16 @@ private fun SidebarRow(
         SidebarRowBackground.SELECTED -> retrieveColor(key = "List.selectionBackground", default = panelBackground())
         SidebarRowBackground.DEFAULT -> Color.Transparent
     }
+    val clickModifier = if (onDoubleClick == null) {
+        Modifier.clickable(onClick = onClick)
+    } else {
+        Modifier.combinedClickable(onClick = onClick, onDoubleClick = onDoubleClick)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(color = backgroundColor)
-            .clickable(onClick = onClick)
+            .then(clickModifier)
             .padding(start = ROW_INDENT * depth + 8.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(space = 6.dp)
@@ -483,7 +497,7 @@ private fun PullRequestRow(pullRequest: SidebarPullRequest, current: Boolean, op
     val currentDescription = DiffyBundle.message("gitView.sidebar.pullRequests.current")
     val openingDescription = DiffyBundle.message("gitView.sidebar.pullRequests.opening")
     val annotatedLabel = sidebarPullRequestAnnotatedLabel(pullRequest = pullRequest, numberColor = contextHelpForeground())
-    Tooltip(
+    DiffyTooltip(
         tooltip = {
             Column {
                 Text(text = label)
@@ -579,7 +593,7 @@ private fun WorktreeNodeRow(node: LocalWorktreeNode, collapsed: Boolean, onToggl
         },
         enabled = !node.location.isMissing
     ) { contextMenuOpen ->
-        Tooltip(tooltip = { Text(text = worktreeTooltipLine(location = node.location)) }) {
+        DiffyTooltip(tooltip = { Text(text = worktreeTooltipLine(location = node.location)) }) {
             SidebarRow(
                 depth = 1,
                 text = node.folderName,
@@ -649,6 +663,7 @@ private fun LocalBranchRow(
     deletable: Boolean,
     branchActionEnabled: Boolean,
     tagCreationEnabled: Boolean,
+    checkoutEnabled: Boolean,
     createPullRequestEnabled: Boolean,
     attachWorktreeEnabled: Boolean,
     detachWorktree: Boolean,
@@ -659,7 +674,8 @@ private fun LocalBranchRow(
     onCreatePullRequest: () -> Unit,
     onAttachWorktree: () -> Unit,
     onDetachWorktree: () -> Unit,
-    onCheckout: () -> Unit
+    onSelect: () -> Unit,
+    onCheckout: (LocalBranchCheckoutTrigger) -> Unit
 ) {
     val current = ref.isHead
     val tint = localBranchTint(ref = ref)
@@ -672,6 +688,15 @@ private fun LocalBranchRow(
         SidebarContextMenuArea(
             items = {
                 buildList {
+                    add(
+                        ContextMenuItemOption(
+                            icon = AllIconsKeys.Actions.CheckOut,
+                            actionType = null,
+                            enabled = checkoutEnabled,
+                            label = DiffyBundle.message("gitView.sidebar.branch.checkout"),
+                            action = { onCheckout(LocalBranchCheckoutTrigger.CONTEXT_MENU) }
+                        )
+                    )
                     if (branchActionEnabled) {
                         add(
                             ContextMenuItemOption(
@@ -741,7 +766,11 @@ private fun LocalBranchRow(
                 bold = current,
                 muted = missingOnRemote && !current && tint != LocalBranchTint.TRUNK,
                 textColor = branchColor,
-                onClick = onCheckout,
+                onClick = onSelect,
+                onDoubleClick = {
+                    onSelect()
+                    onCheckout(LocalBranchCheckoutTrigger.DOUBLE_CLICK)
+                },
                 contextMenuOpen = contextMenuOpen,
                 leading = {
                     Box(modifier = Modifier.size(size = 8.dp)) {

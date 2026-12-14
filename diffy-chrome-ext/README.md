@@ -33,6 +33,23 @@ the plugin icon                IDE port and POSTs the                 opens the 
   to come from the service worker because Chrome's Private Network Access and CORS rules block the page itself from
   calling `localhost`.
 
+### Clone in IntelliJ
+
+On a repository page, the **Clone** button of bitbucket.org opens a "Clone this repository" dialog. The extension adds a
+**Diffy** card to it, between the `git clone` field and the Sourcetree / VS Code cards, with a **Clone in IntelliJ**
+button (purple border). The word Diffy links to the plugin on the JetBrains Marketplace.
+
+- Needs the Diffy plugin **1.21.0 or newer**, with a workspace and a Projects Directory set.
+- The button clones the repository over SSH (whatever protocol the dialog shows) into `<Projects Directory>/<repo>`,
+  adds it to Watched Projects and opens it in a new IntelliJ window. A repository that is already in the Projects
+  Directory is opened instead. The page only shows "Cloning started. Check IntelliJ."; the result is reported as IntelliJ
+  notifications.
+- The button is disabled, with a reason below it, when no IDE with Diffy answers, when the plugin is set up for another
+  workspace or has no workspace, or when no Projects Directory is set.
+- The extension posts `{workspace, repo}` to `/api/diffy/clone`. The dialog is found by its role, the `git clone` field and the
+  Sourcetree / VS Code button labels, never by CSS class; if Bitbucket changes the dialog so it is not recognized, the
+  card is simply not shown.
+
 ## Background capture and delivery
 
 Every 15 minutes the service worker (`capture.js`, alarm `diffy-capture`) reads two things from `bitbucket.org` with
@@ -120,7 +137,7 @@ diagnostic log never contains them or pull request titles.
 | File | Purpose |
 | --- | --- |
 | `manifest.json` | MV3 manifest: permissions, content script match, service worker, icons, web-accessible icon. |
-| `content.js` | Injects the Open in IntelliJ icon link and the floating Diffy sync button on bitbucket.org pages. |
+| `content.js` | Injects the Open in IntelliJ icon link, the Clone in IntelliJ card of the Clone dialog and the floating Diffy sync button on bitbucket.org pages. |
 | `background.js` | Service worker: IDE port discovery, caching, the POST request, and the capture alarm wiring. |
 | `lib/log.js` | Diagnostic logger: console plus a 200 entry ring buffer in `chrome.storage.local`. |
 | `capture.js` | Bitbucket client, 15 minute capture cycle, and delivery to IntelliJ with offline cache. |

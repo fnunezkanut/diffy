@@ -29,6 +29,7 @@ import androidx.compose.ui.zIndex
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestReviewer
 import com.github.fnunezkanut.bbcloud.bitbucket.ReviewerStatus
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.toComposeImageBitmap
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.LISTING_AUTHOR_AVATAR_SIZE_DP
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.ReviewerStack
@@ -36,7 +37,6 @@ import com.github.fnunezkanut.bbcloud.ui.pullrequests.reviewerOverflowLabel
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
@@ -92,7 +92,7 @@ internal fun ReviewerAvatarStack(
 
 @Composable
 private fun ReviewerAvatar(reviewer: PullRequestReviewer, avatarRevision: Int, avatarIconFor: (String?, javax.swing.Icon) -> javax.swing.Icon) {
-    Tooltip(tooltip = { Text(text = reviewerTooltip(reviewer = reviewer)) }) {
+    DiffyTooltip(tooltip = { Text(text = reviewerTooltip(reviewer = reviewer)) }) {
         Box(modifier = Modifier.size(REVIEWER_STACK_AVATAR_SIZE)) {
             val icon = remember(reviewer.avatarUrl, avatarRevision) {
                 avatarIconFor(reviewer.avatarUrl, AuthorAvatarCache.PLACEHOLDER_ICON).toComposeImageBitmap()
@@ -124,7 +124,7 @@ private fun ReviewerAvatar(reviewer: PullRequestReviewer, avatarRevision: Int, a
 
 @Composable
 private fun ReviewerOverflowCircle(stack: ReviewerStack) {
-    Tooltip(
+    DiffyTooltip(
         tooltip = {
             Column {
                 stack.hidden.forEach { reviewer ->

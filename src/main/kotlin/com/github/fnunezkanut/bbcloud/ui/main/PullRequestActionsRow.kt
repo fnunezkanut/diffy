@@ -13,8 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestAction
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyOutlinedActionButton
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 
 /**
  * The row of pull request action buttons (Merge, Approve / Unapprove, Request Changes / Changes Requested, Mark as
@@ -51,7 +51,7 @@ internal fun PullRequestActionsRow(
                     dotted = PullRequestActionVisibility.isDottedOutline(action)
                 )
             } else {
-                Tooltip(tooltip = { Text(text = tooltip) }) {
+                DiffyTooltip(tooltip = { Text(text = tooltip) }) {
                     DiffyOutlinedActionButton(
                         text = PullRequestActionVisibility.label(action),
                         icon = PullRequestActionVisibility.iconKey(action),

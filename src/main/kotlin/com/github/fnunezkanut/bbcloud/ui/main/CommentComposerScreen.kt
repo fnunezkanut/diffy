@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.bitbucket.CommentMentionResolver
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.commentThreadContentBackground
 import com.github.fnunezkanut.bbcloud.ui.components.dottedBorder
 import com.github.fnunezkanut.bbcloud.ui.components.reviewBarPurple
@@ -80,7 +81,6 @@ import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextArea
 import org.jetbrains.jewel.ui.component.TextField
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import org.jetbrains.jewel.ui.theme.textAreaStyle
@@ -288,7 +288,7 @@ private fun ExpandedCommentEditor(
             ) {
                 Text(text = DiffyBundle.message("main.branch.comments.cancel"))
             }
-            Tooltip(tooltip = { Text(text = viewModel.submitHint()) }) {
+            DiffyTooltip(tooltip = { Text(text = viewModel.submitHint()) }) {
                 DefaultButton(
                     modifier = composerActionButtonModifier,
                     onClick = submit,
@@ -328,7 +328,7 @@ private fun CommentMarkdownToolbar(viewModel: CommentComposerViewModel) {
         } else {
             DiffyBundle.message("main.branch.comments.preview")
         }
-        Tooltip(tooltip = { Text(text = previewLabel) }) {
+        DiffyTooltip(tooltip = { Text(text = previewLabel) }) {
             IconButton(onClick = { viewModel.togglePreview() }) {
                 Icon(
                     key = AllIconsKeys.Actions.Preview,
@@ -347,7 +347,7 @@ private fun CommentMarkdownToolbar(viewModel: CommentComposerViewModel) {
 @Composable
 private fun CommentMarkdownStyleButton(style: CommentMarkdownStyle, onClick: () -> Unit) {
     val tooltip = DiffyBundle.message(style.tooltipKey)
-    Tooltip(tooltip = { Text(text = tooltip) }) {
+    DiffyTooltip(tooltip = { Text(text = tooltip) }) {
         IconButton(
             onClick = onClick,
             modifier = Modifier.semantics { contentDescription = tooltip }

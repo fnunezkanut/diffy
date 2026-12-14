@@ -58,6 +58,7 @@ import com.github.fnunezkanut.bbcloud.review.WorktreePullRequestPageReloader
 import com.github.fnunezkanut.bbcloud.review.WorktreeTodoBannerViewModel
 import com.github.fnunezkanut.bbcloud.review.snapshotMatchesBranches
 import com.github.fnunezkanut.bbcloud.ui.air.AirPullRequestRebaser
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.diff.DiffyPullRequestDiffCommentService
 import com.github.fnunezkanut.bbcloud.ui.main.CheckedOutBranchPanel
 import com.github.fnunezkanut.bbcloud.ui.main.CommentEditor
@@ -112,7 +113,6 @@ import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import java.awt.BorderLayout
 import javax.swing.JComponent
@@ -1929,7 +1929,7 @@ private fun TakeoverContent(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Tooltip(tooltip = { Text(text = tooltip) }) {
+        DiffyTooltip(tooltip = { Text(text = tooltip) }) {
             Link(text = text, onClick = onOpenBitbucket)
         }
         if (viewModel.showCleanupButton) {

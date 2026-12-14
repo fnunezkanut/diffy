@@ -13,7 +13,22 @@ enum class CheckoutWarningKind {
     STATUS_UNAVAILABLE
 }
 
-/** The outcome of clicking a local branch in the Visual Git sidebar. */
+/** The sidebar control that requested a local branch checkout, for logging. */
+enum class LocalBranchCheckoutTrigger {
+    /** A double click on the local branch row. */
+    DOUBLE_CLICK,
+
+    /** Checkout in the local branch context menu. */
+    CONTEXT_MENU,
+
+    /** Checkout in a remote branch context menu that resolved to an existing local branch. */
+    REMOTE_BRANCH_MENU
+}
+
+/**
+ * The outcome of a local branch checkout request in the Visual Git sidebar (a double click or Checkout in the context
+ * menu).
+ */
 sealed interface BranchCheckoutDecision {
     /** The branch is not checked out in this worktree and no other worktree holds it. */
     data class Checkout(val branchName: String) : BranchCheckoutDecision
@@ -26,9 +41,9 @@ sealed interface BranchCheckoutDecision {
 }
 
 /**
- * Decides what a local branch click should do from the structural worktree state. A branch that is not in [states] is
- * free, which covers ordinary branches that no worktree has checked out. A branch that this worktree already has is a
- * no-op even when another worktree was forced to check it out as well.
+ * Decides what a local branch checkout request should do from the structural worktree state. A branch that is not in
+ * [states] is free, which covers ordinary branches that no worktree has checked out. A branch that this worktree
+ * already has is a no-op even when another worktree was forced to check it out as well.
  */
 fun branchCheckoutDecision(ref: GitRefEntry, states: Map<String, BranchWorktreeState>): BranchCheckoutDecision {
     return when (val state = states[ref.shortName]) {
@@ -44,4 +59,27 @@ fun branchCheckoutDecision(ref: GitRefEntry, states: Map<String, BranchWorktreeS
             if (ref.isHead) BranchCheckoutDecision.AlreadyCheckedOutHere else BranchCheckoutDecision.Checkout(branchName = ref.shortName)
         }
     }
+}
+
+/**
+ * True while a merge, rebase, cherry-pick or revert is in progress, when Visual Git does not start a local branch
+ * checkout. The remote branch Checkout that creates a new local branch is not covered.
+ */
+internal fun localBranchCheckoutBlockedByOperation(state: GitViewUiState): Boolean {
+    return state.operationState != GitOperationState.NONE
+}
+
+/**
+ * Whether the Checkout entry of a local branch context menu is enabled: not for the branch this worktree already has
+ * checked out, not while a checkout or a work tree detach runs, and not while a merge, rebase, cherry-pick or revert
+ * is in progress. A branch another worktree holds stays enabled so that choosing it explains the lock.
+ */
+internal fun localBranchCheckoutEnabled(ref: GitRefEntry, state: GitViewUiState): Boolean {
+    if (state.branchCheckoutInProgress || state.worktreeDetachInProgress) {
+        return false
+    }
+    if (localBranchCheckoutBlockedByOperation(state = state)) {
+        return false
+    }
+    return branchCheckoutDecision(ref = ref, states = state.branchWorktreeStates) !is BranchCheckoutDecision.AlreadyCheckedOutHere
 }

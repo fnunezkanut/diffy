@@ -32,6 +32,7 @@ import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestState
 import com.github.fnunezkanut.bbcloud.bitbucket.ReviewingPullRequest
 import com.github.fnunezkanut.bbcloud.ui.components.BRANCH_ARROW
 import com.github.fnunezkanut.bbcloud.ui.components.BranchChip
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.WorkspacePullRequestRow
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.toComposeImageBitmap
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.LISTING_ACTIVITY_COLUMN_WIDTH
@@ -44,7 +45,6 @@ import org.jetbrains.jewel.ui.component.Badge
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
@@ -294,7 +294,7 @@ private fun ListingBranchesCell(row: WorkspacePullRequestRow) {
 
 @Composable
 private fun ListingBranchesRow(row: WorkspacePullRequestRow) {
-    Tooltip(tooltip = { Text(text = row.branches) }) {
+    DiffyTooltip(tooltip = { Text(text = row.branches) }) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -323,7 +323,7 @@ private fun ListingBranchesRow(row: WorkspacePullRequestRow) {
  */
 @Composable
 private fun ListingCreatedCell(row: WorkspacePullRequestRow) {
-    Tooltip(tooltip = { Text(text = pullRequestAbsoluteDatesTooltip(summary = row.pullRequest.summary)) }) {
+    DiffyTooltip(tooltip = { Text(text = pullRequestAbsoluteDatesTooltip(summary = row.pullRequest.summary)) }) {
         Text(
             text = row.createdRelative,
             color = JewelTheme.globalColors.text.info,
@@ -336,7 +336,7 @@ private fun ListingCreatedCell(row: WorkspacePullRequestRow) {
 /** The balloon comment count. The count is the only activity figure a listing row shows. */
 @Composable
 private fun ListingActivityCell(row: WorkspacePullRequestRow) {
-    Tooltip(
+    DiffyTooltip(
         tooltip = {
             Text(
                 text = DiffyBundle.message(
@@ -362,7 +362,7 @@ private fun ListingActivityCell(row: WorkspacePullRequestRow) {
 /** The title link with its draft, state, and approved badges. Shared by the listing rows and the detail card. */
 @Composable
 private fun PullRequestTitleRow(row: WorkspacePullRequestRow, showStateBadge: Boolean, onOpenTitle: () -> Unit) {
-    Tooltip(tooltip = { Text(text = row.title) }) {
+    DiffyTooltip(tooltip = { Text(text = row.title) }) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -461,7 +461,7 @@ private fun PullRequestCard(
                         updatedRelative = row.updatedRelative,
                         createdRelative = row.createdRelative
                     )
-                    Tooltip(tooltip = { Text(text = authorDates.tooltipText) }) {
+                    DiffyTooltip(tooltip = { Text(text = authorDates.tooltipText) }) {
                         Text(
                             text = authorDates.visibleText,
                             color = JewelTheme.globalColors.text.info,

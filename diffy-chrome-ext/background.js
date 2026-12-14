@@ -3,7 +3,9 @@
 // Discovers the port of a running IntelliJ IDE that has the diffy plugin
 // installed (the IDE built-in server uses the next free port in 63342-63361),
 // caches it for the browser session, and forwards "open" requests from the
-// content script as a POST to the plugin's REST endpoint.
+// content script as a POST to the plugin's REST endpoint. The same path serves the
+// "Clone in IntelliJ" card of the bitbucket.org Clone dialog: "cloneInfo" tells
+// the card whether it can work, "clone" posts to /api/diffy/clone.
 //
 // The request must originate here, in the service worker, rather than from the
 // page: Chrome's Private Network Access and CORS rules block bitbucket.org
@@ -52,6 +54,9 @@ async function pingInfo(port) {
         if (result.workspace) {
           body.workspace = result.workspace;
         }
+        if (typeof result.projectsDirectorySet === "boolean") {
+          body.projectsDirectorySet = result.projectsDirectorySet;
+        }
         body.originRecognized = result.recognized;
         if (result.endpointMissing) {
           body.pluginOutdated = true;
@@ -59,7 +64,8 @@ async function pingInfo(port) {
       }
     }
     const workspaceReported = Boolean(body.workspace);
-    log.info("ping", "Found a diffy IDE", { port, version: body.version, workspaceReported });
+    const projectsDirectorySet = typeof body.projectsDirectorySet === "boolean" ? body.projectsDirectorySet : null;
+    log.info("ping", "Found a diffy IDE", { port, version: body.version, workspaceReported, projectsDirectorySet });
     if (!workspaceReported) {
       log.warn("ping", "Ping reply has no workspace", {
         port,
@@ -79,8 +85,9 @@ async function pingInfo(port) {
 }
 
 // Asks POST /api/diffy/workspace and returns
-//   { recognized: true, workspace: "<slug>" }  workspace configured,
-//   { recognized: true, workspace: null }      recognized, none configured,
+//   { recognized: true, workspace: "<slug>", projectsDirectorySet }  workspace configured,
+//   { recognized: true, workspace: null, projectsDirectorySet }      recognized, none configured,
+// where projectsDirectorySet is a boolean, or null for a plugin that does not send it,
 //   { recognized: false, workspace: null }     IDE did not recognize this extension,
 //   { endpointMissing: true, recognized: false, workspace: null }  plugin without the endpoint (404),
 // or null on any other HTTP error, timeout, or non-JSON reply.
@@ -106,7 +113,8 @@ async function fetchWorkspace(port) {
       return { recognized: false, workspace: null };
     }
     const workspace = typeof body.workspace === "string" && body.workspace ? body.workspace : null;
-    return { recognized: true, workspace };
+    const projectsDirectorySet = typeof body.projectsDirectorySet === "boolean" ? body.projectsDirectorySet : null;
+    return { recognized: true, workspace, projectsDirectorySet };
   } catch (error) {
     log.debug("ping", "Workspace request failed", { port, reason: error && error.name });
     return null;
@@ -248,6 +256,93 @@ async function openPullRequest(msg) {
   }
 }
 
+function isSlug(value) {
+  return typeof value === "string" && /^[A-Za-z0-9._-]+$/.test(value) && value !== "." && value !== "..";
+}
+
+// Chrome grants the host permissions at install, so there is nothing to check.
+// Kept in both extensions so cloneInfo is the same code.
+async function hostPermissionsGranted() {
+  return true;
+}
+
+const IDE_NOT_RUNNING_MESSAGE = "Start IntelliJ with the Diffy plugin to clone from here.";
+
+// Tells the Clone dialog card whether it can work: { ideFound, workspace, projectsDirectorySet, message }.
+// workspace is the configured slug or null; projectsDirectorySet is a boolean, or null for a plugin that does
+// not report it. message explains why the button must stay disabled when there is no IDE. Never throws.
+async function cloneInfo() {
+  try {
+    if (!(await hostPermissionsGranted())) {
+      log.info("clone", "Host permissions are missing");
+      return {
+        ideFound: false,
+        workspace: null,
+        projectsDirectorySet: null,
+        message: "Allow Diffy to access 127.0.0.1 in about:addons.",
+      };
+    }
+    const ide = await findIde();
+    if (!ide) {
+      log.info("clone", "No IDE for the clone card", { ideFound: false });
+      return { ideFound: false, workspace: null, projectsDirectorySet: null, message: IDE_NOT_RUNNING_MESSAGE };
+    }
+    const workspace = ide.info.workspace || null;
+    const projectsDirectorySet =
+      typeof ide.info.projectsDirectorySet === "boolean" ? ide.info.projectsDirectorySet : null;
+    log.info("clone", "IDE found for the clone card", { ideFound: true, workspaceReported: Boolean(workspace) });
+    return { ideFound: true, workspace, projectsDirectorySet, message: null };
+  } catch (error) {
+    log.warn("clone", "Could not read the clone info", { reason: error && error.name });
+    return { ideFound: false, workspace: null, projectsDirectorySet: null, message: IDE_NOT_RUNNING_MESSAGE };
+  }
+}
+
+// Asks the plugin to clone a repository over SSH (POST /api/diffy/clone). Fire and forget: the reply only says
+// whether the plugin accepted the request; the outcome is shown by IntelliJ notifications.
+async function cloneRepository(msg) {
+  const startedAt = Date.now();
+  log.info("clone", "Clone requested", { workspace: msg.workspace, repo: msg.repo });
+  const port = await findPort();
+  if (!port) {
+    log.warn("clone", "IntelliJ not running");
+    return { ok: false, message: "IntelliJ not running" };
+  }
+
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/api/diffy/clone`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // Forward only the two contract fields, never the raw message.
+      body: JSON.stringify({ workspace: msg.workspace, repo: msg.repo }),
+    });
+    if (response.status === 404) {
+      log.info("clone", "Clone endpoint is missing, the plugin is outdated", {
+        port,
+        status: response.status,
+        elapsedMs: Date.now() - startedAt,
+      });
+      return { ok: false, message: "Update the Diffy plugin to 1.21.0 or newer" };
+    }
+    const body = await response.json();
+    log.info("clone", "Clone answered", {
+      port,
+      status: response.status,
+      replyStatus: typeof body.status === "string" ? body.status : null,
+      elapsedMs: Date.now() - startedAt,
+    });
+    return {
+      ok: body.status === "accepted",
+      message: body.message ?? body.status,
+    };
+  } catch (error) {
+    // The IDE may have been quit between the ping and the POST; drop the cache so the next click rescans.
+    log.warn("clone", "IntelliJ not reachable", { port, reason: error && error.name });
+    await clearCachedPort();
+    return { ok: false, message: "IntelliJ not reachable" };
+  }
+}
+
 const OPEN_STATUS_TIMEOUT_MS = 2000;
 const OPEN_STATES = new Set(["opening", "opened", "failed", "unknown"]);
 
@@ -338,6 +433,30 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     })().catch((error) => {
       log.error("open", "Open status failed", { reason: error && error.message });
       reply({ state: "failed", message: "IntelliJ not reachable" });
+    });
+    return true;
+  }
+  if (msg && msg.type === "cloneInfo") {
+    // The Clone dialog card on bitbucket.org: is an IDE with Diffy running, and is it set up for this repository?
+    (async () => {
+      reply(await cloneInfo());
+    })().catch((error) => {
+      log.error("clone", "Clone info failed", { reason: error && error.message });
+      reply({ ideFound: false, workspace: null, projectsDirectorySet: null, message: IDE_NOT_RUNNING_MESSAGE });
+    });
+    return true;
+  }
+  if (msg && msg.type === "clone") {
+    // The "Clone in IntelliJ" button of the Clone dialog card.
+    if (!isSlug(msg.workspace) || !isSlug(msg.repo)) {
+      reply({ ok: false, message: "Not a Bitbucket repository" });
+      return false;
+    }
+    (async () => {
+      reply(await cloneRepository(msg));
+    })().catch((error) => {
+      log.error("clone", "Clone failed", { reason: error && error.message });
+      reply({ ok: false, message: "Could not clone" });
     });
     return true;
   }

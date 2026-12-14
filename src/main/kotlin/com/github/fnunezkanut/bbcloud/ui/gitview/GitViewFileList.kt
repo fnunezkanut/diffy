@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.git.view.GitStageState
 import com.github.fnunezkanut.bbcloud.git.view.GitStatusEntry
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.contextHelpForeground
 import com.github.fnunezkanut.bbcloud.ui.components.panelBackground
 import com.intellij.openapi.diagnostic.logger
@@ -49,7 +50,6 @@ import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.component.TriStateCheckbox
 import org.jetbrains.jewel.ui.component.styling.ButtonColors
 import org.jetbrains.jewel.ui.component.styling.ButtonStyle
@@ -291,7 +291,7 @@ private fun PendingFileActionButton(
         }
     }
     if (!enabled && disabledTooltip != null) {
-        Tooltip(tooltip = { Text(text = disabledTooltip) }) { button() }
+        DiffyTooltip(tooltip = { Text(text = disabledTooltip) }) { button() }
     } else {
         button()
     }
@@ -342,7 +342,7 @@ private fun StageCheckbox(entry: GitStatusEntry, enabled: Boolean, onToggle: () 
         GitStageState.PARTIAL -> ToggleableState.Indeterminate
     }
     if (entry.isConflicted) {
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("gitView.files.conflict.tooltip")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("gitView.files.conflict.tooltip")) }) {
             TriStateCheckbox(state = toggleable, onClick = {}, enabled = false)
         }
     } else {

@@ -45,9 +45,13 @@ class DiffyWorkspaceRestService : RestService() {
     /** `workspaceSlugOrNull()` is a plain settings read, so it is safe on a Netty thread. */
     override fun execute(urlDecoder: QueryStringDecoder, request: FullHttpRequest, context: ChannelHandlerContext): String? {
         val origin = request.origin
-        val workspace = DiffyConfigurationService.getInstance().workspaceSlugOrNull()
+        val configuration = DiffyConfigurationService.getInstance()
+        val workspace = configuration.workspaceSlugOrNull()
+        val projectsDirectorySet = configuration.projectsDirectoryOrNull() != null
         if (isDiffyExtensionOrigin(origin = origin)) {
-            LOG.info("Answering the workspace request from the diffy extension: workspaceConfigured=${workspace != null}")
+            LOG.info(
+                "Answering the workspace request from the diffy extension: workspaceConfigured=${workspace != null}, projectsDirectorySet=$projectsDirectorySet"
+            )
         } else {
             LOG.info(
                 "Workspace request from origin $origin, expected ${DiffyExternalOrigins.expectedOriginsDescription()}; " +
@@ -57,7 +61,8 @@ class DiffyWorkspaceRestService : RestService() {
         val body = DiffyPingBody.build(
             origin = origin,
             version = DiffyBuildInfo.version() ?: UNKNOWN_VERSION,
-            workspace = workspace
+            workspace = workspace,
+            projectsDirectorySet = projectsDirectorySet
         )
         val httpResponse = response(JSON_CONTENT_TYPE, Unpooled.copiedBuffer(body, Charsets.UTF_8))
         sendResponse(request, context, httpResponse)

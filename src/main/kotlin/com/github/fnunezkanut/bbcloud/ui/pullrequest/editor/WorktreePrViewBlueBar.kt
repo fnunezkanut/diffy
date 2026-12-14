@@ -29,6 +29,7 @@ import com.github.fnunezkanut.bbcloud.ui.components.BRANCH_ARROW
 import com.github.fnunezkanut.bbcloud.ui.components.BranchChip
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyCompactOutlinedIconButton
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.HeaderLinesChangedIndicator
 import com.github.fnunezkanut.bbcloud.ui.components.labelForeground
 import com.github.fnunezkanut.bbcloud.ui.components.reviewBarPurple
@@ -36,7 +37,6 @@ import com.github.fnunezkanut.bbcloud.ui.main.ActionButtonOutlines
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.toComposeImageBitmap
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import javax.swing.Icon
 
@@ -121,7 +121,7 @@ private fun WorktreePrViewBlueBarHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SEGMENT_GAP)
     ) {
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("worktree.todoRow.openChangedFiles.tooltip")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("worktree.todoRow.openChangedFiles.tooltip")) }) {
             DiffyCompactOutlinedIconButton(
                 icon = AllIconsKeys.Actions.ListChanges,
                 contentDescription = DiffyBundle.message("worktree.todoRow.openChangedFiles"),
@@ -137,7 +137,7 @@ private fun WorktreePrViewBlueBarHeader(
                 }
             )
         }
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("worktree.todoRow.openPrPage.tooltip")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("worktree.todoRow.openPrPage.tooltip")) }) {
             DiffyCompactOutlinedIconButton(
                 icon = DiffyPluginIcons.pr,
                 contentDescription = DiffyBundle.message("worktree.todoRow.openPrPage"),
@@ -187,7 +187,7 @@ private fun WorktreePrViewBlueBarHeader(
             modifier = Modifier.weight(1f)
         )
         HeaderLinesChangedIndicator(lines = state.linesChanged)
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.header.refresh.tooltip")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.header.refresh.tooltip")) }) {
             DiffyCompactOutlinedIconButton(
                 icon = AllIconsKeys.Actions.Refresh,
                 contentDescription = DiffyBundle.message("main.branch.header.refresh"),

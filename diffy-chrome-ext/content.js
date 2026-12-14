@@ -9,6 +9,12 @@
 // parses workspace, repo, and PR id from the browser URL and injects the same
 // icon to the left of the PR title in the page header.
 //
+// In the "Clone this repository" dialog, a "Clone in IntelliJ" card goes between
+// the git clone field and the Sourcetree / VS Code cards. Its button asks the
+// plugin (through the background script) to clone the repository over SSH into
+// the Projects Directory and open it. The dialog is found by its role, the git
+// clone field and the visible button labels.
+//
 // A floating "Diffy sync" button (bottom left, signed-in users only) runs a capture
 // and delivery now instead of waiting for the 15 minute timer.
 //
@@ -48,6 +54,17 @@ const UNSUPPORTED_SPINNER_MS = 3000;
 const UNKNOWN_LIMIT = 3;
 const SPINNER_COLOR = "#2684ff";
 const SVG_NS = "http://www.w3.org/2000/svg";
+
+// The "Clone in IntelliJ" card of the bitbucket.org Clone dialog.
+const DIFFY_MARKETPLACE_URL = "https://plugins.jetbrains.com/plugin/35502-diffy--bitbucket-pr-review";
+const DIFFY_PURPLE = "#955AE0"; // ActionButtonOutlines.purple() in the plugin
+const CLONE_SECTION_SELECTOR = '[data-diffy-clone="1"]';
+const CLONE_COMMAND = /^\s*git clone\s+(\S+)/;
+const SSH_REMOTE = /^git@(?:ssh\.)?bitbucket\.org:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/;
+const HTTPS_REMOTE = /^https:\/\/(?:[^@/\s]+@)?bitbucket\.org\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/;
+const SLUG = /^[A-Za-z0-9._-]+$/;
+const THIRD_PARTY_CLONE_LABELS = ["clone in sourcetree", "clone in vs code"];
+const CLONE_LABEL = "Clone in IntelliJ";
 
 // The title anchor of a pull request row on list pages. Bitbucket keeps this
 // testing attribute stable, unlike its generated css-* class names.
@@ -607,6 +624,253 @@ async function ensureSyncButton() {
   }
 }
 
+// "Clone in IntelliJ" card of the Clone dialog. Like the rest of this file it relies
+// on roles, input values and visible button text only, never on css-* class names.
+
+function normalizedText(element) {
+  return (element.textContent || "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function isVisible(element) {
+  return element.getClientRects().length > 0;
+}
+
+// Returns the element the card is inserted after: the row of the git clone field.
+// When the Sourcetree / VS Code buttons are present, it is the largest ancestor of
+// the field that does not contain them, so the card lands between the field and
+// the two cards. Otherwise it is the field's row, found by walking up single-child
+// wrappers.
+function findCloneInputRow(dialog, input) {
+  const thirdParty = Array.from(dialog.querySelectorAll("a, button")).filter((element) =>
+    THIRD_PARTY_CLONE_LABELS.includes(normalizedText(element)),
+  );
+  let node = input;
+  if (thirdParty.length > 0) {
+    while (
+      node.parentElement &&
+      node.parentElement !== dialog &&
+      dialog.contains(node.parentElement) &&
+      !thirdParty.some((button) => node.parentElement.contains(button))
+    ) {
+      node = node.parentElement;
+    }
+    return node;
+  }
+  while (
+    node.parentElement &&
+    node.parentElement !== dialog &&
+    dialog.contains(node.parentElement) &&
+    node.parentElement.childElementCount === 1
+  ) {
+    node = node.parentElement;
+  }
+  return node;
+}
+
+function findCloneDialogs() {
+  const found = [];
+  const seen = new Set();
+  for (const dialog of document.querySelectorAll('[role="dialog"], [aria-modal="true"]')) {
+    if (seen.has(dialog) || !isVisible(dialog)) {
+      continue;
+    }
+    seen.add(dialog);
+    const input = Array.from(dialog.querySelectorAll("input, textarea")).find((field) =>
+      CLONE_COMMAND.test(field.value || ""),
+    );
+    if (!input) {
+      continue;
+    }
+    found.push({ dialog, input, inputRow: findCloneInputRow(dialog, input) });
+  }
+  return found;
+}
+
+// Reads the workspace and repository from the git clone URL, falling back to the
+// first two path segments of the page. Returns null unless both are plain slugs.
+function parseCloneTarget(input) {
+  const command = CLONE_COMMAND.exec(input.value || "");
+  if (!command) {
+    return null;
+  }
+  const remote = SSH_REMOTE.exec(command[1]) || HTTPS_REMOTE.exec(command[1]);
+  let workspace = remote ? remote[1] : null;
+  let repo = remote ? remote[2] : null;
+  if (!remote) {
+    const segments = location.pathname.split("/").filter(Boolean);
+    workspace = segments[0] || null;
+    repo = segments[1] || null;
+  }
+  const valid = (slug) => typeof slug === "string" && SLUG.test(slug) && slug !== "." && slug !== "..";
+  return valid(workspace) && valid(repo) ? { workspace, repo } : null;
+}
+
+function createCloneSection(target) {
+  const host = document.createElement("div");
+  host.dataset.diffyClone = "1";
+  host.dataset.diffyRepoKey = `${target.workspace}/${target.repo}`;
+  // No "all: initial": the card inherits the modal's font and color.
+  host.style.cssText = "display: block; margin-top: 16px;";
+  const shadow = host.attachShadow({ mode: "closed" });
+
+  const style = document.createElement("style");
+  style.textContent = `
+    .card {
+      border: 1px solid var(--ds-border, #dfe1e6); border-radius: var(--ds-border-radius, 3px);
+      padding: 16px 24px; color: var(--ds-text, #172b4d); font: inherit;
+    }
+    p { margin: 0 0 16px; }
+    a { color: var(--ds-link, #0c66e4); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    button {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--ds-background-neutral-subtle, transparent); border: 1px solid ${DIFFY_PURPLE};
+      border-radius: var(--ds-border-radius, 3px); color: var(--ds-text, #172b4d);
+      padding: 6px 12px; font: inherit; cursor: pointer;
+    }
+    button:hover { background: var(--ds-background-neutral-subtle-hovered, #091e420f); }
+    button:focus-visible { outline: 2px solid var(--ds-border-focused, #388bff); outline-offset: 2px; }
+    button[disabled] { opacity: 0.5; cursor: not-allowed; }
+    .status { margin: 8px 0 0; color: var(--ds-text-subtle, #44546f); font-size: 0.875em; }
+  `;
+
+  const card = document.createElement("div");
+  card.className = "card";
+
+  const text = document.createElement("p");
+  const link = document.createElement("a");
+  link.textContent = "Diffy";
+  link.href = DIFFY_MARKETPLACE_URL;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  text.append(link, document.createTextNode(" is a free Git plugin for IntelliJ and Bitbucket."));
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = CLONE_LABEL;
+  const defaultTitle = `Clone ${target.workspace}/${target.repo} into your Projects Directory and open it in IntelliJ`;
+  button.title = defaultTitle;
+
+  const status = document.createElement("p");
+  status.className = "status";
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
+  status.hidden = true;
+
+  card.append(text, button, status);
+  shadow.append(style, card);
+
+  function showStatus(message) {
+    status.textContent = message || "";
+    status.hidden = !message;
+  }
+
+  function disable(message) {
+    button.disabled = true;
+    button.title = message;
+    showStatus(message);
+  }
+
+  function applyInfo(info) {
+    if (!info || info.ideFound === false) {
+      disable((info && info.message) || "Start IntelliJ with the Diffy plugin to clone from here.");
+      return;
+    }
+    if (info.workspace === null || info.workspace === undefined) {
+      disable("Set a workspace in the Diffy plugin to clone from here.");
+      return;
+    }
+    if (typeof info.workspace === "string" && info.workspace.toLowerCase() !== target.workspace.toLowerCase()) {
+      disable(`Diffy is set up for the ${info.workspace} workspace.`);
+      return;
+    }
+    if (info.projectsDirectorySet === false) {
+      disable("Set a Projects Directory in Diffy to clone from here.");
+      return;
+    }
+    button.disabled = false;
+    button.title = defaultTitle;
+    showStatus("");
+  }
+
+  (async () => {
+    try {
+      applyInfo(await chrome.runtime.sendMessage({ type: "cloneInfo" }));
+    } catch (error) {
+      console.debug("[diffy] clone info failed", error && error.message);
+      disable(messageOf(error));
+    }
+  })();
+
+  function restoreLabel() {
+    button.replaceChildren(document.createTextNode(CLONE_LABEL));
+    button.removeAttribute("aria-busy");
+  }
+
+  let inFlight = false;
+  button.addEventListener("click", async () => {
+    if (inFlight || button.disabled) {
+      return;
+    }
+    inFlight = true;
+    console.info("[diffy] clone in IntelliJ clicked", { repo: target.repo });
+    button.replaceChildren(createSpinner(), document.createTextNode("Cloning…"));
+    button.setAttribute("aria-busy", "true");
+    button.disabled = true;
+    showStatus("");
+
+    let result;
+    try {
+      result = await chrome.runtime.sendMessage({ type: "clone", workspace: target.workspace, repo: target.repo });
+    } catch (error) {
+      console.warn("[diffy] clone got no reply", error && error.message);
+      result = { ok: false, message: messageOf(error) };
+    }
+    restoreLabel();
+    if (result && result.ok) {
+      showStatus("Cloning started. Check IntelliJ.");
+      // Keep the button off for a while to discourage a double click.
+      window.setTimeout(() => {
+        inFlight = false;
+        button.disabled = false;
+      }, RETRY_RESET_MS);
+      return;
+    }
+    console.warn("[diffy] clone failed", { message: result && result.message });
+    showStatus((result && result.message) || "Could not clone. Check IntelliJ.");
+    inFlight = false;
+    button.disabled = false;
+  });
+
+  return host;
+}
+
+function addCloneSections() {
+  if (window.top !== window) {
+    return;
+  }
+  try {
+    for (const { dialog, input, inputRow } of findCloneDialogs()) {
+      const target = parseCloneTarget(input);
+      if (!target) {
+        console.debug("[diffy] clone section: the dialog is not for a Bitbucket repository");
+        continue;
+      }
+      const key = `${target.workspace}/${target.repo}`;
+      const existing = dialog.querySelector(CLONE_SECTION_SELECTOR);
+      if (existing && existing.dataset.diffyRepoKey === key) {
+        continue;
+      }
+      if (existing) {
+        existing.remove();
+      }
+      inputRow.after(createCloneSection(target));
+    }
+  } catch (error) {
+    console.debug("[diffy] clone section", error && error.message);
+  }
+}
+
 // Bitbucket is a single-page app; rows load after the initial render. Coalesce
 // observer callbacks with requestAnimationFrame so a burst of DOM mutations
 // triggers at most one injection pass per frame.
@@ -621,6 +885,7 @@ function scheduleAddLinks() {
     scheduled = false;
     addPullRequestTitleLink();
     addLinks();
+    addCloneSections();
     ensureSyncButton();
   });
 }
@@ -638,6 +903,7 @@ function installNavigationHooks() {
 
 addPullRequestTitleLink();
 addLinks();
+addCloneSections();
 ensureSyncButton();
 installNavigationHooks();
 document.addEventListener("visibilitychange", () => {

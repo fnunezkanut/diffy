@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.git.FileLineCount
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.LinesChangedBadge
 import com.github.fnunezkanut.bbcloud.ui.components.RoundedBadge
 import com.github.fnunezkanut.bbcloud.ui.components.actionButtonHoverBackground
@@ -49,7 +50,6 @@ import org.jetbrains.jewel.ui.component.IconButton
 import org.jetbrains.jewel.ui.component.LazyTree
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import java.awt.datatransfer.StringSelection
 
@@ -199,7 +199,7 @@ private fun ChangesTreeToolbar(onExpandAll: () -> Unit, onCollapseAll: () -> Uni
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.filesChanged.expandAll")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.filesChanged.expandAll")) }) {
             IconButton(onClick = onExpandAll) {
                 Icon(
                     key = AllIconsKeys.Actions.Expandall,
@@ -207,7 +207,7 @@ private fun ChangesTreeToolbar(onExpandAll: () -> Unit, onCollapseAll: () -> Uni
                 )
             }
         }
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.filesChanged.collapseAll")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.filesChanged.collapseAll")) }) {
             IconButton(onClick = onCollapseAll) {
                 Icon(
                     key = AllIconsKeys.Actions.Collapseall,
@@ -295,7 +295,7 @@ private fun DirectoryRowContent(
  */
 @Composable
 private fun ViewedTick(tooltip: String, modifier: Modifier = Modifier) {
-    Tooltip(tooltip = { Text(text = tooltip) }) {
+    DiffyTooltip(tooltip = { Text(text = tooltip) }) {
         Icon(
             key = AllIconsKeys.Actions.Checked,
             contentDescription = tooltip,
@@ -355,7 +355,7 @@ private fun FileChangeRowContent(row: PullRequestFileChangeRow, viewModel: PullR
                 maxLines = 1
             )
             if (row.commentCount > 0) {
-                Tooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.filesChanged.commentCount.tooltip", row.commentCount)) }) {
+                DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.filesChanged.commentCount.tooltip", row.commentCount)) }) {
                     RoundedBadge(
                         text = row.commentCount.toString(),
                         fillColor = actionButtonHoverBackground(),

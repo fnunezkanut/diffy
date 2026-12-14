@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyCompactOutlinedIconButton
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyOutlinedActionButton
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.REPOSITORY_ICON_SIZE
 import com.github.fnunezkanut.bbcloud.ui.components.actionButtonHoverBackground
 import com.github.fnunezkanut.bbcloud.ui.main.ActionButtonOutlines
@@ -54,7 +55,6 @@ import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
@@ -115,7 +115,7 @@ private fun RecentProjectsFooter(state: RecentProjectsUiState, onClearAll: () ->
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("recentProjects.footer.clearAll.tooltip")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("recentProjects.footer.clearAll.tooltip")) }) {
             DiffyOutlinedActionButton(
                 text = DiffyBundle.message("recentProjects.footer.clearAll"),
                 icon = AllIconsKeys.Actions.Close,
@@ -125,7 +125,7 @@ private fun RecentProjectsFooter(state: RecentProjectsUiState, onClearAll: () ->
             )
         }
         Spacer(modifier = Modifier.weight(1f))
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("recentProjects.footer.removeAllWorktrees.tooltip")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("recentProjects.footer.removeAllWorktrees.tooltip")) }) {
             DiffyOutlinedActionButton(
                 text = DiffyBundle.message("recentProjects.footer.removeAllWorktrees"),
                 icon = AllIconsKeys.Actions.GC,
@@ -199,7 +199,7 @@ private fun RecentProjectsSearchField(query: String, onQueryChange: (String) -> 
             }
         )
         if (fieldValue.text.isNotEmpty()) {
-            Tooltip(tooltip = { Text(text = DiffyBundle.message("recentProjects.search.clear.tooltip")) }) {
+            DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("recentProjects.search.clear.tooltip")) }) {
                 Icon(
                     key = AllIconsKeys.Actions.Close,
                     contentDescription = DiffyBundle.message("recentProjects.search.clear.tooltip"),
@@ -288,7 +288,7 @@ private fun RecentProjectRowItem(row: RecentProjectRow, viewModel: RecentProject
             items
         }
     ) {
-        Tooltip(
+        DiffyTooltip(
             tooltip = { Text(text = DiffyBundle.message("recentProjects.row.missing.tooltip")) },
             enabled = !row.exists
         ) {
@@ -333,7 +333,7 @@ private fun RecentProjectRowItem(row: RecentProjectRow, viewModel: RecentProject
                             )
                         }
                         Spacer(modifier = Modifier.width(4.dp))
-                        Tooltip(
+                        DiffyTooltip(
                             tooltip = { Text(text = row.path) },
                             modifier = Modifier.weight(1f, fill = false)
                         ) {
@@ -353,7 +353,7 @@ private fun RecentProjectRowItem(row: RecentProjectRow, viewModel: RecentProject
                                 tint = secondaryColor
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Tooltip(
+                            DiffyTooltip(
                                 tooltip = { Text(text = row.branch) },
                                 modifier = Modifier.weight(1f, fill = false)
                             ) {
@@ -387,7 +387,7 @@ private fun RecentProjectRowActions(row: RecentProjectRow, canRemoveWorktree: Bo
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("recentProjects.row.remove.tooltip")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("recentProjects.row.remove.tooltip")) }) {
             DiffyCompactOutlinedIconButton(
                 icon = AllIconsKeys.Actions.Close,
                 contentDescription = DiffyBundle.message("recentProjects.row.remove.contentDescription", row.name),
@@ -397,7 +397,7 @@ private fun RecentProjectRowActions(row: RecentProjectRow, canRemoveWorktree: Bo
             )
         }
         if (canRemoveWorktree) {
-            Tooltip(tooltip = { Text(text = DiffyBundle.message("recentProjects.row.removeWorktree.tooltip")) }) {
+            DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("recentProjects.row.removeWorktree.tooltip")) }) {
                 DiffyCompactOutlinedIconButton(
                     icon = AllIconsKeys.Actions.GC,
                     contentDescription = DiffyBundle.message("recentProjects.row.removeWorktree.contentDescription", row.name),

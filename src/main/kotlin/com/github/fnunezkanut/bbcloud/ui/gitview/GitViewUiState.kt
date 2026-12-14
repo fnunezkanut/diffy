@@ -133,6 +133,8 @@ data class GitViewUiState(
     val stashInProgress: Boolean = false,
     /** True while the native Push dialog's request runs. */
     val pushInProgress: Boolean = false,
+    /** True while the toolbar Pull runs, so a second pull is ignored and other writes can wait for it. */
+    val pullInProgress: Boolean = false,
     val commitAuthor: GitCommitAuthor? = null,
     /** The Bitbucket identity of each commit author that matched; empty without a Bitbucket remote. */
     val authorMatches: Map<GitViewAuthor, GitViewAuthorMatch> = emptyMap(),
@@ -251,9 +253,15 @@ fun pushAllowed(state: GitViewUiState): Boolean {
     return !(state.amendLastCommit && alreadyPushed)
 }
 
-/** False while a push runs or when there is no remote or local branch to push. */
+/** False while a push or pull runs or when there is no remote or local branch to push. */
 fun pushAvailable(state: GitViewUiState): Boolean {
-    return !state.pushInProgress && state.remoteNames.isNotEmpty() && state.refs.any { ref -> ref.kind == GitRefKind.LOCAL }
+    return !state.pushInProgress && !state.pullInProgress && state.remoteNames.isNotEmpty() &&
+        state.refs.any { ref -> ref.kind == GitRefKind.LOCAL }
+}
+
+/** False while a pull or push runs. An unclear target is still clickable because the IntelliJ Pull dialog is useful. */
+fun pullAvailable(state: GitViewUiState): Boolean {
+    return !state.pullInProgress && !state.pushInProgress
 }
 
 /** Amend needs a commit to amend. */
@@ -678,14 +686,13 @@ fun currentBranchWorktreeLabel(state: GitViewUiState): CurrentBranchWorktreeLabe
 
 /**
  * True when the branch header row has something to say: an operation in progress, a branch that another worktree has
- * checked out too, a work tree folder that is missing, or the current folder being a linked or pull request work tree.
- * Otherwise the row would only repeat the branch name that the sidebar and the commit table already show.
+ * checked out too, or a work tree folder that is missing. The branch, its sync state and the current work tree are shown
+ * in the sidebar.
  */
 fun branchHeaderVisible(state: GitViewUiState): Boolean {
     return state.operationState != GitOperationState.NONE ||
         currentBranchWorktreeLabel(state = state) != CurrentBranchWorktreeLabel.None ||
-        hasPrunableWorktrees(state = state) ||
-        state.currentWorktree?.let { current -> current.pullRequestId != null || current.isLinkedWorktree } == true
+        hasPrunableWorktrees(state = state)
 }
 
 /** The worktrees other than the one the project is open in, for the worktree popup. */

@@ -47,6 +47,7 @@ import com.github.fnunezkanut.bbcloud.ui.air.AirChatBridge
 import com.github.fnunezkanut.bbcloud.ui.air.AirCommentSender
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyCompactOutlinedIconButton
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.RoundedBadge
 import com.github.fnunezkanut.bbcloud.ui.components.commentThreadContentBackground
 import com.github.fnunezkanut.bbcloud.ui.components.conversationMetaStripBackground
@@ -61,7 +62,6 @@ import org.jetbrains.jewel.ui.component.IconButton
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 
 /** Which headline phrase a comment meta block shows. */
 enum class ConversationMetaHeadlineKind {
@@ -238,7 +238,7 @@ private fun CardLocationStrip(
         Row(verticalAlignment = Alignment.CenterVertically) {
             val path = ConversationThreadRules.existingInlinePath(comment = comment) { candidate -> host.fileExists(path = candidate) }
             if (path == null) {
-                Tooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.history.location.pr.tooltip")) }) {
+                DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.history.location.pr.tooltip")) }) {
                     Icon(
                         key = DiffyPluginIcons.pr,
                         contentDescription = DiffyBundle.message("main.branch.history.location.pr"),
@@ -258,7 +258,7 @@ private fun CardLocationStrip(
                         }
                     )
                 }
-                Tooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.history.location.copy.tooltip")) }) {
+                DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.history.location.copy.tooltip")) }) {
                     IconButton(
                         onClick = { host.copyPath(path = fullPath) }
                     ) {
@@ -394,7 +394,7 @@ private fun CardMetaActions(comment: PullRequestComment, headlineKind: Conversat
         }
         actions.forEach { action ->
             val tooltip = CommentThreadActionVisibility.tooltip(action = action)
-            Tooltip(tooltip = { Text(text = tooltip) }) {
+            DiffyTooltip(tooltip = { Text(text = tooltip) }) {
                 DiffyCompactOutlinedIconButton(
                     icon = CommentThreadActionVisibility.iconKey(action = action),
                     contentDescription = tooltip,
@@ -439,7 +439,7 @@ private fun CardMetaActions(comment: PullRequestComment, headlineKind: Conversat
 @Composable
 private fun CardSendToAirButton(comment: PullRequestComment, host: CommentThreadCardHost) {
     val label = DiffyBundle.message("main.branch.comments.actions.sendToAir")
-    Tooltip(tooltip = { Text(text = label) }) {
+    DiffyTooltip(tooltip = { Text(text = label) }) {
         DiffyCompactOutlinedIconButton(
             icon = DiffyPluginIcons.sendToAir,
             contentDescription = label,

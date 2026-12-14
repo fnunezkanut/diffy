@@ -24,12 +24,12 @@ import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.review.BehindDestinationBarUiState
 import com.github.fnunezkanut.bbcloud.review.RebaseLinkMode
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.labelForeground
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 
 private val SEGMENT_GAP = 6.dp
 private val LINK_ICON_GAP = 4.dp
@@ -73,13 +73,13 @@ internal fun WorktreeBehindDestinationBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(SEGMENT_GAP)
             ) {
-                Tooltip(tooltip = { Text(text = iconTooltip) }) {
+                DiffyTooltip(tooltip = { Text(text = iconTooltip) }) {
                     Icon(key = DiffyPluginIcons.behindDestination, contentDescription = iconTooltip)
                 }
                 // The weight sits on this Box, not on the Text: Tooltip wraps its content in its own container, so a weight on
                 // the Text would not be a direct child of the Row and the link would follow the message instead of the edge.
                 Box(modifier = Modifier.weight(1f)) {
-                    Tooltip(tooltip = { Text(text = state.tooltip) }) {
+                    DiffyTooltip(tooltip = { Text(text = state.tooltip) }) {
                         Text(
                             text = state.message,
                             color = labelForeground(),
@@ -101,7 +101,7 @@ internal fun WorktreeBehindDestinationBar(
 
 @Composable
 private fun RebaseWithAiLink(onClick: () -> Unit) {
-    Tooltip(tooltip = { Text(text = DiffyBundle.message("worktree.behindDestinationBar.rebaseWithAi.tooltip")) }) {
+    DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("worktree.behindDestinationBar.rebaseWithAi.tooltip")) }) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(LINK_ICON_GAP)
@@ -119,7 +119,7 @@ private fun RebaseWithAiLink(onClick: () -> Unit) {
 /** Replaces the link while a rebase runs. It is not clickable and has no icon, so it cannot be mistaken for the link. */
 @Composable
 private fun RebaseInProgressText() {
-    Tooltip(tooltip = { Text(text = DiffyBundle.message("worktree.behindDestinationBar.rebaseInProgress.tooltip")) }) {
+    DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("worktree.behindDestinationBar.rebaseInProgress.tooltip")) }) {
         Text(
             text = DiffyBundle.message("worktree.behindDestinationBar.rebaseInProgress"),
             color = JewelTheme.globalColors.text.info,

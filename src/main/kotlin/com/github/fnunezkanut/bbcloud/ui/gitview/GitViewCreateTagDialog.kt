@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
@@ -28,7 +29,6 @@ import org.jetbrains.jewel.bridge.compose
 import org.jetbrains.jewel.ui.component.CheckboxRow
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
-import org.jetbrains.jewel.ui.component.Tooltip
 import java.awt.Dimension
 import javax.swing.Action
 import javax.swing.JComponent
@@ -163,7 +163,7 @@ private fun CreateTagContent(
                 modifier = Modifier.weight(weight = 1f)
             )
         }
-        Tooltip(tooltip = { Text(text = pushAllTagsTooltip(remote = remote, pushInProgress = pushInProgress)) }) {
+        DiffyTooltip(tooltip = { Text(text = pushAllTagsTooltip(remote = remote, pushInProgress = pushInProgress)) }) {
             CheckboxRow(
                 text = DiffyBundle.message("gitView.tag.dialog.pushAllTags"),
                 checked = pushAllTags,

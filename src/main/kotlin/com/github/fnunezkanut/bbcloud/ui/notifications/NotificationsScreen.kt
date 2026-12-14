@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.external.DiffyBrowserEventCategory
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.toComposeImageBitmap
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.LISTING_SUBTITLE_SEPARATOR
 import org.jetbrains.jewel.foundation.theme.JewelTheme
@@ -53,7 +54,6 @@ import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.component.TriStateCheckbox
 import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
 import org.jetbrains.jewel.ui.icon.IconKey
@@ -134,7 +134,7 @@ private fun NotificationsFooter(state: NotificationsUiState, actions: Notificati
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("notifications.column.selectAll")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("notifications.column.selectAll")) }) {
             TriStateCheckbox(
                 state = state.selectAllState,
                 onClick = actions.onSelectAllClicked,
@@ -271,7 +271,7 @@ private fun NotificationRowItem(row: NotificationRow, rowIndex: Int, selected: B
 private fun MessageCell(row: NotificationRow, onMessageClicked: (NotificationRow) -> Unit, modifier: Modifier) {
     val hasLink = row.url?.startsWith("https://") == true
     Box(modifier = modifier.padding(top = 2.dp)) {
-        Tooltip(tooltip = { Text(text = row.eventTitle) }) {
+        DiffyTooltip(tooltip = { Text(text = row.eventTitle) }) {
             if (hasLink) {
                 Text(
                     text = row.eventTitle,
@@ -299,7 +299,7 @@ private fun TypeIconCell(row: NotificationRow) {
         modifier = Modifier.width(TYPE_COLUMN_WIDTH).padding(top = 2.dp),
         contentAlignment = Alignment.TopStart
     ) {
-        Tooltip(tooltip = { Text(text = row.typeLabel) }) {
+        DiffyTooltip(tooltip = { Text(text = row.typeLabel) }) {
             Icon(
                 key = notificationIconKey(category = row.category),
                 contentDescription = row.typeLabel,
@@ -359,7 +359,7 @@ private fun EventTitle(row: NotificationRow, onTitleClicked: (NotificationRow) -
     } else {
         Modifier
     }
-    Tooltip(tooltip = { Text(text = row.pullRequestTitle) }, modifier = semanticsModifier) {
+    DiffyTooltip(tooltip = { Text(text = row.pullRequestTitle) }, modifier = semanticsModifier) {
         if (row.pullRequestId == null) {
             Text(
                 text = row.pullRequestTitle,

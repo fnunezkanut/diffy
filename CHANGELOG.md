@@ -1,6 +1,13 @@
 # CHANGELOG
 
-## *1.20.0* - 2026-12-14
+## *1.21.0* - 2026-12-14
+* Added: Chrome and Firefox extensions (1.21.0) add a "Clone in IntelliJ" card to Bitbucket's clone dialog, backed by `/api/diffy/clone`; repositories clone over SSH into the Projects Directory, are added to Watched Projects and open in a new IntelliJ window, or open directly if already cloned
+* Changed: the Visual Git toolbar row no longer shows branch details; it appears only during a rebase, merge, cherry-pick or revert, when the branch is checked out in another worktree, or when a worktree folder is missing
+* Changed: Visual Git Pull uses the current branch's upstream (or the same-named branch on origin) without a dialog unless the target is unclear; pushing refreshes the IDE's git state so other git dialogs see the new upstream
+* Changed: in the Visual Git sidebar, click a local branch to highlight its latest commit; double-click or right-click and choose Checkout to check it out. During a merge, rebase, cherry-pick or revert, Checkout is disabled and double-click only highlights
+* Fixed: tooltips no longer cover the mouse pointer
+
+## *1.20.0* - 2026-12-13
 * Added: Beta version of a Visual Git tab and panel, too many changes to list here, will rebrand as 2.0.0 once more stable
 * Changed: the "PR Overview" button moved to the left of Run/Debug in the top-right toolbar section, with or without the JetBrains Air plugin
 

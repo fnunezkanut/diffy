@@ -40,6 +40,7 @@ class GitViewScreenActions(
     val available: Set<GitViewPlatformAction>,
     val onPlatformAction: (GitViewPlatformAction) -> Unit,
     val onPushClicked: () -> Unit,
+    val onPullClicked: () -> Unit,
     val onWorktreePillClicked: () -> Unit,
     val onOpenFile: (String) -> Unit,
     val onShowDiff: (String) -> Unit,
@@ -53,7 +54,7 @@ class GitViewScreenActions(
     val onCreatePullRequestRequested: (GitRefEntry) -> Unit,
     val onAttachWorktreeRequested: (GitRefEntry) -> Unit,
     val onDetachWorktreeRequested: (GitRefEntry) -> Unit,
-    val onLocalBranchCheckout: (GitRefEntry) -> Unit,
+    val onLocalBranchCheckout: (GitRefEntry, LocalBranchCheckoutTrigger) -> Unit,
     val onRemoteBranchCheckout: (GitRefEntry) -> Unit,
     val onRemoteBranchDeleteRequested: (GitRefEntry) -> Unit,
     val onStashClicked: (GitStashEntry) -> Unit,
@@ -84,9 +85,12 @@ fun GitViewHeader(viewModel: GitViewViewModel, actions: GitViewScreenActions) {
                     actions = actions,
                     uncommittedCount = state.statusEntries.size,
                     pushEnabled = pushAvailable(state = state),
+                    pullEnabled = pullAvailable(state = state),
+                    pullTooltip = pullTooltip(state = state),
                     branchEnabled = branchCreationAvailable(state = state),
                     branchDisabledTooltip = branchDisabledTooltip(state = state),
                     onPushClicked = actions.onPushClicked,
+                    onPullClicked = actions.onPullClicked,
                     onCommitClicked = viewModel::showChangesView,
                     onBranchClicked = { actions.onNewBranchRequested(null) }
                 )
@@ -110,7 +114,7 @@ fun GitViewHeader(viewModel: GitViewViewModel, actions: GitViewScreenActions) {
  * while allowing narrow Visual Git panes to show every control.
  */
 @Composable
-private fun AdaptiveHeaderControls(modifier: Modifier = Modifier, toolbar: @Composable () -> Unit, options: @Composable () -> Unit) {
+internal fun AdaptiveHeaderControls(modifier: Modifier = Modifier, toolbar: @Composable () -> Unit, options: @Composable () -> Unit) {
     Layout(
         modifier = modifier,
         content = {
@@ -119,28 +123,24 @@ private fun AdaptiveHeaderControls(modifier: Modifier = Modifier, toolbar: @Comp
         }
     ) { measurables, constraints ->
         check(measurables.size == 2) { "AdaptiveHeaderControls expects toolbar and options content" }
-        val intrinsicConstraints = Constraints(
-            minWidth = 0,
-            maxWidth = Constraints.Infinity,
-            minHeight = 0,
-            maxHeight = constraints.maxHeight
-        )
-        val intrinsicToolbar = measurables[0].measure(intrinsicConstraints)
-        val intrinsicOptions = measurables[1].measure(intrinsicConstraints)
+        // Compose only allows one measure() call per child per pass, so use intrinsic measurements to decide whether
+        // both groups fit before measuring each child exactly once.
+        val toolbarIntrinsicWidth = measurables[0].maxIntrinsicWidth(height = constraints.maxHeight)
+        val optionsIntrinsicWidth = measurables[1].maxIntrinsicWidth(height = constraints.maxHeight)
         val availableWidth = if (constraints.hasBoundedWidth) {
             constraints.maxWidth
         } else {
-            maxOf(intrinsicToolbar.width + intrinsicOptions.width, constraints.minWidth)
+            maxOf(toolbarIntrinsicWidth + optionsIntrinsicWidth, constraints.minWidth)
         }
-        val fitsOnOneRow = intrinsicToolbar.width + intrinsicOptions.width <= availableWidth
-        val wrappedConstraints = Constraints(
+        val fitsOnOneRow = toolbarIntrinsicWidth + optionsIntrinsicWidth <= availableWidth
+        val childConstraints = Constraints(
             minWidth = 0,
             maxWidth = availableWidth,
             minHeight = 0,
             maxHeight = constraints.maxHeight
         )
-        val toolbarPlaceable = if (fitsOnOneRow) intrinsicToolbar else measurables[0].measure(wrappedConstraints)
-        val optionsPlaceable = if (fitsOnOneRow) intrinsicOptions else measurables[1].measure(wrappedConstraints)
+        val toolbarPlaceable = measurables[0].measure(childConstraints)
+        val optionsPlaceable = measurables[1].measure(childConstraints)
         val width = if (constraints.hasBoundedWidth) {
             constraints.maxWidth
         } else {

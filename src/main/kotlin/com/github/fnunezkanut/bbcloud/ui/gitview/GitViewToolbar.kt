@@ -22,12 +22,12 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.contextHelpForeground
 import org.jetbrains.jewel.ui.Orientation
 import org.jetbrains.jewel.ui.component.Divider
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
@@ -55,8 +55,9 @@ private data class ToolbarButton(
 }
 
 /**
- * The SourceTree-style toolbar: icon-over-label buttons. Pull, fetch and merge call the IntelliJ git actions and hide
- * when the action is missing. Commit, Push and Branch are native Diffy buttons; Push opens the Visual Git dialog and
+ * The SourceTree-style toolbar: icon-over-label buttons. Pull pulls the current branch from its upstream (or the
+ * same-named branch on origin) and opens the IntelliJ Pull dialog only when the target is unclear. Fetch and merge
+ * call the IntelliJ git actions and hide when the action is missing. Commit, Push and Branch are native Diffy buttons; Push opens the Visual Git dialog and
  * stays visible as long as the repository has a remote and a local branch. Branch opens the Diffy New Branch dialog
  * and is disabled without a commit or while a git operation runs. Stashing is done from the pending files header
  * (Stash selected).
@@ -66,9 +67,12 @@ internal fun GitViewToolbar(
     actions: GitViewScreenActions,
     uncommittedCount: Int,
     pushEnabled: Boolean,
+    pullEnabled: Boolean,
+    pullTooltip: String?,
     branchEnabled: Boolean,
     branchDisabledTooltip: String?,
     onPushClicked: () -> Unit,
+    onPullClicked: () -> Unit,
     onCommitClicked: () -> Unit,
     onBranchClicked: () -> Unit
 ) {
@@ -83,7 +87,14 @@ internal fun GitViewToolbar(
                 badge = commitBadgeText(uncommittedCount = uncommittedCount),
                 tooltip = commitTooltip
             ),
-            ToolbarButton(icon = AllIconsKeys.Actions.CheckOut, name = "pull", action = GitViewPlatformAction.PULL, onClick = null),
+            ToolbarButton(
+                icon = AllIconsKeys.Actions.CheckOut,
+                name = "pull",
+                action = null,
+                onClick = onPullClicked,
+                tooltip = pullTooltip,
+                enabled = pullEnabled
+            ),
             ToolbarButton(
                 icon = AllIconsKeys.Vcs.Push,
                 name = "push",
@@ -130,7 +141,7 @@ private fun ToolbarButtonView(button: ToolbarButton, actions: GitViewScreenActio
     } else {
         Modifier.alpha(alpha = DISABLED_ALPHA)
     }
-    Tooltip(tooltip = { Text(text = button.tooltip ?: DiffyBundle.message(button.tooltipKey)) }) {
+    DiffyTooltip(tooltip = { Text(text = button.tooltip ?: DiffyBundle.message(button.tooltipKey)) }) {
         Column(
             modifier = clickModifier
                 .padding(horizontal = 6.dp, vertical = 2.dp)

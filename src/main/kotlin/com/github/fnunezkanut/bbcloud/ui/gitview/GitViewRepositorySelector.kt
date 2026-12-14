@@ -8,9 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import org.jetbrains.jewel.ui.component.ListComboBox
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 
 /**
  * The dropdown at the top of the Visual Git sidebar tool window that switches between the git repositories of the
@@ -21,7 +21,7 @@ internal fun GitViewRepositorySelector(choices: GitViewRepositoryChoices, modifi
     if (choices.labels.isEmpty()) {
         return
     }
-    Tooltip(tooltip = { Text(text = DiffyBundle.message("gitView.repository.tooltip")) }) {
+    DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("gitView.repository.tooltip")) }) {
         ListComboBox(
             items = choices.labels,
             selectedIndex = choices.selectedIndex.coerceIn(minimumValue = 0, maximumValue = choices.labels.lastIndex),

@@ -241,6 +241,17 @@ class GitViewSidebarTest {
         }
     }
 
+    @Test
+    fun `local branch menu bundle - should contain the Checkout label`() {
+        // GIVEN
+        val properties = Properties()
+        val stream = checkNotNull(DiffyPluginIcons::class.java.getResourceAsStream("/messages/DiffyBundle.properties"))
+        stream.use { properties.load(it) }
+
+        // THEN
+        properties.getProperty("gitView.sidebar.branch.checkout") shouldBe "Checkout"
+    }
+
     private fun svgRoot(path: String): Element {
         val stream = checkNotNull(DiffyPluginIcons::class.java.getResourceAsStream(path)) {
             "Missing resource $path"

@@ -72,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.contextHelpForeground
 import com.github.fnunezkanut.bbcloud.ui.components.panelBackground
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.toComposeImageBitmap
@@ -84,7 +85,6 @@ import org.jetbrains.jewel.ui.component.Divider
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import java.awt.Cursor
 import kotlin.math.roundToInt
@@ -341,7 +341,7 @@ internal fun GitViewCommitTable(viewModel: GitViewViewModel, onCreateTagRequeste
 @Composable
 private fun GraphCell(row: CommitTableRow, width: Dp, background: Color) {
     if (row is CommitTableRow.Commit && row.graph.isUnpushed) {
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("gitView.commits.unpushed.tooltip")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("gitView.commits.unpushed.tooltip")) }) {
             Box(modifier = Modifier.width(width = width).fillMaxHeight()) {
                 CommitGraphCanvas(row = row.graph, width = width, background = background)
             }
@@ -550,7 +550,7 @@ private fun CommitCells(
         overflow = TextOverflow.Ellipsis
     )
     Box(modifier = Modifier.width(width = layout.authorWidthDp.dp).padding(end = 8.dp)) {
-        Tooltip(
+        DiffyTooltip(
             tooltip = {
                 Column {
                     Text(text = authorIdentityLine(authorName = commit.authorName, authorEmail = commit.authorEmail))

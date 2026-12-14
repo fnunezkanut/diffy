@@ -22,7 +22,8 @@ import kotlin.time.TimeSource
 
 /**
  * The production [GitViewDataSource]. Reads run as plain git processes through [processRunner]. Writes (stage,
- * unstage, discard, prune, commit, push, create branch, delete branch, create, apply and drop stash) run through [writeRunner] with the [project], so git4idea's handler runs them and the IDE notices
+ * unstage, discard, prune, commit, push, pull, create branch, delete branch, create, apply and drop stash) run
+ * through [writeRunner] with the [project], so git4idea's handler runs them and the IDE notices
  * the index change.
  */
 class GitCliGitViewDataSource(
@@ -345,6 +346,34 @@ class GitCliGitViewDataSource(
                 GitViewResult.Success(value = Unit)
             } else {
                 LOG.debug("git push failed: setUpstream=$setUpstream")
+                GitViewResult.Failure(message = GitCommandOutput.lastOutputLine(result.combinedOutput).orEmpty())
+            }
+        }
+    }
+
+    override suspend fun pull(remote: String, branch: String): GitViewResult<GitPullOutcome> {
+        val parameters = pullArguments(remote = remote, branch = branch)
+        if (parameters == null) {
+            LOG.debug("Refusing to pull with an invalid remote or branch name")
+            return GitViewResult.Failure(message = "Invalid branch name")
+        }
+        val urls = loadRemoteUrls()
+        val remoteUrl = (urls as? GitViewResult.Success)?.value?.get(remote)?.firstOrNull()
+        return withContext(ioDispatcher) {
+            val started = TimeSource.Monotonic.markNow()
+            val result = writeRunner.run(
+                project = project,
+                workingDir = root,
+                command = GitCommand.PULL,
+                parameters = parameters,
+                remoteUrl = remoteUrl
+            )
+            val elapsed = started.elapsedNow().inWholeMilliseconds
+            if (result.success) {
+                LOG.debug("git pull succeeded in ${elapsed}ms")
+                GitViewResult.Success(value = GitPullOutcome(upToDate = isAlreadyUpToDate(output = result.combinedOutput)))
+            } else {
+                LOG.debug("git pull failed in ${elapsed}ms")
                 GitViewResult.Failure(message = GitCommandOutput.lastOutputLine(result.combinedOutput).orEmpty())
             }
         }
@@ -777,6 +806,26 @@ class GitCliGitViewDataSource(
         /** False for a blank value or one that starts with `-`, which git would read as an option. */
         internal fun isValidRefArgument(value: String): Boolean {
             return value.isNotBlank() && !value.startsWith("-")
+        }
+
+        /**
+         * The `git pull --no-edit` arguments for [remote] and [branch], or null when either is unsafe as a positional
+         * argument. No merge or rebase option is passed so the user's pull config decides.
+         */
+        internal fun pullArguments(remote: String, branch: String): List<String>? {
+            if (!isValidRefArgument(value = remote) || !isValidRefArgument(value = branch)) {
+                return null
+            }
+            return listOf("--no-edit", remote, branch)
+        }
+
+        /** True when git said there was nothing new to merge, rebase or fast-forward. */
+        internal fun isAlreadyUpToDate(output: String): Boolean {
+            val lower = output.lowercase()
+            if ("already up to date" in lower || "already up-to-date" in lower) {
+                return true
+            }
+            return Regex("current branch .* is up to date").containsMatchIn(lower)
         }
 
         /** The `git fetch` arguments for [remoteName], or null when it is unsafe as a positional argument. */

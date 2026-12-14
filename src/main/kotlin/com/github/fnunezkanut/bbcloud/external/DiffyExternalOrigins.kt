@@ -1,8 +1,8 @@
 package com.github.fnunezkanut.bbcloud.external
 
 /**
- * Browser origins that may call the Diffy REST endpoints `/api/diffy/open`, `/api/diffy/snapshot` and
- * `/api/diffy/workspace`.
+ * Browser origins that may call the Diffy REST endpoints `/api/diffy/open`, `/api/diffy/snapshot`,
+ * `/api/diffy/workspace` and `/api/diffy/clone`.
  */
 object DiffyExternalOrigins {
     /** The scheme prefix of every Chrome extension origin. */

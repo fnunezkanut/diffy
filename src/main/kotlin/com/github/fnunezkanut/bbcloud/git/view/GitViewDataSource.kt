@@ -41,6 +41,9 @@ data class GitPushRefStatus(val localBranch: String, val accepted: Boolean, val 
 /** The outcome of [GitViewDataSource.pushBranches]. */
 data class GitPushOutcome(val refs: List<GitPushRefStatus>, val trackingFailures: List<String>, val tagsPushed: Boolean?)
 
+/** The successful outcome of [GitViewDataSource.pull]: whether git reported that the branch was already up to date. */
+data class GitPullOutcome(val upToDate: Boolean)
+
 /** Everything the git view reads from and writes to one repository. */
 interface GitViewDataSource {
     /** Lists the commits of [scope]; [order] selects `--date-order` or `--topo-order`. */
@@ -147,6 +150,14 @@ interface GitViewDataSource {
 
     /** Pushes `HEAD` to [branch] on [remote], optionally setting the upstream. It never forces. */
     suspend fun push(remote: String, branch: String, setUpstream: Boolean): GitViewResult<Unit>
+
+    /**
+     * `git pull --no-edit <remote> <branch>` into the current branch of this data source's fixed repository root. No
+     * merge or rebase option is passed, so git applies the user's pull.rebase, branch.<name>.rebase and pull.ff config.
+     * Never forces. Invalid remote or branch names fail without running git. On success the value tells whether git
+     * reported that the branch was already up to date.
+     */
+    suspend fun pull(remote: String, branch: String): GitViewResult<GitPullOutcome>
 
     /**
      * Pushes the selected [branches] to [remote] in one `git push --porcelain`, then sets the upstream locally for the

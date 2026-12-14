@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.contextHelpForeground
 import com.github.fnunezkanut.bbcloud.ui.components.panelBackground
 import org.jetbrains.jewel.ui.component.Checkbox
@@ -43,7 +44,6 @@ import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextArea
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
 private val COMMIT_MESSAGE_MIN_HEIGHT = 40.dp
@@ -129,7 +129,7 @@ private fun BottomRow(viewModel: GitViewViewModel) {
             if (pushAllowed) {
                 push()
             } else {
-                Tooltip(tooltip = { Text(text = DiffyBundle.message("gitView.commit.push.amendPushed.tooltip")) }) { push() }
+                DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("gitView.commit.push.amendPushed.tooltip")) }) { push() }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space = 6.dp)) {
