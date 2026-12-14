@@ -7,6 +7,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
@@ -138,6 +139,80 @@ class PullRequestWorktreeRecentProjectsTest {
         // WHEN / THEN the failure does not escape
         shouldNotThrowAny {
             recentProjects.forget(worktreePath = worktreePath, groupName = groupName)
+        }
+    }
+
+    @Nested
+    inner class AddBranchWorktreeToGroup {
+        private val branchGroupName = "Branch work trees"
+        private val workTreeRoot: Path = Path.of("/tmp/.worktrees")
+        private val branchWorktree: Path = Path.of("/tmp/.worktrees/clone--feature-x")
+
+        @Test
+        fun `addBranchWorktreeToGroup - should create the group once and move the worktrees into it`() {
+            // GIVEN a gateway with no groups
+            val gateway = FakeRecentProjectsGateway()
+            val recentProjects = PullRequestWorktreeRecentProjects(gateway = gateway)
+
+            // WHEN two branch worktrees are added
+            recentProjects.addBranchWorktreeToGroup(
+                worktreePath = branchWorktree,
+                workTreeDirectory = workTreeRoot,
+                groupName = branchGroupName
+            )
+            recentProjects.addBranchWorktreeToGroup(
+                worktreePath = Path.of("/tmp/.worktrees/clone--feature-y"),
+                workTreeDirectory = workTreeRoot,
+                groupName = branchGroupName
+            )
+
+            // THEN
+            assertSoftly(gateway) {
+                addedGroups shouldHaveSize 1
+                addedGroups.single().name shouldBe branchGroupName
+                groups.single().projects shouldContainExactly listOf(
+                    "/tmp/.worktrees/clone--feature-x",
+                    "/tmp/.worktrees/clone--feature-y"
+                )
+            }
+        }
+
+        @Test
+        fun `addBranchWorktreeToGroup - should ignore pull request folders and folders outside the root`() {
+            // GIVEN
+            val gateway = FakeRecentProjectsGateway()
+            val recentProjects = PullRequestWorktreeRecentProjects(gateway = gateway)
+
+            // WHEN a PR folder, a folder outside the root and a plain clone are added
+            for (path in listOf(Path.of("/tmp/.worktrees/clone--pr-9"), Path.of("/tmp/other/clone--feature-x"), Path.of("/tmp/clone"))) {
+                recentProjects.addBranchWorktreeToGroup(
+                    worktreePath = path,
+                    workTreeDirectory = workTreeRoot,
+                    groupName = branchGroupName
+                )
+            }
+
+            // THEN the gateway is never called
+            assertSoftly(gateway) {
+                groups.shouldBeEmpty()
+                addedGroups.shouldBeEmpty()
+                movedPaths.shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `addBranchWorktreeToGroup - should swallow a gateway failure`() {
+            // GIVEN a gateway that throws on every call
+            val recentProjects = PullRequestWorktreeRecentProjects(gateway = FailingRecentProjectsGateway())
+
+            // WHEN / THEN the failure does not escape
+            shouldNotThrowAny {
+                recentProjects.addBranchWorktreeToGroup(
+                    worktreePath = branchWorktree,
+                    workTreeDirectory = workTreeRoot,
+                    groupName = branchGroupName
+                )
+            }
         }
     }
 

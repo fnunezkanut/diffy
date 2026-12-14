@@ -134,6 +134,41 @@ class DiffySettings : SimplePersistentStateComponent<DiffySettings.State>(State(
         var autoUpdateMainBranches by property(false)
 
         /**
+         * Default false: when true, the Visual Git graph includes remote-tracking branches. It is an IDE-wide view
+         * preference shared by all Visual Git tabs and projects, and it is set back to false by a settings reset.
+         * The option name is part of the persisted XML; do not rename it without a migration.
+         */
+        var visualGitShowRemoteBranches by property(false)
+
+        /**
+         * Default true: when true, the Visual Git commit table shows the Commit (short hash) column. It is an IDE-wide view
+         * preference shared by all Visual Git tabs and projects, and it is set back to true by a settings reset.
+         * The option name is part of the persisted XML; do not rename it without a migration. `BaseState` omits the default
+         * value, so existing installs need no migration.
+         */
+        var visualGitShowCommitHashes by property(true)
+
+        /**
+         * Default false: when true, the Visual Git history is listed in ancestor order (`git log --topo-order`) instead of
+         * date order. It is an IDE-wide view preference shared by all Visual Git tabs and projects, and it is set back to
+         * false by a settings reset. The option name is part of the persisted XML; do not rename it without a migration.
+         * `BaseState` omits the default value, so existing installs need no migration.
+         */
+        var visualGitUseAncestorOrdering by property(false)
+
+        /**
+         * The widths of the Visual Git commit-table columns, in logical dp. They are IDE-wide view preferences shared
+         * by every Visual Git tab, and a settings reset restores the defaults. A stored zero Description width means
+         * automatic sizing: the column fills the space left by the other columns until the user resizes it.
+         * `BaseState` omits the default values, so existing installs need no migration.
+         */
+        var visualGitGraphColumnWidthDp by property(22)
+        var visualGitCommitDateColumnWidthDp by property(150)
+        var visualGitCommitAuthorColumnWidthDp by property(180)
+        var visualGitCommitHashColumnWidthDp by property(70)
+        var visualGitCommitDescriptionColumnWidthDp by property(0)
+
+        /**
          * Default false: set to true once the plugin has turned on "Collapse unchanged fragments" for pull request
          * diffs, so a later choice of the user is not overwritten. The option name is part of the persisted XML; do not
          * rename it without a migration.
@@ -181,6 +216,65 @@ class DiffySettings : SimplePersistentStateComponent<DiffySettings.State>(State(
         get() = state.autoUpdateMainBranches
         set(value) {
             state.autoUpdateMainBranches = value
+        }
+
+    /** Whether Visual Git includes remote-tracking branches. See [State.visualGitShowRemoteBranches]. */
+    var visualGitShowRemoteBranches: Boolean
+        get() = state.visualGitShowRemoteBranches
+        set(value) {
+            state.visualGitShowRemoteBranches = value
+        }
+
+    /** Whether the Visual Git commit table shows the Commit column. See [State.visualGitShowCommitHashes]. */
+    var visualGitShowCommitHashes: Boolean
+        get() = state.visualGitShowCommitHashes
+        set(value) {
+            state.visualGitShowCommitHashes = value
+        }
+
+    /** Whether the Visual Git history is in ancestor order. See [State.visualGitUseAncestorOrdering]. */
+    var visualGitUseAncestorOrdering: Boolean
+        get() = state.visualGitUseAncestorOrdering
+        set(value) {
+            state.visualGitUseAncestorOrdering = value
+        }
+
+    /** The saved Graph column width in logical dp. See [State.visualGitGraphColumnWidthDp]. */
+    var visualGitGraphColumnWidthDp: Int
+        get() = state.visualGitGraphColumnWidthDp
+        set(value) {
+            state.visualGitGraphColumnWidthDp = value
+        }
+
+    /** The saved Date column width in logical dp. See [State.visualGitCommitDateColumnWidthDp]. */
+    var visualGitCommitDateColumnWidthDp: Int
+        get() = state.visualGitCommitDateColumnWidthDp
+        set(value) {
+            state.visualGitCommitDateColumnWidthDp = value
+        }
+
+    /** The saved Author column width in logical dp. See [State.visualGitCommitAuthorColumnWidthDp]. */
+    var visualGitCommitAuthorColumnWidthDp: Int
+        get() = state.visualGitCommitAuthorColumnWidthDp
+        set(value) {
+            state.visualGitCommitAuthorColumnWidthDp = value
+        }
+
+    /** The saved Commit column width in logical dp. See [State.visualGitCommitHashColumnWidthDp]. */
+    var visualGitCommitHashColumnWidthDp: Int
+        get() = state.visualGitCommitHashColumnWidthDp
+        set(value) {
+            state.visualGitCommitHashColumnWidthDp = value
+        }
+
+    /**
+     * The saved Description column width in logical dp, or zero for automatic sizing. See
+     * [State.visualGitCommitDescriptionColumnWidthDp].
+     */
+    var visualGitCommitDescriptionColumnWidthDp: Int
+        get() = state.visualGitCommitDescriptionColumnWidthDp
+        set(value) {
+            state.visualGitCommitDescriptionColumnWidthDp = value
         }
 
     /** Whether the Watched Projects table lists only watched projects. See [State.watchedProjectsShowOnlyWatched]. */

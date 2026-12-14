@@ -57,7 +57,7 @@ private const val BRANCH_PLACEHOLDER = "\u2026"
  *
  * To the left of the repository avatar sits a compact green-outlined changed-files button that opens the pull request
  * branch diff in the Version Control tool window; it is disabled until both branch names resolve. A second compact
- * purple-outlined button with the pull-request merge icon opens or refocuses the pull request overview editor page.
+ * purple-outlined button with the pull-request merge icon and a "PR Overview" label opens or refocuses the pull request overview editor page.
  *
  * @param state the bar content, shared across every editor's bar.
  * @param avatarIconFor resolves the 16 px repository avatar icon, falling back to a project placeholder while it loads.
@@ -144,7 +144,14 @@ private fun WorktreePrViewBlueBarHeader(
                 outlineColor = reviewBarPurple(),
                 enabled = true,
                 onClick = onOpenPrPage,
-                showOutline = true
+                showOutline = true,
+                trailingContent = {
+                    Text(
+                        text = DiffyBundle.message("worktree.todoRow.openPrPage.label"),
+                        color = labelForeground(),
+                        maxLines = 1
+                    )
+                }
             )
         }
         val icon = remember(state.repositoryAvatarUrl, state.avatarRevision) {

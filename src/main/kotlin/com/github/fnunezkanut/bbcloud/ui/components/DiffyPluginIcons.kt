@@ -14,14 +14,19 @@ internal object DiffyPluginIcons {
         get() = IconLoader.getIcon("/icons/prToolWindow.svg", DiffyPluginIcons::class.java)
 
     /**
-     * The Bitbucket Git View glyph of the main toolbar action and the `.bitbucket` tab: a purple diamond around a green
-     * commit graph (a trunk with two commits and one branch). It is drawn for this plugin and is not copied from the Git
-     * logo or the JetBrains icons. `_dark` variants use lighter tints.
+     * The Visual Git glyph: a commit graph with a green trunk (two commit rings joined by a straight line) and a purple
+     * branch that curves from its own commit ring down to the lower trunk ring. It has no arrow. The rings have the same
+     * radius as the plugin's merge icon, and the colors are the plugin's brand colors. It is drawn for this plugin and
+     * is not copied from the Git logo or the JetBrains icons. `_dark` variants keep the same colors.
      */
     val gitViewIcon: Icon
         get() = IconLoader.getIcon("/icons/gitView.svg", DiffyPluginIcons::class.java)
 
-    /** The Jewel key of [gitViewIcon] for Compose (`icons/expui/toolbar/gitView.svg` on the new UI). */
+    /**
+     * The Jewel key of [gitViewIcon] for Compose. Both UI generations use the same glyph. The New UI toolbar resource
+     * (`icons/expui/toolbar/gitView.svg`) has a 20x20 variant that is drawn on its own 20-unit grid and is selected by
+     * the platform.
+     */
     val gitView: IntelliJIconKey = IntelliJIconKey(
         oldUiPath = "icons/gitView.svg",
         newUiPath = "icons/expui/toolbar/gitView.svg",
@@ -35,6 +40,60 @@ internal object DiffyPluginIcons {
     val gitViewCommit: IntelliJIconKey = IntelliJIconKey(
         oldUiPath = "icons/gitViewCommit.svg",
         newUiPath = "icons/expui/toolbar/gitViewCommit.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /** The Bitbucket glyph of the Remotes header in Visual Git: a bucket with a diamond. It is drawn for this plugin. */
+    val remoteBitbucket: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/expui/gitview/remoteBitbucket.svg",
+        newUiPath = "icons/expui/gitview/remoteBitbucket.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /** The GitLab glyph of the Remotes header in Visual Git: a fox head. It is drawn for this plugin. */
+    val remoteGitlab: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/expui/gitview/remoteGitlab.svg",
+        newUiPath = "icons/expui/gitview/remoteGitlab.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /**
+     * The main checkout glyph of the Visual Git sidebar: a blue folder with a git tree. It is drawn for this plugin.
+     * The `_dark` variant uses a lighter blue and a dark tree for contrast.
+     */
+    val worktreeMain: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/expui/gitview/worktreeMain.svg",
+        newUiPath = "icons/expui/gitview/worktreeMain.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /**
+     * The linked or pull request worktree glyph of the Visual Git sidebar: an orange folder with a git tree. It is
+     * drawn for this plugin. The `_dark` variant uses a lighter orange and a dark tree for contrast.
+     */
+    val worktreeLinked: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/expui/gitview/worktreeLinked.svg",
+        newUiPath = "icons/expui/gitview/worktreeLinked.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /**
+     * The missing main checkout glyph of the Visual Git sidebar: a grey folder with a git tree. It is drawn for this
+     * plugin. The `_dark` variant uses a light grey folder and a dark tree for contrast.
+     */
+    val worktreeMainMissing: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/expui/gitview/worktreeMainMissing.svg",
+        newUiPath = "icons/expui/gitview/worktreeMainMissing.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /**
+     * The missing linked or pull request worktree glyph of the Visual Git sidebar: a grey folder with a git tree. It is
+     * drawn for this plugin. The `_dark` variant uses a light grey folder and a dark tree for contrast.
+     */
+    val worktreeLinkedMissing: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/expui/gitview/worktreeLinkedMissing.svg",
+        newUiPath = "icons/expui/gitview/worktreeLinkedMissing.svg",
         iconClass = DiffyPluginIcons::class.java
     )
 
@@ -75,6 +134,45 @@ internal object DiffyPluginIcons {
     val behindDestination: IntelliJIconKey = IntelliJIconKey(
         oldUiPath = "icons/behindDestination.svg",
         newUiPath = "icons/behindDestination.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /**
+     * The GitHub style change glyphs of the Visual Git file lists, drawn for this plugin (`_dark` variants use lighter
+     * tints): green added, blue modified, orange deleted, purple renamed, red conflicted. This is the added glyph: a
+     * rounded square with a plus.
+     */
+    val fileAdded: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/expui/gitview/fileAdded.svg",
+        newUiPath = "icons/expui/gitview/fileAdded.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /** The modified glyph of the Visual Git file lists: a rounded square with a dot. It is drawn for this plugin. */
+    val fileModified: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/expui/gitview/fileModified.svg",
+        newUiPath = "icons/expui/gitview/fileModified.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /** The deleted glyph of the Visual Git file lists: a rounded square with a minus. It is drawn for this plugin. */
+    val fileDeleted: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/expui/gitview/fileDeleted.svg",
+        newUiPath = "icons/expui/gitview/fileDeleted.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /** The renamed glyph of the Visual Git file lists: a rounded square with a right arrow. It is drawn for this plugin. */
+    val fileRenamed: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/expui/gitview/fileRenamed.svg",
+        newUiPath = "icons/expui/gitview/fileRenamed.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /** The conflicted glyph of the Visual Git file lists: a red alert triangle. It is drawn for this plugin. */
+    val fileConflicted: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/expui/gitview/fileConflicted.svg",
+        newUiPath = "icons/expui/gitview/fileConflicted.svg",
         iconClass = DiffyPluginIcons::class.java
     )
 }

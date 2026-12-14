@@ -34,7 +34,7 @@ data class GitStatusEntry(
         get() = workTreeStatus == DELETED || (indexStatus == DELETED && workTreeStatus == UNCHANGED)
 
     val isAdded: Boolean
-        get() = isUntracked || indexStatus == ADDED
+        get() = isUntracked || indexStatus == ADDED || workTreeStatus == ADDED
 
     val isRenamed: Boolean
         get() = indexStatus == RENAMED || indexStatus == COPIED
@@ -136,9 +136,6 @@ object GitStatusPorcelainV2Parser {
                         isConflicted = false,
                         isSubmodule = false
                     )
-                }
-                else -> {
-                    Unit
                 }
             }
         }

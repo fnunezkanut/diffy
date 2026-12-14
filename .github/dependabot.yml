@@ -1,11 +1,28 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
-# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
-
 version: 2
 updates:
-  - package-ecosystem: "gradle" # See documentation for possible values
-    directory: "/" # Location of package manifests
+  - package-ecosystem: "gradle"
+    directory: "/"
     schedule:
       interval: "weekly"
+
+    # The plugin runs on the Kotlin stdlib (2.4.21), Compose runtime (1.12.1) and Jewel (0.42)
+    # bundled in IntelliJ 2026.3 (263.7307.200). Minor/major bumps of these toolchains break that contract.
+    # Remove these rules when sinceBuild is raised to an IDE that bundles the newer versions.
+    ignore:
+      # Compose Multiplatform Gradle plugin and Compose runtime (compileOnly)
+      - dependency-name: "org.jetbrains.compose"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "org.jetbrains.compose.*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # Kotlin Gradle plugins (jvm, plugin.serialization, plugin.compose); 2.4.x patches still arrive
+      - dependency-name: "org.jetbrains.kotlin.*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "plugin.serialization"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+
+    groups:
+      # Kotlin compiler plugins must match the Kotlin compiler version, so they move together.
+      kotlin:
+        patterns:
+          - "org.jetbrains.kotlin.*"
+          - "plugin.serialization"

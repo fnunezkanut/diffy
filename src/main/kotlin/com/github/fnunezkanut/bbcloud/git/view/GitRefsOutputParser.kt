@@ -6,10 +6,11 @@ import com.intellij.openapi.diagnostic.logger
 object GitRefsOutputParser {
     private val LOG = logger<GitRefsOutputParser>()
 
-    /** Ref name, object, peeled object (annotated tags), upstream, upstream tracking, and `*` for the HEAD branch. */
-    const val FORMAT = "%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:short)%1f%(upstream:track)%1f%(HEAD)%1e"
+    /** Ref name, object, peeled object (annotated tags), upstream, upstream tracking, HEAD marker, and structured upstream. */
+    const val FORMAT = "%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:short)%1f" +
+        "%(upstream:track)%1f%(HEAD)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1e"
 
-    private const val FIELD_COUNT = 6
+    private const val FIELD_COUNT = 8
     private const val HEADS_PREFIX = "refs/heads/"
     private const val REMOTES_PREFIX = "refs/remotes/"
     private const val TAGS_PREFIX = "refs/tags/"
@@ -56,7 +57,9 @@ object GitRefsOutputParser {
                     upstream = upstream,
                     ahead = ahead,
                     behind = behind,
-                    upstreamGone = track == "[gone]"
+                    upstreamGone = track == "[gone]",
+                    upstreamRemote = fields[6].trim().ifEmpty { null },
+                    upstreamBranch = fields[7].trim().removePrefix("refs/heads/").ifEmpty { null }
                 )
             }
             fullName.startsWith(REMOTES_PREFIX) -> {

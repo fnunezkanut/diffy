@@ -266,6 +266,37 @@ class DiffyConfigurationServiceTest {
             settings.autoUpdateMainBranches shouldBe false
         }
 
+    @Test
+    fun `resetAll - should restore the Visual Git view options`(): Unit =
+        runBlocking {
+            // GIVEN
+            val settings = settings(workspaceSlug = "my-workspace")
+            settings.visualGitShowRemoteBranches = true
+            settings.visualGitShowCommitHashes = false
+            settings.visualGitUseAncestorOrdering = true
+            settings.visualGitGraphColumnWidthDp = 90
+            settings.visualGitCommitDateColumnWidthDp = 200
+            settings.visualGitCommitAuthorColumnWidthDp = 240
+            settings.visualGitCommitHashColumnWidthDp = 90
+            settings.visualGitCommitDescriptionColumnWidthDp = 600
+            val service = service(settings, FakeCredentialStore(hasLogin = true))
+
+            // WHEN
+            service.resetAll()
+
+            // THEN
+            assertSoftly {
+                settings.visualGitShowRemoteBranches shouldBe false
+                settings.visualGitShowCommitHashes shouldBe true
+                settings.visualGitUseAncestorOrdering shouldBe false
+                settings.visualGitGraphColumnWidthDp shouldBe 22
+                settings.visualGitCommitDateColumnWidthDp shouldBe 150
+                settings.visualGitCommitAuthorColumnWidthDp shouldBe 180
+                settings.visualGitCommitHashColumnWidthDp shouldBe 70
+                settings.visualGitCommitDescriptionColumnWidthDp shouldBe 0
+            }
+        }
+
     private fun oauthTokens(): OAuthTokens {
         return OAuthTokens(
             accessToken = "oauth-access",

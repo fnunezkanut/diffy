@@ -250,6 +250,18 @@ class DiffyConfigurationService(
         settings.projectsDirectory = ""
         // Unlike the view preferences, the main branch auto-update is part of the setup, so a reset turns it off.
         settings.autoUpdateMainBranches = false
+        // Visual Git's remote branch visibility explicitly returns to its default off, unlike the view filters below.
+        settings.visualGitShowRemoteBranches = false
+        // Visual Git's commit hash column returns to its default (shown).
+        settings.visualGitShowCommitHashes = true
+        // Visual Git's history order returns to its default (date order).
+        settings.visualGitUseAncestorOrdering = false
+        // Visual Git's commit-table columns return to their defaults, with an automatic Description width.
+        settings.visualGitGraphColumnWidthDp = 22
+        settings.visualGitCommitDateColumnWidthDp = 150
+        settings.visualGitCommitAuthorColumnWidthDp = 180
+        settings.visualGitCommitHashColumnWidthDp = 70
+        settings.visualGitCommitDescriptionColumnWidthDp = 0
         clearWatchedProjects()
         pullRequestCache.clear()
         // The PR list Exclude: filters are view preferences, not setup, so they are intentionally kept across a reset.

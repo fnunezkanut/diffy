@@ -16,7 +16,7 @@ class DiffyGitViewFileEditorProvider :
     }
 
     override fun createEditor(project: Project, file: VirtualFile): FileEditor {
-        LOG.debug("Creating the Bitbucket git view editor")
+        LOG.debug("Creating the Visual Git editor")
         return DiffyGitViewFileEditor(project = project, file = file as DiffyGitViewVirtualFile)
     }
 

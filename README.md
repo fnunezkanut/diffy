@@ -21,6 +21,7 @@ Helps you review Bitbucket Cloud pull requests without leaving your Jetbrains ID
 * 🔐 **Secure sign-in**: connects to Bitbucket Cloud with OAuth, and the IDE stores your tokens.
 * ![plugin icon](docs/icon16.png) **Diffy - Bitbucket PR Review tool window**: triage pull requests from the bottom tool window strip instead of the browser.
 * 🌳 **PR Work Trees**: each PR opens in its own project window backed by a separate git [work tree](docs/worktrees.md), so a review never touches your main checkout or other PRs.
+* 🌿 **Branch Work Trees**: in Visual Git, right-click a local branch and choose **Attach to Work Tree** to check it out in its own linked [work tree](docs/worktrees.md) and open it in a new window.
 * 📋 **Pull Requests tab**: one list of PRs from the current repository, your own PRs across the workspace, and your watched projects, open PRs first. Filter by author, assignee, or project, or start a new PR.
 * 👀 **Watched Projects tab**: choose which repositories feed the Pull Requests tab. Search by slug, folder, PR number, or branch, and use the master checkbox to toggle every matching row. The Checkout Project button clones, over SSH, a workspace repository that is not in the Projects Directory yet and watches it.
 * 🕘 **Recent Projects tab**: your IDE recent projects and PR Work Tree projects in one list.

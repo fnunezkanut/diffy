@@ -1,0 +1,8 @@
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- Diffy missing main checkout glyph, drawn for this plugin: a grey folder with a git tree -->
+<path d="M2 3.5H5.6L7 5H13.5C14.05 5 14.5 5.45 14.5 6V12.5C14.5 13.05 14.05 13.5 13.5 13.5H2C1.45 13.5 1 13.05 1 12.5V4.5C1 3.95 1.45 3.5 2 3.5Z" fill="#CED0D6"/>
+<path d="M5 6.5V11.8M5 9.4L9.2 10.5" stroke="#2B2D30" stroke-width="1" stroke-linecap="round"/>
+<circle cx="5" cy="6.5" r="1.2" fill="#2B2D30"/>
+<circle cx="5" cy="11.8" r="1.2" fill="#2B2D30"/>
+<circle cx="9.2" cy="10.5" r="1.2" fill="#2B2D30"/>
+</svg>

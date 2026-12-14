@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
@@ -31,9 +31,12 @@ import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
+private const val DISABLED_ALPHA = 0.4f
+
 /**
  * One toolbar button. [name] selects the bundle keys `gitView.toolbar.<name>` and `gitView.toolbar.<name>.tooltip`. A
  * non-null [badge] is drawn as a pill at the top right of the icon, and a non-null [tooltip] replaces the bundle tooltip.
+ * A button that is not [enabled] is dimmed and ignores clicks.
  */
 private data class ToolbarButton(
     val icon: IconKey,
@@ -41,7 +44,8 @@ private data class ToolbarButton(
     val action: GitViewPlatformAction?,
     val onClick: (() -> Unit)?,
     val badge: String? = null,
-    val tooltip: String? = null
+    val tooltip: String? = null,
+    val enabled: Boolean = true
 ) {
     val labelKey: String
         get() = "gitView.toolbar.$name"
@@ -51,38 +55,59 @@ private data class ToolbarButton(
 }
 
 /**
- * The SourceTree-style toolbar: icon-over-label buttons that call the IntelliJ git actions, plus a native Refresh. A
- * button whose IntelliJ action is missing is hidden.
+ * The SourceTree-style toolbar: icon-over-label buttons. Pull, fetch and merge call the IntelliJ git actions and hide
+ * when the action is missing. Commit, Push and Branch are native Diffy buttons; Push opens the Visual Git dialog and
+ * stays visible as long as the repository has a remote and a local branch. Branch opens the Diffy New Branch dialog
+ * and is disabled without a commit or while a git operation runs. Stashing is done from the pending files header
+ * (Stash selected).
  */
 @Composable
-internal fun GitViewToolbar(actions: GitViewScreenActions, uncommittedCount: Int, onRefresh: () -> Unit) {
+internal fun GitViewToolbar(
+    actions: GitViewScreenActions,
+    uncommittedCount: Int,
+    pushEnabled: Boolean,
+    branchEnabled: Boolean,
+    branchDisabledTooltip: String?,
+    onPushClicked: () -> Unit,
+    onCommitClicked: () -> Unit,
+    onBranchClicked: () -> Unit
+) {
     val commitTooltip = if (uncommittedCount > 0) DiffyBundle.message("gitView.toolbar.commit.tooltip.count", uncommittedCount) else null
     val groups = listOf(
         listOf(
             ToolbarButton(
                 icon = DiffyPluginIcons.gitViewCommit,
                 name = "commit",
-                action = GitViewPlatformAction.COMMIT,
-                onClick = null,
+                action = null,
+                onClick = onCommitClicked,
                 badge = commitBadgeText(uncommittedCount = uncommittedCount),
                 tooltip = commitTooltip
             ),
             ToolbarButton(icon = AllIconsKeys.Actions.CheckOut, name = "pull", action = GitViewPlatformAction.PULL, onClick = null),
-            ToolbarButton(icon = AllIconsKeys.Vcs.Push, name = "push", action = GitViewPlatformAction.PUSH, onClick = null),
+            ToolbarButton(
+                icon = AllIconsKeys.Vcs.Push,
+                name = "push",
+                action = null,
+                onClick = onPushClicked,
+                tooltip = DiffyBundle.message("gitView.toolbar.push.tooltip.unavailable").takeIf { !pushEnabled },
+                enabled = pushEnabled
+            ),
             ToolbarButton(icon = AllIconsKeys.Vcs.Fetch, name = "fetch", action = GitViewPlatformAction.FETCH, onClick = null)
         ),
         listOf(
-            ToolbarButton(icon = AllIconsKeys.Vcs.Branch, name = "branch", action = GitViewPlatformAction.BRANCH, onClick = null),
+            ToolbarButton(
+                icon = AllIconsKeys.Vcs.Branch,
+                name = "branch",
+                action = null,
+                onClick = onBranchClicked,
+                tooltip = branchDisabledTooltip,
+                enabled = branchEnabled
+            ),
             ToolbarButton(icon = AllIconsKeys.Vcs.Merge, name = "merge", action = GitViewPlatformAction.MERGE, onClick = null)
-        ),
-        listOf(
-            ToolbarButton(icon = AllIconsKeys.Vcs.ShelveSilent, name = "stash", action = GitViewPlatformAction.STASH, onClick = null),
-            ToolbarButton(icon = AllIconsKeys.Nodes.Tag, name = "tag", action = GitViewPlatformAction.TAG, onClick = null),
-            ToolbarButton(icon = AllIconsKeys.Actions.Refresh, name = "refresh", action = null, onClick = onRefresh)
         )
     )
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         groups.forEachIndexed { index, group ->
@@ -100,17 +125,20 @@ private fun ToolbarButtonView(button: ToolbarButton, actions: GitViewScreenActio
         return
     }
     val onClick = button.onClick ?: { actions.onPlatformAction(button.action!!) }
+    val clickModifier = if (button.enabled) {
+        Modifier.clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand)
+    } else {
+        Modifier.alpha(alpha = DISABLED_ALPHA)
+    }
     Tooltip(tooltip = { Text(text = button.tooltip ?: DiffyBundle.message(button.tooltipKey)) }) {
         Column(
-            modifier = Modifier
-                .clickable(onClick = onClick)
-                .pointerHoverIcon(PointerIcon.Hand)
+            modifier = clickModifier
                 .padding(horizontal = 6.dp, vertical = 2.dp)
                 .width(width = 72.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(space = 2.dp)
         ) {
-            Box(modifier = Modifier.size(size = 20.dp)) {
+            Box {
                 Icon(key = button.icon, contentDescription = null, modifier = Modifier.size(size = 20.dp))
                 button.badge?.let { text ->
                     CommitBadge(

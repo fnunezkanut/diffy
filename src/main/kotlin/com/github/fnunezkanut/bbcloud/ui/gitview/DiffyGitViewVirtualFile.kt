@@ -7,11 +7,11 @@ import com.intellij.openapi.project.Project
 import com.intellij.testFramework.LightVirtualFile
 
 /**
- * The in-memory virtual file behind one `<project>.bitbucket` tab. It carries the [repository] the tab shows. It uses
- * the default non-persistent [LightVirtualFile] file system, so the tab is not restored after an IDE restart.
+ * The in-memory virtual file behind the `visual.git` tab, one per IDE project. The repository it shows is chosen in the
+ * tab itself. It uses the default non-persistent [LightVirtualFile] file system, so the tab is not restored after an
+ * IDE restart.
  */
-class DiffyGitViewVirtualFile(private val project: Project, val repository: BitbucketGitViewRepository) :
-    LightVirtualFile(DiffyBundle.message("gitView.tab.title", project.name), DiffyGitViewFileType, "") {
+class DiffyGitViewVirtualFile(private val project: Project) : LightVirtualFile(DiffyBundle.message("gitView.tab.title"), DiffyGitViewFileType, "") {
     init {
         putUserData(FileEditorManagerKeys.FORBID_TAB_SPLIT, true)
     }

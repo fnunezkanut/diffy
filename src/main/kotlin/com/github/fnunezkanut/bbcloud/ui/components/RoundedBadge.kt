@@ -42,7 +42,9 @@ internal fun RoundedBadge(
     outlineColor: Color? = null,
     arc: Dp = ROUNDED_BADGE_ARC,
     modifier: Modifier = Modifier,
-    leadingContent: (@Composable () -> Unit)? = null
+    leadingContent: (@Composable () -> Unit)? = null,
+    contentColor: Color = Color.Unspecified,
+    maxLines: Int = Int.MAX_VALUE
 ) {
     val shape = RoundedCornerShape(arc)
     Box(
@@ -60,14 +62,14 @@ internal fun RoundedBadge(
         contentAlignment = Alignment.Center
     ) {
         if (leadingContent == null) {
-            Text(text = text)
+            Text(text = text, color = contentColor, maxLines = maxLines)
         } else {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(BADGE_ICON_TEXT_GAP)
             ) {
                 leadingContent()
-                Text(text = text)
+                Text(text = text, color = contentColor, maxLines = maxLines)
             }
         }
     }

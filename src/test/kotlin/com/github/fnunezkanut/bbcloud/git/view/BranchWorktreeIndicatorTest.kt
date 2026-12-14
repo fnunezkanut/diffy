@@ -151,6 +151,30 @@ class BranchWorktreeIndicatorTest {
             isLinkedWorktree shouldBe true
             mainWorktreePath shouldBe Path.of("/nonexistent/repo")
             pullRequestId shouldBe 42L
+            worktreePath shouldBe Path.of("/nonexistent/.worktrees/repo--pr-42")
+            isGitLocked shouldBe false
+        }
+    }
+
+    @Test
+    fun `currentWorktreeInfo - should carry the lock flag of this linked work tree`() {
+        // GIVEN
+        val worktrees = listOf(
+            entry(path = "/nonexistent/repo", branch = "main"),
+            entry(path = "/nonexistent/.worktrees/repo--feat", branch = "feat", locked = true)
+        )
+
+        // WHEN
+        val info = BranchWorktreeIndicator.currentWorktreeInfo(
+            currentWorktreeRoot = Path.of("/nonexistent/.worktrees/repo--feat"),
+            worktrees = worktrees
+        )
+
+        // THEN
+        assertSoftly(info) {
+            isLinkedWorktree shouldBe true
+            worktreePath shouldBe Path.of("/nonexistent/.worktrees/repo--feat")
+            isGitLocked shouldBe true
         }
     }
 }

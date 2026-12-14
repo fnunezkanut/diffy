@@ -8,28 +8,43 @@ import com.intellij.openapi.fileEditor.FileEditorOpenRequest
 import com.intellij.openapi.project.Project
 
 /**
- * Opens the `<project>.bitbucket` tab for a repository. When a tab for the same repository root is already open it is
- * focused and refreshed instead.
+ * Opens the `visual.git` tab of the project. There is one tab per IDE project; when it is already open it is focused and
+ * refreshed instead. Opening or focusing the tab also shows the `Diffy - Visual Git` tool window. The repository it
+ * shows comes from [GitViewRepositoryLocator]. An open/focus starts a coalesced unattended fetch in the selected pane;
+ * failures leave the local view intact and block automatic retries until a new pane is created.
+ *
+ * @param requestFocus whether opening the file should move focus into the editor. Project View navigation passes its
+ * own focus request through, so a background selection does not steal focus.
  */
 @Service(Service.Level.PROJECT)
 class DiffyGitViewEditorOpener(private val project: Project) {
-    fun open(repository: BitbucketGitViewRepository) {
+    fun open(requestFocus: Boolean = true) {
         val fileManager = FileEditorManager.getInstance(project)
         val existing = fileManager.openFiles
             .filterIsInstance<DiffyGitViewVirtualFile>()
-            .firstOrNull { file -> file.repository.root == repository.root }
+            .firstOrNull()
         if (existing != null) {
-            LOG.debug("Focusing the existing Bitbucket git view tab")
-            fileManager.requestOpenFile(existing, FileEditorOpenRequest.withFocus(requestFocus = true))
+            LOG.debug("Focusing the existing Visual Git tab")
+            val alreadySelected = fileManager.selectedFiles.contains(existing)
+            if (alreadySelected) {
+                fileManager.getEditors(existing)
+                    .filterIsInstance<DiffyGitViewFileEditor>()
+                    .forEach { editor -> editor.fetchOnOpen() }
+            }
+            fileManager.requestOpenFile(existing, FileEditorOpenRequest.withFocus(requestFocus = requestFocus))
+            val sidebarController = GitViewSidebarToolWindowController.getInstance(project)
             fileManager.getEditors(existing)
                 .filterIsInstance<DiffyGitViewFileEditor>()
-                .forEach { editor -> editor.reload() }
+                .forEach { editor ->
+                    editor.reload()
+                    sidebarController.startSwap(editor = editor)
+                }
             return
         }
-        LOG.debug("Opening a new Bitbucket git view tab")
+        LOG.debug("Opening a new Visual Git tab")
         fileManager.requestOpenFile(
-            DiffyGitViewVirtualFile(project = project, repository = repository),
-            FileEditorOpenRequest.withFocus(requestFocus = true)
+            DiffyGitViewVirtualFile(project = project),
+            FileEditorOpenRequest.withFocus(requestFocus = requestFocus)
         )
     }
 

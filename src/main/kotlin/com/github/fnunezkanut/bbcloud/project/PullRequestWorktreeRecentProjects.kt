@@ -50,9 +50,11 @@ internal object PlatformRecentProjectsGateway : RecentProjectsGateway {
  * Keeps pull request worktrees together in one Recent Projects group and removes them from the list when Diffy
  * deletes the worktree.
  *
- * Only folders named `<repoSlug>--pr-<number>` (see [PullRequestWorktreeLayout]) are grouped, so plain source clones
- * that share the same open path are left alone. Both entry points swallow platform failures and log them at `warn`,
- * because a missing group must not break opening or removing a pull request.
+ * Only folders named `<repoSlug>--pr-<number>` (see [PullRequestWorktreeLayout]) are grouped as pull request
+ * worktrees, so plain source clones that share the same open path are left alone. Branch work trees are kept in their
+ * own group; only direct children of the work tree root with a `--` folder name qualify (see
+ * [BranchWorktreeLayout]). Every entry point swallows platform failures and logs them at `warn`, because a missing
+ * group must not break opening or removing a work tree.
  */
 class PullRequestWorktreeRecentProjects internal constructor(private val gateway: RecentProjectsGateway) {
     /**
@@ -75,6 +77,31 @@ class PullRequestWorktreeRecentProjects internal constructor(private val gateway
             LOG.debug("Added pull request worktree $folderName to the recent projects group")
         } catch (exception: Exception) {
             LOG.warn("Could not add pull request worktree $folderName to the recent projects group", exception)
+        }
+    }
+
+    /**
+     * Places a branch work tree in the group named [groupName], creating the group when it does not exist yet.
+     *
+     * A branch work tree is a direct child of [workTreeDirectory] whose folder name contains `--` and is not a pull
+     * request work tree. Paths that do not match are ignored. Gateway failures are logged at `warn` and swallowed.
+     */
+    fun addBranchWorktreeToGroup(worktreePath: Path, workTreeDirectory: Path, groupName: String) {
+        if (!BranchWorktreeLayout.isBranchWorktreeFolder(
+                path = worktreePath,
+                workTreeDirectory = workTreeDirectory
+            )
+        ) {
+            LOG.debug("Not adding a folder to the recent projects group: it is not a branch worktree")
+            return
+        }
+
+        try {
+            val group = findOrCreateGroup(groupName = groupName)
+            gateway.moveProjectToGroup(path = recentProjectKey(worktreePath = worktreePath), group = group)
+            LOG.debug("Added branch worktree to the recent projects group")
+        } catch (exception: Exception) {
+            LOG.warn("Could not add branch worktree to the recent projects group", exception)
         }
     }
 

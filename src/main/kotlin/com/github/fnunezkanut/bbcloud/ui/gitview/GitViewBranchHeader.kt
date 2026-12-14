@@ -58,9 +58,9 @@ internal fun worktreeTooltipLine(location: WorktreeLocation): String {
 }
 
 /**
- * The row under the toolbar: the current branch (or detached HEAD / no commits), ahead and behind counts, the upstream,
- * an operation in progress, and the worktree status of the current branch, with a Prune link when a worktree folder is
- * missing.
+ * The row under the toolbar, shown only when [branchHeaderVisible]: the current branch (or detached HEAD / no commits), ahead and behind counts, the upstream,
+ * an operation in progress, and the worktree status of the current branch (only when another worktree has it checked out too), with a Prune link
+ * when a worktree folder is missing.
  */
 @Composable
 internal fun GitViewBranchHeader(state: GitViewUiState, actions: GitViewScreenActions, onPrune: () -> Unit) {
@@ -72,7 +72,7 @@ internal fun GitViewBranchHeader(state: GitViewUiState, actions: GitViewScreenAc
     ) {
         Icon(key = AllIconsKeys.Vcs.Branch, contentDescription = null)
         val title = when {
-            branch == null -> state.repository.repoSlug
+            branch == null -> state.repository.displayName
             branch.isInitial -> DiffyBundle.message("gitView.branch.noCommits")
             branch.isDetached -> DiffyBundle.message("gitView.branch.detached", branch.headHash.orEmpty().take(GitLogCommit.SHORT_HASH_LENGTH))
             else -> branch.head.orEmpty()
@@ -108,27 +108,15 @@ private fun operationText(state: GitOperationState): String? {
 
 @Composable
 private fun WorktreePill(state: GitViewUiState, onClick: () -> Unit) {
-    val label = currentBranchWorktreeLabel(state = state)
-    if (label == CurrentBranchWorktreeLabel.None) {
-        return
-    }
-    val others = otherWorktrees(state = state)
-    val (icon, text, color) = when (label) {
-        is CurrentBranchWorktreeLabel.AlsoCheckedOut -> {
-            val first = worktreeDisplayName(location = label.others.first())
-            val more = label.others.size - 1
-            val name = if (more > 0) "$first ${DiffyBundle.message("gitView.worktree.more", more)}" else first
-            Triple(AllIconsKeys.Nodes.Locked, DiffyBundle.message("gitView.worktree.alsoCheckedOut", name), gitViewWarningColor())
-        }
-        else -> {
-            Triple(AllIconsKeys.Nodes.Padlock, DiffyBundle.message("gitView.worktree.notLocked"), contextHelpForeground())
-        }
-    }
-    val tooltipLines = when (label) {
-        is CurrentBranchWorktreeLabel.AlsoCheckedOut -> label.others.map { location -> worktreeTooltipLine(location = location) }
-        else -> others.map { location -> worktreeTooltipLine(location = location) }
-    }
-    val clickable = others.isNotEmpty()
+    val label = currentBranchWorktreeLabel(state = state) as? CurrentBranchWorktreeLabel.AlsoCheckedOut ?: return
+    val first = worktreeDisplayName(location = label.others.first())
+    val more = label.others.size - 1
+    val name = if (more > 0) "$first ${DiffyBundle.message("gitView.worktree.more", more)}" else first
+    val icon = AllIconsKeys.Nodes.Locked
+    val text = DiffyBundle.message("gitView.worktree.alsoCheckedOut", name)
+    val color = gitViewWarningColor()
+    val tooltipLines = label.others.map { location -> worktreeTooltipLine(location = location) }
+    val clickable = otherWorktrees(state = state).isNotEmpty()
     val pill: @Composable () -> Unit = {
         Row(
             modifier = Modifier

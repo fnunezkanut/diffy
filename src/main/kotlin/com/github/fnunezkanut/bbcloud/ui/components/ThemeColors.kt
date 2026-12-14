@@ -33,6 +33,14 @@ internal fun contextHelpForeground(): Color {
     return retrieveColor(key = "Label.infoForeground", default = Color(0xFF787878))
 }
 
+/**
+ * The platform `Tree.selectionInactiveBackground` colour: the gray fill of the row that opened a context menu in the
+ * Project view. Trees use this fill while the menu, rather than the tree, has focus.
+ */
+internal fun treeInactiveSelectionBackground(): Color {
+    return retrieveColor(key = "Tree.selectionInactiveBackground", default = Color(0xFFE6E6E6))
+}
+
 /** The platform `Panel.background` colour. */
 internal fun panelBackground(): Color {
     return retrieveColor(key = "Panel.background", default = Color(0xFFFFFFFF))

@@ -15,15 +15,11 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import javax.swing.JComponent
 
-/** The IntelliJ actions the git view toolbar delegates to. */
+/** The IntelliJ actions Pull, Fetch, Merge and Tag delegate to. Branch and Push open native Diffy dialogs instead; stashing is done from the pending files header. */
 enum class GitViewPlatformAction(val actionId: String) {
-    COMMIT("CheckinProject"),
     PULL("Git.Pull"),
-    PUSH("Vcs.Push"),
     FETCH("Git.Fetch"),
-    BRANCH("Git.Branches"),
     MERGE("Git.Merge"),
-    STASH("Git.Stash"),
     TAG("Git.CreateNewTag"),
     RESOLVE_CONFLICTS("Git.ResolveConflicts")
 }
@@ -33,17 +29,17 @@ enum class GitViewPlatformAction(val actionId: String) {
  * missing or renamed action only hides its button. The data context carries the project and the repository root, so
  * Git4Idea actions that look at the selected file pick the repository the tab shows.
  */
-class GitViewPlatformActions(private val project: Project, private val repository: BitbucketGitViewRepository, private val contextComponent: () -> JComponent) {
+class GitViewPlatformActions(private val project: Project, private val repository: GitViewRepository, private val contextComponent: () -> JComponent) {
     /** The actions that exist in this IDE. Looked up once, when the editor is built. */
     val available: Set<GitViewPlatformAction> = GitViewPlatformAction.entries
         .filter { action -> ActionManager.getInstance().getAction(action.actionId) != null }
         .toSet()
 
     fun invoke(action: GitViewPlatformAction) {
-        LOG.info("User clicked ${action.actionId} in the Bitbucket git view")
+        LOG.info("User clicked ${action.actionId} in the Visual Git")
         val anAction = ActionManager.getInstance().getAction(action.actionId)
         if (anAction == null) {
-            LOG.info("Bitbucket git view action ${action.actionId} is not available in this IDE")
+            LOG.info("Visual Git action ${action.actionId} is not available in this IDE")
             notify(message = DiffyBundle.message("gitView.action.missing", action.actionId))
             return
         }

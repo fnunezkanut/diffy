@@ -6,6 +6,7 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -61,7 +62,7 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyNotificationsHelpEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.DiffyToolWindowPanel",
-                "com.github.fnunezkanut.bbcloud.ui.gitview.BitbucketGitViewRepositoryLocator",
+                "com.github.fnunezkanut.bbcloud.ui.gitview.GitViewRepositoryLocator",
                 "com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewEditorOpener"
             )
         }
@@ -108,7 +109,7 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyNotificationsHelpEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.DiffyToolWindowPanel",
-                "com.github.fnunezkanut.bbcloud.ui.gitview.BitbucketGitViewRepositoryLocator",
+                "com.github.fnunezkanut.bbcloud.ui.gitview.GitViewRepositoryLocator",
                 "com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewEditorOpener"
             )
         }
@@ -168,6 +169,26 @@ class DiffyPluginDescriptorTest {
     }
 
     @Test
+    fun `plugin xml - should register the Visual Git tool window`() {
+        // GIVEN
+        val descriptor = pluginDescriptor()
+
+        // WHEN
+        val extensions = descriptor.getElementsByTagName("extensions").item(0) as Element
+        val toolWindow = elements(extensions, "toolWindow")
+            .first { element -> element.getAttribute("id") == "Diffy - Visual Git" }
+
+        // THEN
+        assertSoftly {
+            toolWindow.getAttribute("anchor") shouldBe "left"
+            toolWindow.getAttribute("doNotActivateOnStart") shouldBe "true"
+            toolWindow.getAttribute("icon") shouldBe "/icons/gitView.svg"
+            toolWindow.getAttribute("factoryClass") shouldBe
+                "com.github.fnunezkanut.bbcloud.ui.gitview.GitViewSidebarToolWindowFactory"
+        }
+    }
+
+    @Test
     fun `plugin xml - should register the post startup activities`() {
         // GIVEN
         val descriptor = pluginDescriptor()
@@ -183,6 +204,8 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.review.DiffyWorktreePullRequestContextStartupActivity",
                 "com.github.fnunezkanut.bbcloud.external.DiffyBrowserSnapshotCacheStartupActivity",
                 "com.github.fnunezkanut.bbcloud.git.DiffyMainBranchAutoUpdateStartupActivity",
+                "com.github.fnunezkanut.bbcloud.ui.gitview.GitViewSidebarSwapStartupActivity",
+                "com.github.fnunezkanut.bbcloud.ui.gitview.GitViewPendingOpenStartupActivity",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.projectView.DiffyPullRequestProjectViewRefreshStartupActivity"
             )
         }
@@ -236,35 +259,40 @@ class DiffyPluginDescriptorTest {
     }
 
     @Test
-    fun `plugin xml - should register the bitbucket git view`() {
+    fun `plugin xml - should register Visual Git`() {
         // GIVEN
         val descriptor = pluginDescriptor()
 
         // WHEN
         val extensions = descriptor.getElementsByTagName("extensions").item(0) as Element
-        val fileType = elements(extensions, "fileType").single { it.getAttribute("name") == "Diffy Bitbucket Git View" }
+        val fileType = elements(extensions, "fileType").single { it.getAttribute("name") == "Diffy Visual Git" }
         val actions = descriptor.getElementsByTagName("actions").item(0) as Element
         val action = elements(actions, "action").single { it.getAttribute("id") == "Diffy.GitView.Open" }
-        val groups = elements(action, "add-to-group").map { it.getAttribute("group-id") }
+        val groupElements = elements(action, "add-to-group")
+        val groups = groupElements.map { it.getAttribute("group-id") }
+        val menuGroup = groupElements.single { it.getAttribute("group-id") == "Git.MainMenu" }
 
         // THEN
         assertSoftly {
-            action.getAttribute("class") shouldBe "com.github.fnunezkanut.bbcloud.ui.gitview.OpenBitbucketGitViewAction"
+            action.getAttribute("class") shouldBe "com.github.fnunezkanut.bbcloud.ui.gitview.OpenGitViewAction"
             action.getAttribute("icon") shouldBe "/icons/gitView.svg"
-            groups shouldContainExactly listOf("MainToolbarRight", "Git.MainMenu")
+            groups shouldContainExactly listOf("Git.MainMenu")
+            menuGroup.getAttribute("anchor") shouldBe "last"
             fileType.getAttribute("implementationClass") shouldBe "com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewFileType"
             fileType.hasAttribute("extensions") shouldBe false
             elements(extensions, "fileEditorProvider").map { it.getAttribute("implementationClass") } shouldContain
                 "com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewFileEditorProvider"
+            elements(extensions, "treeStructureProvider").map { it.getAttribute("implementation") } shouldContain
+                "com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewTreeStructureProvider"
             serviceRegistrations(descriptor).map { it.implementation } shouldContainAll listOf(
-                "com.github.fnunezkanut.bbcloud.ui.gitview.BitbucketGitViewRepositoryLocator",
+                "com.github.fnunezkanut.bbcloud.ui.gitview.GitViewRepositoryLocator",
                 "com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewEditorOpener"
             )
         }
     }
 
     @Test
-    fun `plugin xml - should register the PR overview action after the run widget`() {
+    fun `plugin xml - should register the PR overview action before the run widget`() {
         // GIVEN
         val descriptor = pluginDescriptor()
 
@@ -278,66 +306,64 @@ class DiffyPluginDescriptorTest {
             action.getAttribute("class") shouldBe "com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.OpenPullRequestOverviewAction"
             action.getAttribute("icon") shouldBe "/icons/prToolWindow.svg"
             group.getAttribute("group-id") shouldBe "MainToolbarRight"
-            group.getAttribute("anchor") shouldBe "after"
+            group.getAttribute("anchor") shouldBe "before"
             group.getAttribute("relative-to-action") shouldBe "NewUiRunWidget"
         }
     }
 
     @Test
-    fun `air xml - should register the PR overview action after the new session button`() {
+    fun `plugin xml - should register Visual Git before PR Overview`() {
+        // GIVEN
+        val descriptor = pluginDescriptor()
+
+        // WHEN
+        val actions = descriptor.getElementsByTagName("actions").item(0) as Element
+        val ids = elements(actions, "action").map { it.getAttribute("id") }
+
+        // THEN
+        ids.indexOf("Diffy.GitView.Open") shouldBeLessThan ids.indexOf("Diffy.PullRequest.OpenOverview")
+    }
+
+    @Test
+    fun `air xml - should register no actions`() {
         // GIVEN
         val descriptor = javaClass.classLoader.getResourceAsStream(AIR_DESCRIPTOR_RESOURCE).use { stream ->
             readRoot(checkNotNull(stream) { "$AIR_DESCRIPTOR_RESOURCE is not on the test classpath" })
         }
 
         // WHEN
-        val actions = descriptor.getElementsByTagName("actions").item(0) as Element
-        val action = elements(actions, "action").single {
-            it.getAttribute("id") == "Diffy.PullRequest.OpenOverview.AfterNewSession"
-        }
-        val group = elements(action, "add-to-group").single()
+        val actionsElements = descriptor.getElementsByTagName("actions")
+        val actionElements = descriptor.getElementsByTagName("action")
 
         // THEN
         assertSoftly {
-            action.getAttribute("class") shouldBe
-                "com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.OpenPullRequestOverviewAfterNewSessionAction"
-            action.getAttribute("icon") shouldBe "/icons/prToolWindow.svg"
-            group.getAttribute("group-id") shouldBe "MainToolbarRight"
-            group.getAttribute("anchor") shouldBe "after"
-            group.getAttribute("relative-to-action") shouldBe "AgentThreads.MainToolbar.NewThread"
+            actionsElements.length shouldBe 0
+            actionElements.length shouldBe 0
         }
     }
 
     @Test
-    fun `air xml - should move the visual git button after the PR overview button`() {
+    fun `bundle - should label the Visual Git and PR Overview actions`() {
         // GIVEN
-        val descriptor = javaClass.classLoader.getResourceAsStream(AIR_DESCRIPTOR_RESOURCE).use { stream ->
-            readRoot(checkNotNull(stream) { "$AIR_DESCRIPTOR_RESOURCE is not on the test classpath" })
-        }
-
-        // WHEN
-        val actions = descriptor.getElementsByTagName("actions").item(0) as Element
-        val reference = elements(actions, "reference").single { it.getAttribute("ref") == "Diffy.GitView.Open" }
-        val group = elements(reference, "add-to-group").single()
-
-        // THEN
-        assertSoftly {
-            group.getAttribute("group-id") shouldBe "MainToolbarRight"
-            group.getAttribute("anchor") shouldBe "after"
-            group.getAttribute("relative-to-action") shouldBe "Diffy.PullRequest.OpenOverview.AfterNewSession"
-        }
-    }
-
-    @Test
-    fun `bundle - should label both PR overview actions PR Overview`() {
-        // GIVEN
-        val keys = listOf("action.Diffy.PullRequest.OpenOverview.text", "action.Diffy.PullRequest.OpenOverview.AfterNewSession.text")
+        val keys = listOf(
+            "action.Diffy.GitView.Open.text",
+            "action.Diffy.PullRequest.OpenOverview.text"
+        )
 
         // WHEN
         val texts = keys.map { key -> DiffyBundle.message(key) }
 
         // THEN
-        texts shouldBe listOf("PR Overview", "PR Overview")
+        texts shouldBe listOf("Visual Git", "PR Overview")
+    }
+
+    @Test
+    fun `bundle - should title the git view tab visual git`() {
+        // WHEN
+        val title = DiffyBundle.message("gitView.tab.title")
+
+        // THEN
+        title shouldBe "visual.git"
     }
 
     companion object {

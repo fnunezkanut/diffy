@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## *1.20.0* - 2026-12-14
+* Added: Beta version of a Visual Git tab and panel, too many changes to list here, will rebrand as 2.0.0 once more stable
+* Changed: the "PR Overview" button moved to the left of Run/Debug in the top-right toolbar section, with or without the JetBrains Air plugin
+
 ## *1.19.0* - 2026-12-04
 * Added: in a PR Work Tree of an open pull request, a "PR Overview" button with the Diffy icon in the top-right toolbar, after New Session (or after Run/Debug without the JetBrains Air plugin); it opens the <prNum>.pr tab, or focuses it when it is already open
 * Changed: the Pull Requests footer note is shorter ("Your PRs, current project PRs and Watched Projects") and has an info icon

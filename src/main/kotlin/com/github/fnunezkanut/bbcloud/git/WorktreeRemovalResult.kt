@@ -1,6 +1,6 @@
 package com.github.fnunezkanut.bbcloud.git
 
-/** Outcome of removing one validated pull-request worktree and pruning stale registrations. */
+/** Outcome of removing one validated linked work tree and pruning stale registrations. */
 sealed interface WorktreeRemovalResult {
     data object Success : WorktreeRemovalResult
 

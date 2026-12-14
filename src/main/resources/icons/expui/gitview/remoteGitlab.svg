@@ -1,0 +1,6 @@
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- Diffy GitLab remote glyph, drawn for this plugin: a fox-head outline made of triangular facets; monochrome #6C707E -->
+<path d="M8 14L2 9.5L3.2 5.2L4.4 8.2H11.6L12.8 5.2L14 9.5L8 14Z" stroke="#6C707E" stroke-linejoin="round"/>
+<path d="M3.2 5.2L4.4 2L5.6 5.4M12.8 5.2L11.6 2L10.4 5.4" stroke="#6C707E" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M4.4 8.2L8 14L11.6 8.2" stroke="#6C707E" stroke-linejoin="round"/>
+</svg>
