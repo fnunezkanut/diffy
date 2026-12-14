@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.git.view.GitRefEntry
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.contextHelpForeground
 import com.github.fnunezkanut.bbcloud.ui.components.panelBackground
 import com.intellij.openapi.diagnostic.logger
@@ -51,7 +52,6 @@ import org.jetbrains.jewel.ui.component.Checkbox
 import org.jetbrains.jewel.ui.component.CheckboxRow
 import org.jetbrains.jewel.ui.component.ListComboBox
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.component.TriStateCheckboxRow
 import java.awt.Dimension
 import javax.swing.Action
@@ -351,7 +351,7 @@ private fun PushDialogContent(
                     onCheckedChange = onShowAllChange
                 )
             }
-            Tooltip(tooltip = { Text(text = DiffyBundle.message("gitView.push.dialog.pushAllTags.tooltip")) }) {
+            DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("gitView.push.dialog.pushAllTags.tooltip")) }) {
                 CheckboxRow(
                     text = DiffyBundle.message("gitView.push.dialog.pushAllTags"),
                     checked = state.pushAllTags,
@@ -446,7 +446,7 @@ private fun BranchRow(
         }
     }
     if (row.diverged) {
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("gitView.push.dialog.diverged.tooltip")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("gitView.push.dialog.diverged.tooltip")) }) {
             content()
         }
     } else {
@@ -459,7 +459,7 @@ private fun TrackCell(row: PushBranchRow, remote: String, selected: Boolean, tra
     val description = DiffyBundle.message("gitView.push.dialog.track")
     if (row.tracksRemote) {
         val upstream = row.existingUpstream ?: "$remote/${row.remoteBranch}"
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("gitView.push.dialog.track.existing", upstream)) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("gitView.push.dialog.track.existing", upstream)) }) {
             Checkbox(
                 checked = true,
                 onCheckedChange = {},
@@ -480,7 +480,7 @@ private fun TrackCell(row: PushBranchRow, remote: String, selected: Boolean, tra
     val existing = row.existingUpstream
     if (existing != null) {
         val target = "$remote/${row.remoteBranch}"
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("gitView.push.dialog.track.move", existing, target)) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("gitView.push.dialog.track.move", existing, target)) }) {
             checkbox()
         }
     } else {

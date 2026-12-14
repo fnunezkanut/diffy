@@ -10,7 +10,7 @@ Optionally there are a couple of browser extensions to enhance this plugin:
 * [Install Firefox Extension](https://addons.mozilla.org/addon/diffy-bitbucket-pr-review/) - [more info](diffy-chrome-ext/README.md)
 * [Chrome Extension](https://chromewebstore.google.com/detail/diffy-bitbucket-pr-review/pkeoedpgepmldoikeedkchmhkgjpelln) - [more info](diffy-chrome-ext/README.md) 
 
-They permit one to launch PR reviews with Diffy in IntelliJ straight from Bitbucket.org and sync notifications.
+They permit one to launch PR reviews with Diffy in IntelliJ straight from Bitbucket.org, clone a repository into IntelliJ from the bitbucket.org Clone dialog (**Clone in IntelliJ**), and sync notifications.
 
 
 ## Main features

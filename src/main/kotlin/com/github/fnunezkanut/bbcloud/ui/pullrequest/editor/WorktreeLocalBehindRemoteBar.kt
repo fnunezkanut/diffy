@@ -20,11 +20,11 @@ import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.review.LocalBehindRemoteBarUiState
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.labelForeground
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 
 private val SEGMENT_GAP = 6.dp
 
@@ -58,10 +58,10 @@ internal fun WorktreeLocalBehindRemoteBar(state: LocalBehindRemoteBarUiState?, i
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(SEGMENT_GAP)
             ) {
-                Tooltip(tooltip = { Text(text = iconTooltip) }) {
+                DiffyTooltip(tooltip = { Text(text = iconTooltip) }) {
                     Icon(key = DiffyPluginIcons.localBehindRemote, contentDescription = iconTooltip)
                 }
-                Tooltip(tooltip = { Text(text = state.tooltip) }, modifier = Modifier.weight(1f)) {
+                DiffyTooltip(tooltip = { Text(text = state.tooltip) }, modifier = Modifier.weight(1f)) {
                     Text(
                         text = state.message,
                         color = labelForeground(),

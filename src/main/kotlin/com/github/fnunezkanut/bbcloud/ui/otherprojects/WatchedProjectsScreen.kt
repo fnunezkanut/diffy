@@ -44,6 +44,7 @@ import com.github.fnunezkanut.bbcloud.git.MainBranchSyncStatus
 import com.github.fnunezkanut.bbcloud.project.WatchedProjectMapping
 import com.github.fnunezkanut.bbcloud.project.WatchedProjectWorktreeRow
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyCompactOutlinedIconButton
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.REPOSITORY_ICON_SIZE
 import com.github.fnunezkanut.bbcloud.ui.main.ActionButtonOutlines
 import com.github.fnunezkanut.bbcloud.ui.main.MainPanelStatusSupport
@@ -58,7 +59,6 @@ import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import kotlin.time.Clock
@@ -248,7 +248,7 @@ private fun WatchedProjectsFilterBar(
 /** The Checkout Project button: clones a repository of the workspace into the projects directory. */
 @Composable
 private fun CheckoutProjectButton(enabled: Boolean, onClick: () -> Unit) {
-    Tooltip(
+    DiffyTooltip(
         tooltip = {
             Text(text = DiffyBundle.message("workspace.watchedProjects.checkout.tooltip"))
         }
@@ -311,7 +311,7 @@ private fun WatchedProjectsSearchField(fieldValue: TextFieldValue, onFieldValueC
             }
         )
         if (fieldValue.text.isNotEmpty()) {
-            Tooltip(
+            DiffyTooltip(
                 tooltip = {
                     Text(text = DiffyBundle.message("workspace.watchedProjects.search.clear.tooltip"))
                 }
@@ -555,7 +555,7 @@ private fun RemoteCell(row: WatchedProjectRow, viewModel: WatchedProjectsViewMod
     } else {
         modifier
     }
-    Tooltip(
+    DiffyTooltip(
         tooltip = { if (row.remoteUrl != null) Text(text = row.remoteUrl) },
         enabled = row.remoteUrl != null
     ) {
@@ -588,7 +588,7 @@ private fun RemoteCell(row: WatchedProjectRow, viewModel: WatchedProjectsViewMod
 @Composable
 private fun LocalCell(row: WatchedProjectRow, viewModel: WatchedProjectsViewModel, modifier: Modifier) {
     Column(modifier = modifier) {
-        Tooltip(
+        DiffyTooltip(
             tooltip = { Text(text = row.mapping.localFolderPath) },
             enabled = row.mapping.localFolderPath.isNotBlank()
         ) {
@@ -643,7 +643,7 @@ private fun MainBranchSyncLine(status: MainBranchSyncStatus) {
         )
         return
     }
-    Tooltip(tooltip = { Text(text = MainBranchSyncText.warning(status = status)) }) {
+    DiffyTooltip(tooltip = { Text(text = MainBranchSyncText.warning(status = status)) }) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -682,7 +682,7 @@ private fun WorktreeEntry(mapping: WatchedProjectMapping, worktree: WatchedProje
     } else {
         "#${worktree.prNumber}  ${worktree.branchName}"
     }
-    Tooltip(
+    DiffyTooltip(
         tooltip = {
             if (!worktree.branchName.isNullOrBlank()) {
                 Text(text = worktree.branchName)
@@ -706,7 +706,7 @@ private fun WorktreeEntry(mapping: WatchedProjectMapping, worktree: WatchedProje
                 overflow = TextOverflow.Ellipsis
             )
             val removeTooltip = DiffyBundle.message("workspace.watchedProjects.worktree.remove.tooltip")
-            Tooltip(tooltip = { Text(text = removeTooltip) }) {
+            DiffyTooltip(tooltip = { Text(text = removeTooltip) }) {
                 DiffyCompactOutlinedIconButton(
                     icon = AllIconsKeys.Actions.GC,
                     contentDescription = DiffyBundle.message(
@@ -761,7 +761,7 @@ private fun WatchedProjectsFooter(
         )
         if (state.syncVisible) {
             Spacer(modifier = Modifier.width(12.dp))
-            Tooltip(
+            DiffyTooltip(
                 tooltip = {
                     Text(text = DiffyBundle.message("workspace.watchedProjects.prune.tooltip"))
                 }

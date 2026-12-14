@@ -21,9 +21,9 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
 /** The avatar size of a reviewer row, shared by the Overview tab and the new pull request form. */
@@ -59,7 +59,7 @@ internal fun ReviewerIdentityRow(
         )
         Text(text = displayName, modifier = Modifier.weight(1f))
         if (isRemovable) {
-            Tooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.reviewers.remove", displayName)) }) {
+            DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.reviewers.remove", displayName)) }) {
                 val modifier = if (isRemoveEnabled) {
                     Modifier.clickable(onClick = onRemove).pointerHoverIcon(PointerIcon.Hand)
                 } else {

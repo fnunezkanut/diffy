@@ -43,6 +43,7 @@ import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestCommit
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestState
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestTask
 import com.github.fnunezkanut.bbcloud.bitbucket.TimelineEntry
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.toComposeImageBitmap
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.diagnostic.logger
@@ -56,7 +57,6 @@ import org.jetbrains.jewel.ui.component.Checkbox
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
@@ -334,7 +334,7 @@ private fun HistoryHeadline(entry: ActivityFeedEntry, viewModel: PullRequestHist
             }
             is TimelineEntry.BuildUpdated -> {
                 // The weight lets a long build name wrap instead of pushing the state text and the time into a narrow column.
-                Tooltip(
+                DiffyTooltip(
                     tooltip = { Text(text = entry.status.name) },
                     modifier = Modifier.weight(1f, fill = false)
                 ) {

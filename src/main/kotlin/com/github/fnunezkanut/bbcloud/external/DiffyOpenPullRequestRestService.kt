@@ -77,11 +77,13 @@ class DiffyOpenPullRequestRestService : RestService() {
 
     private fun handlePing(request: FullHttpRequest, context: ChannelHandlerContext) {
         val origin = request.origin
-        val workspaceConfigured = DiffyConfigurationService.getInstance().workspaceSlugOrNull() != null
+        val configuration = DiffyConfigurationService.getInstance()
+        val workspaceConfigured = configuration.workspaceSlugOrNull() != null
+        val projectsDirectorySet = configuration.projectsDirectoryOrNull() != null
         if (isDiffyExtensionOrigin(origin = origin)) {
             LOG.info(
                 "Answering the diffy ping from the diffy extension: origin=$origin, " +
-                    "workspaceConfigured=$workspaceConfigured, version=${DiffyBuildInfo.version()}"
+                    "workspaceConfigured=$workspaceConfigured, projectsDirectorySet=$projectsDirectorySet, version=${DiffyBuildInfo.version()}"
             )
         } else if (isBrowserExtensionOrigin(origin = origin)) {
             LOG.info(
@@ -124,12 +126,14 @@ class DiffyOpenPullRequestRestService : RestService() {
         }
     }
 
-    /** `workspaceSlugOrNull()` is a plain settings read, so it is safe on a Netty thread. */
+    /** `workspaceSlugOrNull()` and `projectsDirectoryOrNull()` are plain settings reads, so they are safe on a Netty thread. */
     private fun pingBody(origin: String?): String {
+        val configuration = DiffyConfigurationService.getInstance()
         return DiffyPingBody.build(
             origin = origin,
             version = DiffyBuildInfo.version() ?: UNKNOWN_VERSION,
-            workspace = DiffyConfigurationService.getInstance().workspaceSlugOrNull()
+            workspace = configuration.workspaceSlugOrNull(),
+            projectsDirectorySet = configuration.projectsDirectoryOrNull() != null
         )
     }
 

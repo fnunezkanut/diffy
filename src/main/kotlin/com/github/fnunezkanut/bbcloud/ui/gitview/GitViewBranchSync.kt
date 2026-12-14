@@ -11,12 +11,12 @@ import androidx.compose.ui.semantics.semantics
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.git.view.GitRefEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitRefKind
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.RoundedBadge
 import com.github.fnunezkanut.bbcloud.ui.components.actionButtonHoverBackground
 import com.github.fnunezkanut.bbcloud.ui.components.contextHelpForeground
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 
 /** The compact sync state shown beside one local branch in the Visual Git sidebar. */
 enum class BranchSyncBadgeKind {
@@ -258,7 +258,7 @@ private fun branchSyncPillColors(kind: BranchSyncBadgeKind): BranchSyncPillColor
 internal fun BranchSyncPill(badge: BranchSyncBadge, modifier: Modifier = Modifier) {
     val tooltip = branchSyncTooltip(badge = badge)
     val colors = branchSyncPillColors(kind = badge.kind)
-    Tooltip(tooltip = { Text(text = tooltip) }) {
+    DiffyTooltip(tooltip = { Text(text = tooltip) }) {
         RoundedBadge(
             text = badge.compactText(),
             fillColor = colors.fill,

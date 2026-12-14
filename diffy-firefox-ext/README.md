@@ -32,9 +32,27 @@ the plugin icon                IDE port and POSTs the                 opens the 
   `/api/diffy/snapshot`. Comment text is never requested or stored. See the Chrome README for the snapshot categories.
 - The IDE identifies the extension by its `Origin` header. Firefox sends `moz-extension://<uuid>`, where the UUID is
   random per browser profile, so the plugin accepts any `moz-extension://` origin. Web pages cannot forge this header,
-  but any other Firefox add-on that has access to `127.0.0.1` could call the same endpoints.
+  but any other Firefox add-on that has access to `127.0.0.1` could call the same endpoints, including
+  `/api/diffy/clone`, which clones a repository of your workspace into the Projects Directory without a prompt.
 - The event page can be unloaded when idle. The port cache lives in `storage.session` and the pending snapshot in
   `storage.local`, so nothing is lost; the alarm wakes the page.
+
+### Clone in IntelliJ
+
+On a repository page, the **Clone** button of bitbucket.org opens a "Clone this repository" dialog. The extension adds a
+**Diffy** card to it, between the `git clone` field and the Sourcetree / VS Code cards, with a **Clone in IntelliJ**
+button (purple border). The word Diffy links to the plugin on the JetBrains Marketplace.
+
+- Needs the Diffy plugin **1.21.0 or newer**, with a workspace and a Projects Directory set.
+- The button clones the repository over SSH (whatever protocol the dialog shows) into `<Projects Directory>/<repo>`,
+  adds it to Watched Projects and opens it in a new IntelliJ window. A repository that is already in the Projects
+  Directory is opened instead. The page only shows "Cloning started. Check IntelliJ."; the result is reported as IntelliJ
+  notifications.
+- The button is disabled, with a reason below it, when no IDE with Diffy answers, when the plugin is set up for another
+  workspace or has no workspace, or when no Projects Directory is set. Without the host permissions granted in `about:addons`, it says "Allow Diffy to access 127.0.0.1 in about:addons."
+- The extension posts `{workspace, repo}` to `/api/diffy/clone`. The dialog is found by its role, the `git clone` field and the
+  Sourcetree / VS Code button labels, never by CSS class; if Bitbucket changes the dialog so it is not recognized, the
+  card is simply not shown.
 
 ## Debugging
 
@@ -75,7 +93,7 @@ permission. Cookies, tokens, avatar URLs and comment text are never stored or se
 | File | Purpose |
 | --- | --- |
 | `manifest.json` | MV3 manifest: Firefox add-on ID, `background.scripts`, permissions, content script match, icons. |
-| `content.js` | Injects the Open in IntelliJ icon link and the floating Diffy sync button on bitbucket.org pages. |
+| `content.js` | Injects the Open in IntelliJ icon link, the Clone in IntelliJ card of the Clone dialog and the floating Diffy sync button on bitbucket.org pages. |
 | `background.js` | Event page: IDE port discovery, caching, the POST request, host permission hint, capture alarm wiring. |
 | `lib/log.js` | Diagnostic logger: console plus a 200 entry ring buffer in `storage.local`. |
 | `capture.js` | Bitbucket client, 15 minute capture cycle, and delivery to IntelliJ with offline cache. |

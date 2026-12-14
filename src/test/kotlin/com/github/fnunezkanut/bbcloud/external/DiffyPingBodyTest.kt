@@ -9,8 +9,14 @@ import org.junit.jupiter.api.Test
 
 @Tag("unit")
 class DiffyPingBodyTest {
-    private fun ping(origin: String?, workspace: String?): JsonObject {
-        return JsonParser.parseString(DiffyPingBody.build(origin = origin, version = "1.0", workspace = workspace)).asJsonObject
+    private fun ping(origin: String?, workspace: String?, projectsDirectorySet: Boolean = false): JsonObject {
+        val body = DiffyPingBody.build(
+            origin = origin,
+            version = "1.0",
+            workspace = workspace,
+            projectsDirectorySet = projectsDirectorySet
+        )
+        return JsonParser.parseString(body).asJsonObject
     }
 
     @Test
@@ -55,6 +61,37 @@ class DiffyPingBodyTest {
 
         // THEN
         firefox.get("workspace").asString shouldBe "acme-workspace"
+    }
+
+    @Test
+    fun `build - should include the projects directory flag for the diffy extension origins`() {
+        // GIVEN
+        val origins = listOf(
+            DiffyExternalOrigins.CHROME_WEB_STORE_EXTENSION_ORIGIN,
+            DiffyExternalOrigins.CHROME_UNPACKED_EXTENSION_ORIGIN,
+            "moz-extension://0a1b2c3d-1111-2222-3333-444455556666"
+        )
+
+        // WHEN / THEN
+        assertSoftly {
+            origins.forEach { origin ->
+                ping(origin = origin, workspace = "acme", projectsDirectorySet = true).get("projectsDirectorySet").asBoolean shouldBe true
+                ping(origin = origin, workspace = "acme", projectsDirectorySet = false).get("projectsDirectorySet").asBoolean shouldBe false
+            }
+        }
+    }
+
+    @Test
+    fun `build - should omit the projects directory flag for other origins`() {
+        // GIVEN / WHEN
+        val other = ping(origin = "chrome-extension://someoneelse", workspace = "acme", projectsDirectorySet = true)
+        val none = ping(origin = null, workspace = "acme", projectsDirectorySet = true)
+
+        // THEN
+        assertSoftly {
+            other.has("projectsDirectorySet") shouldBe false
+            none.has("projectsDirectorySet") shouldBe false
+        }
     }
 
     @Test

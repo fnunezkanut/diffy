@@ -50,13 +50,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.bitbucket.BitbucketRepositoryListResponseParser
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.CircularProgressIndicator
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import java.nio.file.Path
@@ -152,7 +152,7 @@ private fun SearchRow(state: CheckoutProjectSearchUiState, actions: CheckoutProj
 
 @Composable
 private fun ClearIcon(onClear: () -> Unit) {
-    Tooltip(tooltip = { Text(text = DiffyBundle.message("workspace.watchedProjects.search.clear.tooltip")) }) {
+    DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("workspace.watchedProjects.search.clear.tooltip")) }) {
         Icon(
             key = AllIconsKeys.Actions.Close,
             contentDescription = DiffyBundle.message("workspace.watchedProjects.search.clear.tooltip"),
@@ -322,7 +322,7 @@ private fun CheckoutProjectRowItem(
 private fun CheckedOutRow(row: CheckoutProjectSearchRow, projectsDirectory: String) {
     val label = DiffyBundle.message("workspace.watchedProjects.checkout.dialog.search.checkedOutLabel")
     val target = Path.of(projectsDirectory).resolve(row.repository.slug).toString()
-    Tooltip(
+    DiffyTooltip(
         tooltip = {
             Text(text = DiffyBundle.message("workspace.watchedProjects.checkout.dialog.search.checkedOutTooltip", target))
         }

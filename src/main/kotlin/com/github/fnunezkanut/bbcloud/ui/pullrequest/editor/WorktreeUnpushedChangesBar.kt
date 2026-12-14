@@ -20,11 +20,11 @@ import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.git.LocalBranchState
 import com.github.fnunezkanut.bbcloud.git.LocalFileStatus
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.labelForeground
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
 private val SEGMENT_GAP = 6.dp
@@ -79,7 +79,7 @@ internal fun WorktreeUnpushedChangesBar(
                 horizontalArrangement = Arrangement.spacedBy(SEGMENT_GAP)
             ) {
                 Icon(key = AllIconsKeys.General.Warning, contentDescription = null)
-                Tooltip(tooltip = { Text(text = message) }) {
+                DiffyTooltip(tooltip = { Text(text = message) }) {
                     Text(
                         text = message,
                         color = labelForeground(),
@@ -102,7 +102,7 @@ internal fun WorktreeUnpushedChangesBar(
 
 @Composable
 private fun LinkWithTooltip(text: String, onClick: () -> Unit) {
-    Tooltip(tooltip = { Text(text = DiffyBundle.message("worktree.unpushedBar.tooltip")) }) {
+    DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("worktree.unpushedBar.tooltip")) }) {
         Link(text = text, onClick = onClick)
     }
 }

@@ -14,6 +14,7 @@ import com.github.fnunezkanut.bbcloud.git.view.BranchWorktreeIndicator
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitAuthor
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitDetail
 import com.github.fnunezkanut.bbcloud.git.view.GitLogCommit
+import com.github.fnunezkanut.bbcloud.git.view.GitPullOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitPushOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitRefEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitRefKind
@@ -82,6 +83,25 @@ class GitViewPushMessages(
             tagsFailed = { "pushing tags failed" },
             failed = { "push failed" },
             cancelled = { "push cancelled" }
+        )
+    }
+}
+
+/** User-facing texts the view model shows while and after the toolbar Pull; supplied by [GitViewRepositoryPane]. */
+class GitViewPullMessages(
+    val progressTitle: (remote: String, branch: String) -> String,
+    val pulled: (remote: String, branch: String) -> String,
+    val upToDate: (remote: String, branch: String) -> String,
+    val failed: () -> String,
+    val cancelled: () -> String
+) {
+    companion object {
+        val DEFAULT = GitViewPullMessages(
+            progressTitle = { remote, branch -> "Pulling $branch from $remote..." },
+            pulled = { remote, branch -> "pulled $branch from $remote" },
+            upToDate = { remote, branch -> "$branch is already up to date with $remote" },
+            failed = { "pull failed" },
+            cancelled = { "pull cancelled" }
         )
     }
 }
@@ -338,6 +358,7 @@ class GitViewViewModel(
     private val stashCreationMessages: GitViewStashCreationMessages = GitViewStashCreationMessages.DEFAULT,
     private val stashDeletionMessages: GitViewStashDeletionMessages = GitViewStashDeletionMessages.DEFAULT,
     private val pushMessages: GitViewPushMessages = GitViewPushMessages.DEFAULT,
+    private val pullMessages: GitViewPullMessages = GitViewPullMessages.DEFAULT,
     private val pendingFileMessages: GitViewPendingFileMessages = GitViewPendingFileMessages.DEFAULT,
     /**
      * Called on the EDT after a write that changed working tree files (apply stash, discard or remove), so the pane can
@@ -1279,6 +1300,7 @@ class GitViewViewModel(
                     )
                 }
                 val result = outcome ?: GitViewResult.Failure(message = pushMessages.failed())
+                refreshGit4IdeaAfter(action = "a push")
                 runOnEdt { finishPush(request = request, result = result) }
             } catch (exception: CancellationException) {
                 LOG.info("User cancelled pushing in the Visual Git: remote=${request.remote}")
@@ -1354,6 +1376,80 @@ class GitViewViewModel(
             infoMessage = pushMessages.cancelled()
         )
         refresh()
+    }
+
+    /** Pulls the target the toolbar decision selected as a cancellable background task. */
+    fun pull(target: GitViewPullTarget) {
+        if (state.value.pullInProgress || state.value.pushInProgress) {
+            LOG.info("User tried to pull in the Visual Git while another push or pull runs")
+            return
+        }
+        LOG.info("User pulled in the Visual Git: remote=${target.remote}, tracked=${target.tracked}")
+        state.value = state.value.copy(pullInProgress = true)
+        coroutineScope.launch {
+            try {
+                var outcome: GitViewResult<GitPullOutcome>? = null
+                runInBackground(pullMessages.progressTitle(target.remote, target.remoteBranch)) {
+                    outcome = dataSource.pull(remote = target.remote, branch = target.remoteBranch)
+                }
+                val result = outcome ?: GitViewResult.Failure(message = pullMessages.failed())
+                refreshGit4IdeaAfter(action = "a pull")
+                runOnEdt { finishPull(target = target, result = result) }
+            } catch (exception: CancellationException) {
+                LOG.info("User cancelled pulling in the Visual Git")
+                runOnEdt { finishCancelledPull() }
+                throw exception
+            }
+        }
+    }
+
+    private fun finishPull(target: GitViewPullTarget, result: GitViewResult<GitPullOutcome>) {
+        onWorkingTreeChanged()
+        if (result is GitViewResult.Failure) {
+            LOG.warn("Pulling in the Visual Git failed")
+            val message = result.message.ifBlank { pullMessages.failed() }
+            errorToKeep = message
+            state.value = state.value.copy(
+                pullInProgress = false,
+                errorMessage = message,
+                infoMessage = null
+            )
+            refresh()
+            return
+        }
+        val outcome = (result as GitViewResult.Success).value
+        val info = if (outcome.upToDate) {
+            pullMessages.upToDate(target.remote, target.remoteBranch)
+        } else {
+            pullMessages.pulled(target.remote, target.remoteBranch)
+        }
+        state.value = state.value.copy(
+            pullInProgress = false,
+            errorMessage = null,
+            infoMessage = info
+        )
+        refresh()
+    }
+
+    private fun finishCancelledPull() {
+        onWorkingTreeChanged()
+        state.value = state.value.copy(
+            pullInProgress = false,
+            errorMessage = null,
+            infoMessage = pullMessages.cancelled()
+        )
+        refresh()
+    }
+
+    /** Lets Git4Idea notice refs changed by the CLI pull or push (upstream, remote-tracking refs) off the EDT. */
+    private suspend fun refreshGit4IdeaAfter(action: String) {
+        try {
+            onRemoteRefsFetched()
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            LOG.warn("Visual Git could not refresh Git4Idea after $action", exception)
+        }
     }
 
     fun pruneMissingWorktrees() {

@@ -889,6 +889,108 @@ class GitCliGitViewDataSourceTest {
     }
 
     @Nested
+    inner class Pull {
+        @Test
+        fun `pullArguments - should pass the remote and branch without a merge or rebase option`() {
+            // WHEN
+            val arguments = GitCliGitViewDataSource.pullArguments(remote = "origin", branch = "feature/foo")
+
+            // THEN
+            arguments shouldContainExactly listOf("--no-edit", "origin", "feature/foo")
+        }
+
+        @Test
+        fun `pullArguments - should reject option-like or blank names`() {
+            // WHEN
+            val option = GitCliGitViewDataSource.pullArguments(remote = "origin", branch = "-x")
+            val blank = GitCliGitViewDataSource.pullArguments(remote = " ", branch = "test")
+
+            // THEN
+            assertSoftly {
+                option shouldBe null
+                blank shouldBe null
+            }
+        }
+
+        @Test
+        fun `isAlreadyUpToDate - should recognize merge, old and rebase messages`() {
+            // WHEN
+            val merge = GitCliGitViewDataSource.isAlreadyUpToDate(output = "Already up to date.")
+            val old = GitCliGitViewDataSource.isAlreadyUpToDate(output = "Already up-to-date!")
+            val rebase = GitCliGitViewDataSource.isAlreadyUpToDate(output = "Current branch test is up to date.")
+            val changed = GitCliGitViewDataSource.isAlreadyUpToDate(output = "Updating 1234..5678\nFast-forward")
+
+            // THEN
+            assertSoftly {
+                merge shouldBe true
+                old shouldBe true
+                rebase shouldBe true
+                changed shouldBe false
+            }
+        }
+
+        @Test
+        fun `pull - should run git pull through the write runner and report up to date`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner(
+                results = listOf(GitCommandResult(success = true, combinedOutput = "From example\nAlready up to date."))
+            )
+
+            // WHEN
+            val result = runBlocking { dataSource(writeRunner = writeRunner).pull(remote = "origin", branch = "test") }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(value = GitPullOutcome(upToDate = true))
+                writeRunner.calls shouldContainExactly listOf(GitCommand.PULL to listOf("--no-edit", "origin", "test"))
+                writeRunner.backgroundModes shouldContainExactly listOf(false)
+                writeRunner.workingDirectories shouldContainExactly listOf(root)
+            }
+        }
+
+        @Test
+        fun `pull - should report when the branch had changes to integrate`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner(
+                results = listOf(GitCommandResult(success = true, combinedOutput = "Updating 1234..5678\nFast-forward"))
+            )
+
+            // WHEN
+            val result = runBlocking { dataSource(writeRunner = writeRunner).pull(remote = "origin", branch = "test") }
+
+            // THEN
+            result shouldBe GitViewResult.Success(value = GitPullOutcome(upToDate = false))
+        }
+
+        @Test
+        fun `pull - should fail without running git for an option-like branch`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking { dataSource(writeRunner = writeRunner).pull(remote = "origin", branch = "-x") }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Failure(message = "Invalid branch name")
+                writeRunner.calls.shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `pull - should return the last output line on failure`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner(success = false)
+
+            // WHEN
+            val result = runBlocking { dataSource(writeRunner = writeRunner).pull(remote = "origin", branch = "test") }
+
+            // THEN
+            result shouldBe GitViewResult.Failure(message = "fatal: boom")
+        }
+    }
+
+    @Nested
     inner class PushBranches {
         private val remoteVerbose = "origin\thttps://fetch.example.com/repo.git (fetch)\n" +
             "origin\thttps://push.example.com/repo.git (push)\n"

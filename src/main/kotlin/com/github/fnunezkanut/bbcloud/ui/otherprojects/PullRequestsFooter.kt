@@ -21,6 +21,7 @@ import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.bitbucket.ProjectRepositoryStatus
 import com.github.fnunezkanut.bbcloud.ui.components.BranchChip
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyOutlinedActionButton
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.main.ActionButtonOutlines
 import com.github.fnunezkanut.bbcloud.ui.main.MainPanelStatusSupport
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestListingSource
@@ -32,7 +33,6 @@ import com.intellij.util.PathUtil
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
 /** Log category for the top-level composables of this file; `thisLogger()` would bind to the wrong Compose receiver. */
@@ -255,7 +255,7 @@ private fun ProjectFolderPill(folder: ProjectFolderLabel) {
     if (fullPath == null) {
         BranchChip(text = folder.name)
     } else {
-        Tooltip(tooltip = { Text(text = fullPath) }) {
+        DiffyTooltip(tooltip = { Text(text = fullPath) }) {
             BranchChip(text = folder.name)
         }
     }

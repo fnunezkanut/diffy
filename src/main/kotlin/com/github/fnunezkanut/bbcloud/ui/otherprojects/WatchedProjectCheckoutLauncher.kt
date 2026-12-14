@@ -4,12 +4,12 @@ import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.bitbucket.BitbucketWorkspaceRepository
 import com.github.fnunezkanut.bbcloud.bitbucket.DiffyWorkspaceRepositoryService
 import com.github.fnunezkanut.bbcloud.bitbucket.RepositoryLookupResult
-import com.github.fnunezkanut.bbcloud.config.CheckedOutProjectRegistration
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
-import com.github.fnunezkanut.bbcloud.git.DiffyProjectCloneService
-import com.github.fnunezkanut.bbcloud.git.ProjectCloneResult
 import com.github.fnunezkanut.bbcloud.project.ProjectsDirectoryEntries
-import com.github.fnunezkanut.bbcloud.project.sshCloneUrlFor
+import com.github.fnunezkanut.bbcloud.project.WorkspaceRepositoryCheckout
+import com.github.fnunezkanut.bbcloud.project.WorkspaceRepositoryCheckoutResult
+import com.github.fnunezkanut.bbcloud.project.checkoutFailureText
+import com.github.fnunezkanut.bbcloud.project.registrationNotice
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
@@ -38,7 +38,7 @@ internal class WatchedProjectCheckoutLauncher(
     private val project: Project,
     private val configurationService: DiffyConfigurationService,
     private val repositoryService: DiffyWorkspaceRepositoryService,
-    private val cloneService: DiffyProjectCloneService,
+    private val checkout: WorkspaceRepositoryCheckout,
     private val coroutineScope: CoroutineScope,
     private val onInProgressChanged: (Boolean) -> Unit,
     private val onCheckedOut: (String) -> Unit
@@ -96,7 +96,7 @@ internal class WatchedProjectCheckoutLauncher(
             title = DiffyBundle.message("workspace.watchedProjects.checkout.verifying", selected.slug),
             cancellation = TaskCancellation.cancellable()
         ) {
-            repositoryService.verifyRepository(workspace = workspace, repoSlug = selected.slug)
+            checkout.verify(workspace = workspace, repoSlug = selected.slug)
         }
         val verified = when (lookup) {
             is RepositoryLookupResult.Found -> {
@@ -155,78 +155,50 @@ internal class WatchedProjectCheckoutLauncher(
     }
 
     private suspend fun cloneAndRegister(workspace: String, projectsDirectory: String, verified: BitbucketWorkspaceRepository) {
-        val cloneUrl = sshCloneUrlFor(repository = verified, workspace = workspace)
-        if (cloneUrl != verified.sshCloneUrl) {
-            LOG.info("Bitbucket returned no usable SSH clone URL for ${verified.slug}; using $cloneUrl")
-        } else {
-            LOG.debug("Cloning ${verified.slug} over SSH")
-        }
-        val cloneResult = withBackgroundProgress(
-            project,
-            DiffyBundle.message("workspace.watchedProjects.checkout.progress", verified.slug),
-            TaskCancellation.cancellable()
-        ) {
-            cloneService.cloneProject(projectsDirectory = Path.of(projectsDirectory), repoSlug = verified.slug, cloneUrl = cloneUrl)
-        }
-        when (cloneResult) {
-            is ProjectCloneResult.Success -> {
-                register(verified = verified, branch = cloneResult.branch)
+        val result = checkout.cloneAndRegister(
+            workspace = workspace,
+            projectsDirectory = Path.of(projectsDirectory),
+            verified = verified,
+            runClone = { cloneStep ->
+                withBackgroundProgress(
+                    project,
+                    DiffyBundle.message("workspace.watchedProjects.checkout.progress", verified.slug),
+                    TaskCancellation.cancellable()
+                ) {
+                    cloneStep()
+                }
             }
-            is ProjectCloneResult.TargetExists -> {
+        )
+        when (result) {
+            is WorkspaceRepositoryCheckoutResult.CheckedOut -> {
+                withContext(Dispatchers.EDT) {
+                    onCheckedOut(verified.slug)
+                }
+                val notice = registrationNotice(
+                    slug = verified.slug,
+                    branch = result.branch,
+                    mainBranch = verified.mainBranch,
+                    registration = result.registration
+                )
+                notify(
+                    title = DiffyBundle.message("workspace.watchedProjects.checkout.title"),
+                    content = notice.content,
+                    type = notice.type
+                )
+            }
+            is WorkspaceRepositoryCheckoutResult.AlreadyPresent -> {
                 notifyWarning(DiffyBundle.message("workspace.watchedProjects.checkout.failed.exists"))
             }
-            ProjectCloneResult.InvalidTarget -> {
+            WorkspaceRepositoryCheckoutResult.InvalidTarget -> {
                 notifyError(DiffyBundle.message("workspace.watchedProjects.checkout.failed.generic"))
             }
-            is ProjectCloneResult.Failed -> {
-                LOG.warn("Cloning ${verified.slug} failed")
+            is WorkspaceRepositoryCheckoutResult.CloneFailed -> {
                 notify(
                     title = DiffyBundle.message("workspace.watchedProjects.checkout.failed.title"),
-                    content = failureBody(output = cloneResult.output),
+                    content = checkoutFailureText(output = result.output),
                     type = NotificationType.ERROR
                 )
             }
-        }
-    }
-
-    private suspend fun register(verified: BitbucketWorkspaceRepository, branch: String?) {
-        val registration = configurationService.registerCheckedOutProject(repoSlug = verified.slug, avatarUrl = verified.avatarUrl)
-        withContext(Dispatchers.EDT) {
-            onCheckedOut(verified.slug)
-        }
-        when (registration) {
-            CheckedOutProjectRegistration.Watched -> {
-                notify(
-                    title = DiffyBundle.message("workspace.watchedProjects.checkout.title"),
-                    content = DiffyBundle.message(
-                        "workspace.watchedProjects.checkout.done",
-                        verified.slug,
-                        branch ?: verified.mainBranch ?: "?"
-                    ),
-                    type = NotificationType.INFORMATION
-                )
-            }
-            CheckedOutProjectRegistration.AddedUnwatchedLimitReached -> {
-                notifyWarning(
-                    DiffyBundle.message(
-                        "workspace.watchedProjects.checkout.doneLimit",
-                        verified.slug,
-                        WatchedProjectsViewModel.MAX_WATCHED_PROJECTS
-                    )
-                )
-            }
-            CheckedOutProjectRegistration.NotResolvable, CheckedOutProjectRegistration.NotConfigured -> {
-                notifyWarning(DiffyBundle.message("workspace.watchedProjects.checkout.doneNotWatched", verified.slug))
-            }
-        }
-    }
-
-    private fun failureBody(output: String): String {
-        val trimmed = output.trim()
-        return when {
-            trimmed.isBlank() -> DiffyBundle.message("workspace.watchedProjects.checkout.failed.generic")
-            trimmed.length > MAX_FAILURE_OUTPUT_LENGTH -> trimmed.substring(0, MAX_FAILURE_OUTPUT_LENGTH) + "\u2026"
-            else -> trimmed
         }
     }
 
@@ -250,6 +222,5 @@ internal class WatchedProjectCheckoutLauncher(
     companion object {
         private val LOG = logger<WatchedProjectCheckoutLauncher>()
         private const val NOTIFICATION_GROUP_ID = "Diffy"
-        private const val MAX_FAILURE_OUTPUT_LENGTH = 600
     }
 }

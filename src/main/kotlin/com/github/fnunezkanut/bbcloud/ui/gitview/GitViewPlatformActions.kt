@@ -15,7 +15,11 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import javax.swing.JComponent
 
-/** The IntelliJ actions Pull, Fetch, Merge and Tag delegate to. Branch and Push open native Diffy dialogs instead; stashing is done from the pending files header. */
+/**
+ * The IntelliJ actions the git view can delegate to. Pull is the fallback when the toolbar's own pull decision is
+ * unclear; Fetch, Merge and Tag are run directly. Branch and Push open native Diffy dialogs instead; stashing is done
+ * from the pending files header.
+ */
 enum class GitViewPlatformAction(val actionId: String) {
     PULL("Git.Pull"),
     FETCH("Git.Fetch"),

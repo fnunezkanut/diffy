@@ -15,7 +15,6 @@ import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.ui.main.DiffstatLinesEmoji
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 
 /**
  * The per-file added and removed line counts.
@@ -26,7 +25,7 @@ import org.jetbrains.jewel.ui.component.Tooltip
  */
 @Composable
 internal fun LinesChangedBadge(linesAdded: Int, linesRemoved: Int, modifier: Modifier = Modifier, showEmoji: Boolean = true) {
-    Tooltip(
+    DiffyTooltip(
         tooltip = {
             Text(
                 text = DiffyBundle.message(

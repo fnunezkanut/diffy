@@ -46,6 +46,7 @@ import com.github.fnunezkanut.bbcloud.bitbucket.ReviewerStatus
 import com.github.fnunezkanut.bbcloud.settings.DiffySettings
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyOutlinedActionButton
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.toComposeImageBitmap
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.diagnostic.logger
@@ -59,7 +60,6 @@ import org.jetbrains.jewel.ui.component.SplitLayoutState
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextArea
 import org.jetbrains.jewel.ui.component.TextField
-import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
 import org.jetbrains.jewel.ui.component.rememberSplitLayoutState
 import org.jetbrains.jewel.ui.icon.IconKey
@@ -289,7 +289,7 @@ private fun TitleWithActions(title: @Composable () -> Unit, actions: @Composable
 private fun ReviewWithAiButton(onClick: () -> Unit) {
     val label = DiffyBundle.message("main.branch.overview.description.reviewWithAi")
     val tooltip = DiffyBundle.message("main.branch.overview.description.reviewWithAi.tooltip")
-    Tooltip(tooltip = { Text(text = tooltip) }) {
+    DiffyTooltip(tooltip = { Text(text = tooltip) }) {
         DiffyOutlinedActionButton(
             text = label,
             icon = DiffyPluginIcons.reviewWithAi,
@@ -304,7 +304,7 @@ private fun ReviewWithAiButton(onClick: () -> Unit) {
 private fun ExplainWithAiButton(onClick: () -> Unit) {
     val label = DiffyBundle.message("main.branch.overview.description.explainWithAi")
     val tooltip = DiffyBundle.message("main.branch.overview.description.explainWithAi.tooltip")
-    Tooltip(tooltip = { Text(text = tooltip) }) {
+    DiffyTooltip(tooltip = { Text(text = tooltip) }) {
         DiffyOutlinedActionButton(
             text = label,
             icon = DiffyPluginIcons.sendToAir,
@@ -318,7 +318,7 @@ private fun ExplainWithAiButton(onClick: () -> Unit) {
 @Composable
 private fun EditDescriptionButton(onClick: () -> Unit) {
     val label = DiffyBundle.message("main.branch.overview.description.edit")
-    Tooltip(tooltip = { Text(text = label) }) {
+    DiffyTooltip(tooltip = { Text(text = label) }) {
         DiffyOutlinedActionButton(
             text = label,
             icon = AllIconsKeys.Actions.Edit,
@@ -420,7 +420,7 @@ private fun SectionStatus(statusIcon: SectionStatusIcon, tooltip: String?) {
         SectionStatusIcon.NoVote -> AllIconsKeys.RunConfigurations.TestNotRan
     }
     if (tooltip != null) {
-        Tooltip(tooltip = { Text(text = tooltip) }) {
+        DiffyTooltip(tooltip = { Text(text = tooltip) }) {
             Icon(key = key, contentDescription = tooltip)
         }
     } else {
@@ -553,13 +553,13 @@ private fun RetryLink(tooltip: String?, onClick: () -> Unit) {
     if (tooltip == null) {
         link()
     } else {
-        Tooltip(tooltip = { Text(text = tooltip) }) { link() }
+        DiffyTooltip(tooltip = { Text(text = tooltip) }) { link() }
     }
 }
 
 @Composable
 private fun CheckRow(row: CheckRowState, viewModel: PullRequestOverviewViewModel) {
-    Tooltip(tooltip = { Text(text = row.tooltip) }) {
+    DiffyTooltip(tooltip = { Text(text = row.tooltip) }) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
             Icon(key = checkStatusIconKey(row.iconKind), contentDescription = null)
             Column {
@@ -665,7 +665,7 @@ private fun ReviewerRow(reviewer: PullRequestReviewer, isEditable: Boolean, isUp
         displayName = reviewer.displayName,
         avatar = bitmap,
         statusIcon = {
-            Tooltip(tooltip = { Text(text = reviewerStatusTooltip(reviewer.status)) }) {
+            DiffyTooltip(tooltip = { Text(text = reviewerStatusTooltip(reviewer.status)) }) {
                 Icon(key = reviewerStatusIconKey(reviewer.status), contentDescription = null)
             }
         },
@@ -707,7 +707,7 @@ private fun TasksCard(viewModel: PullRequestOverviewViewModel) {
         statusIcon = if (tasks.isUpdating) SectionStatusIcon.Loading else SectionStatusIcon.None,
         leading = if (tasks.headerCheckboxVisible) {
             {
-                Tooltip(tooltip = { Text(text = tasks.headerCheckboxTooltip) }) {
+                DiffyTooltip(tooltip = { Text(text = tasks.headerCheckboxTooltip) }) {
                     Checkbox(
                         checked = tasks.headerCheckboxSelected,
                         onCheckedChange = { viewModel.onHeaderCheckboxClicked() },
@@ -834,7 +834,7 @@ private fun TaskEditRowView(row: TaskEditRow, isUpdating: Boolean, viewModel: Pu
             modifier = Modifier.weight(1f),
             enabled = row.enabled
         )
-        Tooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.tasks.delete")) }) {
+        DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("main.branch.tasks.delete")) }) {
             ClickableIcon(
                 icon = AllIconsKeys.Actions.Close,
                 description = "Delete task",

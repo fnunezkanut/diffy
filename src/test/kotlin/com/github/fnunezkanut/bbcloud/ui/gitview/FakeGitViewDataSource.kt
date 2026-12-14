@@ -5,6 +5,7 @@ import com.github.fnunezkanut.bbcloud.git.view.BranchMergeState
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitAuthor
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitDetail
 import com.github.fnunezkanut.bbcloud.git.view.GitLogCommit
+import com.github.fnunezkanut.bbcloud.git.view.GitPullOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitPushBranch
 import com.github.fnunezkanut.bbcloud.git.view.GitPushOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitRefEntry
@@ -99,6 +100,8 @@ internal class FakeGitViewDataSource(
     var pushResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
     val commitCalls = mutableListOf<Pair<String, Boolean>>()
     val pushCalls = mutableListOf<Triple<String, String, Boolean>>()
+    var pullResult: GitViewResult<GitPullOutcome> = GitViewResult.Success(value = GitPullOutcome(upToDate = false))
+    val pullCalls = mutableListOf<Pair<String, String>>()
     var pushBranchesResult: GitViewResult<GitPushOutcome> =
         GitViewResult.Success(GitPushOutcome(refs = emptyList(), trackingFailures = emptyList(), tagsPushed = null))
     val pushBranchesCalls = mutableListOf<Triple<String, List<GitPushBranch>, Boolean>>()
@@ -146,6 +149,9 @@ internal class FakeGitViewDataSource(
     /** When set, [pushBranches] suspends until it completes; lets a test hold a push open. */
     var pushBranchesGate: CompletableDeferred<Unit>? = null
 
+    /** When set, [pull] suspends until it completes; lets a test hold a pull open. */
+    var pullGate: CompletableDeferred<Unit>? = null
+
     /** When set, [deleteLocalBranch] suspends until it completes; lets a test hold a deletion open. */
     var deleteLocalBranchGate: CompletableDeferred<Unit>? = null
 
@@ -166,6 +172,9 @@ internal class FakeGitViewDataSource(
 
     /** Runs at the start of [pushBranches]; a test throws a `CancellationException` here to cancel the optional tag push. */
     var onPushBranches: () -> Unit = {}
+
+    /** Runs at the start of [pull]; a test throws a `CancellationException` here to cancel the pull. */
+    var beforePull: suspend () -> Unit = {}
 
     /** When set, [loadCommitDetail] suspends until it completes; lets a test hold a read open. */
     var commitDetailGate: CompletableDeferred<Unit>? = null
@@ -335,6 +344,13 @@ internal class FakeGitViewDataSource(
     override suspend fun push(remote: String, branch: String, setUpstream: Boolean): GitViewResult<Unit> {
         pushCalls += Triple(remote, branch, setUpstream)
         return pushResult
+    }
+
+    override suspend fun pull(remote: String, branch: String): GitViewResult<GitPullOutcome> {
+        beforePull()
+        pullGate?.await()
+        pullCalls += remote to branch
+        return pullResult
     }
 
     override suspend fun pushBranches(remote: String, branches: List<GitPushBranch>, pushAllTags: Boolean): GitViewResult<GitPushOutcome> {

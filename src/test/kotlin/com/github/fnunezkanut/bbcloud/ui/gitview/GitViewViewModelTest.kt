@@ -16,6 +16,7 @@ import com.github.fnunezkanut.bbcloud.git.view.GitCommitDetail
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitFile
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitFileStatus
 import com.github.fnunezkanut.bbcloud.git.view.GitLogCommit
+import com.github.fnunezkanut.bbcloud.git.view.GitPullOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitPushBranch
 import com.github.fnunezkanut.bbcloud.git.view.GitPushOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitPushRefStatus
@@ -3114,7 +3115,8 @@ class GitViewViewModelTest {
     inner class Push {
         private fun pushModel(
             dataSource: FakeGitViewDataSource,
-            runInBackground: suspend (String, suspend () -> Unit) -> Unit = { _, block -> block() }
+            runInBackground: suspend (String, suspend () -> Unit) -> Unit = { _, block -> block() },
+            onRemoteRefsFetched: suspend () -> Unit = {}
         ): GitViewViewModel {
             return GitViewViewModel(
                 repository = repository,
@@ -3123,7 +3125,8 @@ class GitViewViewModelTest {
                 runOnEdt = { block -> block() },
                 operationState = { GitOperationState.NONE },
                 jumpTargetNotLoadedMessage = { "not loaded" },
-                runInBackground = runInBackground
+                runInBackground = runInBackground,
+                onRemoteRefsFetched = onRemoteRefsFetched
             )
         }
 
@@ -3348,6 +3351,158 @@ class GitViewViewModelTest {
                 dataSource.pushBranchesCalls.shouldBeEmpty()
                 pushInProgress shouldBe false
                 infoMessage shouldBe "push cancelled"
+            }
+        }
+
+        @Test
+        fun `push - should refresh Git4Idea after the push`() {
+            // GIVEN
+            var git4IdeaRefreshes = 0
+            val dataSource = FakeGitViewDataSource()
+            val model = pushModel(dataSource = dataSource, onRemoteRefsFetched = { git4IdeaRefreshes++ })
+
+            // WHEN
+            model.push(request = request())
+
+            // THEN
+            git4IdeaRefreshes shouldBe 1
+        }
+    }
+
+    @Nested
+    inner class Pull {
+        private fun pullModel(
+            dataSource: FakeGitViewDataSource,
+            runInBackground: suspend (String, suspend () -> Unit) -> Unit = { _, block -> block() },
+            onWorkingTreeChanged: () -> Unit = {},
+            onRemoteRefsFetched: suspend () -> Unit = {}
+        ): GitViewViewModel {
+            return GitViewViewModel(
+                repository = repository,
+                dataSource = dataSource,
+                coroutineScope = CoroutineScope(Dispatchers.Unconfined),
+                runOnEdt = { block -> block() },
+                operationState = { GitOperationState.NONE },
+                jumpTargetNotLoadedMessage = { "not loaded" },
+                runInBackground = runInBackground,
+                onWorkingTreeChanged = onWorkingTreeChanged,
+                onRemoteRefsFetched = onRemoteRefsFetched
+            )
+        }
+
+        private fun target(): GitViewPullTarget {
+            return GitViewPullTarget(remote = "origin", remoteBranch = "test", localBranch = "test", tracked = true)
+        }
+
+        @Test
+        fun `pull - should run the data source with the target, show the result and refresh`() {
+            // GIVEN
+            var workingTreeRefreshes = 0
+            var git4IdeaRefreshes = 0
+            val dataSource = FakeGitViewDataSource()
+            dataSource.pullResult = GitViewResult.Success(value = GitPullOutcome(upToDate = false))
+            val model = pullModel(
+                dataSource = dataSource,
+                onWorkingTreeChanged = { workingTreeRefreshes++ },
+                onRemoteRefsFetched = { git4IdeaRefreshes++ }
+            )
+
+            // WHEN
+            model.pull(target = target())
+
+            // THEN
+            assertSoftly(model.state.value) {
+                pullInProgress shouldBe false
+                infoMessage shouldBe "pulled test from origin"
+                errorMessage.shouldBeNull()
+                dataSource.pullCalls shouldContainExactly listOf("origin" to "test")
+                workingTreeRefreshes shouldBe 1
+                git4IdeaRefreshes shouldBe 1
+            }
+        }
+
+        @Test
+        fun `pull - should report when the branch is already up to date`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            dataSource.pullResult = GitViewResult.Success(value = GitPullOutcome(upToDate = true))
+            val model = pullModel(dataSource = dataSource)
+
+            // WHEN
+            model.pull(target = target())
+
+            // THEN
+            assertSoftly(model.state.value) {
+                infoMessage shouldBe "test is already up to date with origin"
+                errorMessage.shouldBeNull()
+                pullInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `pull - should show the failure text and fall back when it is blank`() {
+            // GIVEN
+            val failed = FakeGitViewDataSource()
+            failed.pullResult = GitViewResult.Failure(message = "fatal: no remote")
+            val blank = FakeGitViewDataSource()
+            blank.pullResult = GitViewResult.Failure(message = "")
+
+            // WHEN
+            val failedModel = pullModel(dataSource = failed)
+            failedModel.pull(target = target())
+            val blankModel = pullModel(dataSource = blank)
+            blankModel.pull(target = target())
+
+            // THEN
+            assertSoftly {
+                failedModel.state.value.errorMessage shouldBe "fatal: no remote"
+                failedModel.state.value.pullInProgress shouldBe false
+                blankModel.state.value.errorMessage shouldBe "pull failed"
+            }
+        }
+
+        @Test
+        fun `pull - should ignore a second request while one runs`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            val gate = CompletableDeferred<Unit>()
+            dataSource.pullGate = gate
+            val model = pullModel(dataSource = dataSource)
+
+            // WHEN
+            model.pull(target = target())
+            model.pull(target = target())
+            val runningWhileHeld = model.state.value.pullInProgress
+            gate.complete(Unit)
+
+            // THEN
+            assertSoftly {
+                runningWhileHeld shouldBe true
+                dataSource.pullCalls shouldHaveSize 1
+                model.state.value.pullInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `pull - should reset the progress flag and show the cancelled info`() {
+            // GIVEN
+            var workingTreeRefreshes = 0
+            val dataSource = FakeGitViewDataSource()
+            val model = pullModel(
+                dataSource = dataSource,
+                runInBackground = { _, _ -> throw CancellationException("cancelled") },
+                onWorkingTreeChanged = { workingTreeRefreshes++ }
+            )
+
+            // WHEN
+            model.pull(target = target())
+
+            // THEN
+            assertSoftly(model.state.value) {
+                dataSource.pullCalls.shouldBeEmpty()
+                pullInProgress shouldBe false
+                infoMessage shouldBe "pull cancelled"
+                workingTreeRefreshes shouldBe 1
             }
         }
     }

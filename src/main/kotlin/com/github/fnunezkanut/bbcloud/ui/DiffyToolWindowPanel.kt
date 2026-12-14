@@ -300,6 +300,7 @@ class DiffyToolWindowPanel(private val project: Project) {
         this.contentManager = contentManager
         currentProjectCoordinator.bind(project = project, coroutineScope = coroutineScope)
         notificationsPanel.start()
+        otherProjectsPanel.bind(parentDisposable = parentDisposable)
         val listener = object : ContentManagerListener {
             override fun selectionChanged(event: ContentManagerEvent) {
                 if (isProgrammaticSelection) {

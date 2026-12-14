@@ -728,7 +728,7 @@ class GitViewUiStateTest {
     }
 
     @Test
-    fun `branchHeaderVisible - should hide the row when it has nothing to report`() {
+    fun `branchHeaderVisible - should show the row only for an operation, another checkout or a missing worktree`() {
         // GIVEN
         val elsewhere = WorktreeLocation(path = Path.of("/copy"), isMainWorktree = false, pullRequestId = null, isMissing = false, isGitLocked = false)
         val base = GitViewUiState(
@@ -739,6 +739,16 @@ class GitViewUiStateTest {
         val alsoElsewhere = base.copy(
             branchWorktreeStates = mapOf("main" to BranchWorktreeState.CheckedOutHereAndElsewhere(others = listOf(elsewhere)))
         )
+        val prunable = WorktreeEntry(
+            path = Path.of("/nonexistent/gone"),
+            head = "a",
+            branchName = "feature",
+            isBare = false,
+            isDetached = false,
+            isLocked = false,
+            lockReason = null,
+            isPrunable = true
+        )
 
         // THEN
         assertSoftly {
@@ -747,8 +757,19 @@ class GitViewUiStateTest {
             branchHeaderVisible(state = alsoElsewhere) shouldBe true
             branchHeaderVisible(
                 state = base.copy(currentWorktree = CurrentWorktreeInfo(pullRequestId = 7, isLinkedWorktree = true, mainWorktreePath = null))
-            ) shouldBe
-                true
+            ) shouldBe false
+            branchHeaderVisible(
+                state = base.copy(
+                    currentWorktree = CurrentWorktreeInfo(pullRequestId = null, isLinkedWorktree = true, mainWorktreePath = Path.of("/main"))
+                )
+            ) shouldBe false
+            branchHeaderVisible(
+                state = base.copy(
+                    operationState = GitOperationState.REBASING,
+                    currentWorktree = CurrentWorktreeInfo(pullRequestId = 7, isLinkedWorktree = true, mainWorktreePath = null)
+                )
+            ) shouldBe true
+            branchHeaderVisible(state = base.copy(worktrees = listOf(prunable))) shouldBe true
         }
     }
 

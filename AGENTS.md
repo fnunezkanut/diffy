@@ -33,6 +33,7 @@
 ### Code Organization
 - Keep functions small and focused
 - Do not use star imports
+- Use `DiffyTooltip` (ui/components) for every tooltip; never call Jewel `Tooltip`, `TooltipArea` or pass a custom `tooltipPlacement` directly
 
 ### Logging
 - Use IntelliJ `com.intellij.openapi.diagnostic.Logger` / `thisLogger()` for plugin code

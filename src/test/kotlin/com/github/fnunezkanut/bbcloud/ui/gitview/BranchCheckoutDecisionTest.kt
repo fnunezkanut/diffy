@@ -8,9 +8,11 @@ import io.kotest.assertions.assertSoftly
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 
+@Tag("unit")
 class BranchCheckoutDecisionTest {
     private val linkedWorktree = WorktreeLocation(
         path = Path.of("/repo-feature"),
@@ -98,6 +100,127 @@ class BranchCheckoutDecisionTest {
 
         // THEN
         decision.shouldBeInstanceOf<BranchCheckoutDecision.LockedByOtherWorktree>()
+    }
+
+    @Test
+    fun `localBranchCheckoutEnabled - should be enabled for a free branch that is not checked out`() {
+        // WHEN
+        val enabled = localBranchCheckoutEnabled(ref = ref(name = "feature-x"), state = state())
+
+        // THEN
+        enabled shouldBe true
+    }
+
+    @Test
+    fun `localBranchCheckoutEnabled - should be disabled for the branch checked out in this worktree`() {
+        // GIVEN
+        val head = ref(name = "main", isHead = true)
+        val checkedOutHereOnly = state(
+            branchWorktreeStates = mapOf("main" to BranchWorktreeState.CheckedOutHereOnly)
+        )
+        val checkedOutHereAndElsewhere = state(
+            branchWorktreeStates = mapOf(
+                "main" to BranchWorktreeState.CheckedOutHereAndElsewhere(others = listOf(linkedWorktree))
+            )
+        )
+
+        // THEN
+        assertSoftly {
+            localBranchCheckoutEnabled(ref = head, state = state()) shouldBe false
+            localBranchCheckoutEnabled(ref = ref(name = "main"), state = checkedOutHereOnly) shouldBe false
+            localBranchCheckoutEnabled(ref = ref(name = "main"), state = checkedOutHereAndElsewhere) shouldBe false
+        }
+    }
+
+    @Test
+    fun `localBranchCheckoutEnabled - should stay enabled for a branch locked by another worktree`() {
+        // GIVEN
+        val state = state(
+            branchWorktreeStates = mapOf(
+                "feature-x" to BranchWorktreeState.LockedByOtherWorktree(worktrees = listOf(linkedWorktree))
+            )
+        )
+
+        // WHEN
+        val enabled = localBranchCheckoutEnabled(ref = ref(name = "feature-x"), state = state)
+
+        // THEN
+        enabled shouldBe true
+    }
+
+    @Test
+    fun `localBranchCheckoutEnabled - should be disabled while a checkout runs`() {
+        // GIVEN
+        val state = state(branchCheckoutInProgress = true)
+
+        // WHEN
+        val enabled = localBranchCheckoutEnabled(ref = ref(name = "feature-x"), state = state)
+
+        // THEN
+        enabled shouldBe false
+    }
+
+    @Test
+    fun `localBranchCheckoutEnabled - should be disabled while a work tree detach runs`() {
+        // GIVEN
+        val state = state(worktreeDetachInProgress = true)
+
+        // WHEN
+        val enabled = localBranchCheckoutEnabled(ref = ref(name = "feature-x"), state = state)
+
+        // THEN
+        enabled shouldBe false
+    }
+
+    @Test
+    fun `localBranchCheckoutEnabled - should be disabled while a merge, rebase, cherry-pick or revert is in progress`() {
+        // THEN
+        assertSoftly {
+            listOf(
+                GitOperationState.REBASING,
+                GitOperationState.MERGING,
+                GitOperationState.CHERRY_PICKING,
+                GitOperationState.REVERTING
+            ).forEach { operationState ->
+                val state = state(operationState = operationState)
+                localBranchCheckoutEnabled(ref = ref(name = "feature-x"), state = state) shouldBe false
+            }
+        }
+    }
+
+    @Test
+    fun `localBranchCheckoutBlockedByOperation - should not block when no operation is in progress`() {
+        // WHEN
+        val blocked = localBranchCheckoutBlockedByOperation(state = state(operationState = GitOperationState.NONE))
+
+        // THEN
+        blocked shouldBe false
+    }
+
+    @Test
+    fun `localBranchCheckoutBlockedByOperation - should block for every operation in progress`() {
+        // THEN
+        assertSoftly {
+            GitOperationState.entries.filterNot { it == GitOperationState.NONE }.forEach { operationState ->
+                val state = state(operationState = operationState)
+                localBranchCheckoutBlockedByOperation(state = state) shouldBe true
+            }
+        }
+    }
+
+    private fun state(
+        operationState: GitOperationState = GitOperationState.NONE,
+        branchCheckoutInProgress: Boolean = false,
+        worktreeDetachInProgress: Boolean = false,
+        branchWorktreeStates: Map<String, BranchWorktreeState> = emptyMap()
+    ): GitViewUiState {
+        return GitViewUiState(
+            repository = GitViewRepository(root = Path.of("/repo")),
+            operationState = operationState,
+            branchCheckoutInProgress = branchCheckoutInProgress,
+            worktreeDetachInProgress = worktreeDetachInProgress,
+            branchWorktreeStates = branchWorktreeStates
+        )
     }
 
     private fun ref(name: String, isHead: Boolean = false): GitRefEntry {

@@ -91,6 +91,19 @@ import javax.swing.SwingUtilities
 import kotlin.math.ceil
 
 /**
+ * A host whose preferred size is exactly the last size assigned to it. Swing never asks [content] to measure itself,
+ * which keeps Compose's unconstrained preferred-size measurement out of Swing layout passes.
+ */
+internal fun measuredSizeHost(initialHeight: Int, content: JComponent): JPanel {
+    return JPanel(BorderLayout()).apply {
+        isOpaque = false
+        preferredSize = Dimension(0, initialHeight)
+        minimumSize = JBUI.emptySize()
+        add(content, BorderLayout.CENTER)
+    }
+}
+
+/**
  * Everything Visual Git shows for one fixed git repository: the Compose header on top, the history (options bar and
  * commit table) at the top right. The bottom right shows the pending files across the full width (double-click a
  * file to open its diff), with a resizable commit panel below them while there are pending files, but only while the
@@ -292,6 +305,13 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
             failed = { DiffyBundle.message("gitView.push.failed") },
             cancelled = { DiffyBundle.message("gitView.push.cancelled") }
         ),
+        pullMessages = GitViewPullMessages(
+            progressTitle = { remote, branch -> DiffyBundle.message("gitView.pull.progress", remote, branch) },
+            pulled = { remote, branch -> DiffyBundle.message("gitView.pull.done", remote, branch) },
+            upToDate = { remote, branch -> DiffyBundle.message("gitView.pull.upToDate", remote, branch) },
+            failed = { DiffyBundle.message("gitView.pull.failed") },
+            cancelled = { DiffyBundle.message("gitView.pull.cancelled") }
+        ),
         onWorkingTreeChanged = ::refreshWorkingTree,
         deleteNewFiles = ::deleteNewFiles,
         pendingFileMessages = GitViewPendingFileMessages(
@@ -342,6 +362,7 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         available = platformActions.available,
         onPlatformAction = platformActions::invoke,
         onPushClicked = ::openPushDialog,
+        onPullClicked = ::onPullClicked,
         onWorktreePillClicked = ::showWorktreePopup,
         onOpenFile = ::openFile,
         onShowDiff = ::showDiff,
@@ -365,13 +386,14 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         repositoryChoices = repositoryChoices
     )
 
-    /** The header height that Compose last laid out, in Swing units; 0 until the first layout. */
+    /** The header size that Compose last laid out, in Swing units; 0 until the first layout. */
+    private var headerContentWidth = 0
     private var headerContentHeight = 0
 
     /**
-     * The header takes the height its Compose content reports at the real width. The Compose panel's own preferred
-     * size measures without constraints and can include popup layers such as toolbar tooltips, which left an empty
-     * band below the message banner.
+     * The header takes the size its Compose content reports at the real width. The host keeps an explicit preferred
+     * size instead of asking the Compose panel for its own: Compose measures itself in that call, and Swing can make
+     * it while a Compose layout pass is still active (for example while the project closes).
      */
     private val headerHost: JComponent = createHeaderHost()
 
@@ -487,34 +509,47 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
     }
 
     private fun createHeaderHost(): JComponent {
-        val component = compose(config = { composePanels.add(this) }) {
+        val initialHeight = JBUI.scale(INITIAL_HEADER_HEIGHT)
+        val component = compose(
+            config = {
+                composePanels.add(this)
+                // Swing may ask this panel for its preferred or minimum size during a layout pass. Specific values
+                // make ComposeContainer.actualizeSize return without measuring content.
+                preferredSize = Dimension(0, initialHeight)
+                minimumSize = JBUI.emptySize()
+            }
+        ) {
             val density = LocalDensity.current.density
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .wrapContentHeight(align = Alignment.Top, unbounded = true)
-                    .onSizeChanged { size -> onHeaderMeasured(height = ceil(size.height / density).toInt()) }
             ) {
-                GitViewHeader(viewModel = viewModel, actions = screenActions)
+                // Measure the child inside the unbounded wrapper so onSizeChanged reports the natural content height
+                // even when the host currently gives the wrapper less room.
+                Box(
+                    modifier = Modifier.onSizeChanged { size ->
+                        onHeaderMeasured(
+                            width = ceil(size.width / density).toInt(),
+                            height = ceil(size.height / density).toInt()
+                        )
+                    }
+                ) {
+                    GitViewHeader(viewModel = viewModel, actions = screenActions)
+                }
             }
         }
-        val host = object : JPanel(BorderLayout()) {
-            override fun getPreferredSize(): Dimension {
-                val preferred = super.getPreferredSize()
-                return if (headerContentHeight > 0) Dimension(preferred.width, headerContentHeight) else preferred
-            }
-        }
-        host.isOpaque = false
-        host.add(component, BorderLayout.CENTER)
-        return host
+        return measuredSizeHost(initialHeight = initialHeight, content = component)
     }
 
-    private fun onHeaderMeasured(height: Int) {
-        if (height == headerContentHeight) {
+    private fun onHeaderMeasured(width: Int, height: Int) {
+        if (width == headerContentWidth && height == headerContentHeight) {
             return
         }
-        LOG.debug("Visual Git header height changed from $headerContentHeight to $height")
+        LOG.debug("Visual Git header size changed from ${headerContentWidth}x$headerContentHeight to ${width}x$height")
+        headerContentWidth = width
         headerContentHeight = height
+        headerHost.preferredSize = Dimension(width, height)
         headerHost.revalidate()
         root.revalidate()
         root.repaint()
@@ -737,6 +772,43 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         }
     }
 
+    /** Pulls the current branch directly when the target is clear, otherwise opens the IntelliJ Pull dialog. */
+    private fun onPullClicked() {
+        val state = viewModel.state.value
+        when (val decision = pullDecision(state = state)) {
+            is GitViewPullDecision.Pull -> {
+                LOG.info(
+                    "User clicked Pull in the Visual Git: pulling the current branch directly, " +
+                        "tracked=${decision.target.tracked}"
+                )
+                viewModel.pull(target = decision.target)
+            }
+            is GitViewPullDecision.AskUser -> {
+                openPlatformPullDialog(reason = decision.reason)
+            }
+            GitViewPullDecision.Busy -> {
+                LOG.info("User clicked Pull in the Visual Git while a push or pull runs")
+            }
+        }
+    }
+
+    /** Opens the platform Pull dialog, after refreshing Git4Idea's cached refs so its default branch is not stale. */
+    private fun openPlatformPullDialog(reason: GitViewPullAskReason) {
+        LOG.info("User clicked Pull in the Visual Git: opening the Pull dialog, reason=$reason")
+        if (GitViewPlatformAction.PULL !in platformActions.available) {
+            platformActions.invoke(GitViewPlatformAction.PULL)
+            return
+        }
+        coroutineScope.launch {
+            refreshRepositoryAfterFetch()
+            withContext(Dispatchers.EDT) {
+                if (!project.isDisposed) {
+                    platformActions.invoke(GitViewPlatformAction.PULL)
+                }
+            }
+        }
+    }
+
     /** Opens the native Push dialog with the data of the last refresh and runs the confirmed request. */
     private fun openPushDialog() {
         val state = viewModel.state.value
@@ -830,25 +902,38 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         viewModel.createStash(request = request)
     }
 
-    /** Handles a local branch click: checkout when free, a no-op for the current branch, or a lock warning. */
-    private fun checkoutLocalBranch(ref: GitRefEntry) {
+    /**
+     * Handles a local branch checkout request (double click or Checkout in a context menu): checkout when free, a
+     * no-op for the current branch, or a lock warning.
+     */
+    private fun checkoutLocalBranch(ref: GitRefEntry, trigger: LocalBranchCheckoutTrigger) {
         if (project.isDisposed) {
             LOG.info("Cannot check out a Visual Git branch: the project is disposed")
             return
         }
         val state = viewModel.state.value
+        if (localBranchCheckoutBlockedByOperation(state = state)) {
+            LOG.info(
+                "Visual Git local branch checkout ignored while an operation is in progress: " +
+                    "operation=${state.operationState}, trigger=$trigger"
+            )
+            return
+        }
         when (val decision = branchCheckoutDecision(ref = ref, states = state.branchWorktreeStates)) {
             is BranchCheckoutDecision.Checkout -> {
-                LOG.info("User clicked a local branch in the Visual Git")
+                LOG.info("User requested a local branch checkout in the Visual Git: trigger=$trigger")
                 viewModel.checkoutBranch(branchName = decision.branchName)
             }
             BranchCheckoutDecision.AlreadyCheckedOutHere -> {
-                LOG.debug("Visual Git local branch click ignored: the branch is already checked out here")
+                LOG.debug(
+                    "Visual Git local branch checkout ignored: the branch is already checked out here, " +
+                        "trigger=$trigger"
+                )
             }
             is BranchCheckoutDecision.LockedByOtherWorktree -> {
                 LOG.info(
                     "Visual Git local branch checkout blocked by another worktree: " +
-                        "worktrees=${decision.worktrees.size}"
+                        "worktrees=${decision.worktrees.size}, trigger=$trigger"
                 )
                 GitViewBranchCheckoutDialog.showLocked(
                     project = project,
@@ -878,7 +963,7 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         }
         if (local != null) {
             LOG.info("User chose Checkout on a remote branch that has a local branch")
-            checkoutLocalBranch(ref = local)
+            checkoutLocalBranch(ref = local, trigger = LocalBranchCheckoutTrigger.REMOTE_BRANCH_MENU)
             return
         }
         LOG.info("User chose Checkout on a remote branch in the Visual Git")
@@ -1100,8 +1185,8 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
     }
 
     /**
-     * Refreshes Git4Idea's cached refs after the background fetch. Called off the EDT; the working tree files did not
-     * change, so no VFS refresh is needed.
+     * Refreshes Git4Idea's cached refs after the background fetch or a toolbar pull/push. Called off the EDT; the
+     * working tree files did not change, so no VFS refresh is needed.
      */
     private suspend fun refreshRepositoryAfterFetch() {
         if (project.isDisposed) {
@@ -1109,11 +1194,11 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         }
         val virtualFile = LocalFileSystem.getInstance().findFileByNioFile(repository.root)
         if (virtualFile == null) {
-            LOG.debug("Visual Git could not find the repository root to refresh after a background fetch")
+            LOG.debug("Visual Git could not find the repository root to refresh Git4Idea")
             return
         }
         GitRepositoryManager.getInstance(project).getRepositoryForRootQuick(virtualFile)?.update()
-        LOG.debug("Visual Git refreshed Git4Idea after a background fetch")
+        LOG.debug("Visual Git refreshed Git4Idea's cached refs")
     }
 
     /**
@@ -1402,5 +1487,8 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         private const val DEFAULT_COMMIT_DETAIL_PROPORTION = 0.6f
         private const val COMMIT_DETAIL_MIN_HEIGHT = 120
         private const val NOTIFICATION_GROUP_ID = "Diffy"
+
+        // Non-zero first-pass height so Compose lays out the header and reports its natural size.
+        private const val INITIAL_HEADER_HEIGHT = 1
     }
 }

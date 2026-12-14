@@ -17,7 +17,6 @@ import com.github.fnunezkanut.bbcloud.ui.main.HeaderLinesChanged
 import com.intellij.ui.JBColor
 import org.jetbrains.jewel.bridge.toComposeColor
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.ui.component.Tooltip
 
 /**
  * The whole-pull-request "+12 -3" lines-changed indicator (emoji, green added count, red removed count) with a tooltip
@@ -32,7 +31,7 @@ internal fun HeaderLinesChangedIndicator(lines: HeaderLinesChanged?, modifier: M
     if (lines == null) {
         return
     }
-    Tooltip(tooltip = { Text(text = lines.tooltip) }) {
+    DiffyTooltip(tooltip = { Text(text = lines.tooltip) }) {
         Row(
             modifier = modifier,
             verticalAlignment = Alignment.CenterVertically,

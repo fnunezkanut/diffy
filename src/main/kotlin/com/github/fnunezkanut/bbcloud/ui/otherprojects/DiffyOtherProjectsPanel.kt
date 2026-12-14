@@ -33,6 +33,7 @@ import com.github.fnunezkanut.bbcloud.git.DiffyMainBranchAutoUpdateService
 import com.github.fnunezkanut.bbcloud.git.DiffyProjectCloneService
 import com.github.fnunezkanut.bbcloud.git.DiffyWorktreeService
 import com.github.fnunezkanut.bbcloud.git.WorktreeRemovalResult
+import com.github.fnunezkanut.bbcloud.project.DiffyWatchedProjectsListener
 import com.github.fnunezkanut.bbcloud.project.LocalRepositoryProjectOpener
 import com.github.fnunezkanut.bbcloud.project.ProjectPruneOutcome
 import com.github.fnunezkanut.bbcloud.project.PullRequestOpenCheck
@@ -42,6 +43,7 @@ import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeResolution
 import com.github.fnunezkanut.bbcloud.project.WatchedProjectMapping
 import com.github.fnunezkanut.bbcloud.project.WatchedProjectWorktreeRow
 import com.github.fnunezkanut.bbcloud.project.WatchedProjectsDiscoveryResult
+import com.github.fnunezkanut.bbcloud.project.WorkspaceRepositoryCheckout
 import com.github.fnunezkanut.bbcloud.project.WorktreePruneAction
 import com.github.fnunezkanut.bbcloud.project.WorktreePruneDecision
 import com.github.fnunezkanut.bbcloud.project.WorktreePruneSummary
@@ -66,6 +68,7 @@ import com.intellij.ide.BrowserUtil
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
@@ -205,7 +208,11 @@ class DiffyOtherProjectsPanel(
         project = project,
         configurationService = configurationService,
         repositoryService = workspaceRepositoryService,
-        cloneService = DiffyProjectCloneService(),
+        checkout = WorkspaceRepositoryCheckout(
+            repositoryService = workspaceRepositoryService,
+            cloneService = DiffyProjectCloneService(),
+            configurationService = configurationService
+        ),
         coroutineScope = coroutineScope,
         onInProgressChanged = watchedProjectsViewModel::setCheckoutInProgress,
         onCheckedOut = watchedProjectsViewModel::onProjectCheckedOut
@@ -300,6 +307,22 @@ class DiffyOtherProjectsPanel(
     /** See [WatchedProjectsViewModel.bindWatchedProjects]. */
     fun bindWatchedProjects() {
         watchedProjectsViewModel.bindWatchedProjects()
+    }
+
+    /**
+     * Reloads the Watched Projects list when a repository was cloned from the browser (see [DiffyWatchedProjectsListener]).
+     * The Checkout Project dialog of this panel reloads through its own callback, so it never publishes the topic.
+     */
+    fun bind(parentDisposable: Disposable) {
+        ApplicationManager.getApplication().messageBus.connect(parentDisposable).subscribe(
+            DiffyWatchedProjectsListener.TOPIC,
+            DiffyWatchedProjectsListener { repoSlug ->
+                LOG.debug("A repository was cloned from the browser: $repoSlug")
+                ApplicationManager.getApplication().invokeLater {
+                    watchedProjectsViewModel.onProjectCheckedOut(repoSlug = repoSlug)
+                }
+            }
+        )
     }
 
     /** True while "prune all work trees" runs; the Recent Projects tab refuses work tree removals meanwhile. */
