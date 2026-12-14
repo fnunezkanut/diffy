@@ -1,6 +1,7 @@
 package com.github.fnunezkanut.bbcloud.git.view
 
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -60,5 +61,19 @@ class RemoteRefTreeTest {
             "  main"
         )
         tree.first().shouldBeInstanceOf<RemoteRefNode.Folder>()
+    }
+
+    @Test
+    fun `remoteBranchName - should strip the remote prefix and keep nested path segments`() {
+        // THEN
+        remoteBranchName(ref = remote("origin/feature/nested/branch")) shouldBe "feature/nested/branch"
+    }
+
+    @Test
+    fun `isRemoteHead - should recognize only the remote HEAD pointer`() {
+        // THEN
+        isRemoteHead(ref = remote("origin/HEAD")) shouldBe true
+        isRemoteHead(ref = remote("origin/main")) shouldBe false
+        isRemoteHead(ref = remote("origin/feature/HEAD")) shouldBe false
     }
 }

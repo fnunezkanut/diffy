@@ -34,6 +34,8 @@ class NewPullRequestViewModel(
     private val findOpenPullRequest: suspend (source: String, destination: String) -> ExistingPullRequestLookupResult,
     private val createPullRequest: suspend (NewPullRequest) -> CreatePullRequestResult,
     private val currentLocalBranch: String?,
+    // The branch the form was opened from; it is preselected ahead of the current local branch when still an option.
+    private val initialSourceBranch: String? = null,
     // The title and description the current checkout's last commit prefilled the form with.
     private val initialTitle: String = "",
     private val initialDescription: String = "",
@@ -59,6 +61,9 @@ class NewPullRequestViewModel(
     private val existingCheckDebounceMs: Long = EXISTING_CHECK_DEBOUNCE_MS
 ) {
     val state: MutableState<NewPullRequestUiState> = mutableStateOf(NewPullRequestUiState(title = initialTitle))
+
+    /** The source the form prefers: the branch it was opened from, then the current checkout's branch. */
+    private val preferredSourceBranch: String? = initialSourceBranch?.takeIf { it.isNotBlank() } ?: currentLocalBranch
 
     /** The Markdown description editor, reused from the comment composer, expanded with no submit button. */
     val descriptionComposer: CommentComposerViewModel = CommentComposerViewModel(
@@ -118,7 +123,7 @@ class NewPullRequestViewModel(
             mainBranchName = mainBranchName,
             destinationBranch = defaultDestination
         )
-        val defaultSource = NewPullRequestBranchOptions.defaultSource(options = sourceOptions, currentLocalBranch = currentLocalBranch)
+        val defaultSource = NewPullRequestBranchOptions.defaultSource(options = sourceOptions, currentLocalBranch = preferredSourceBranch)
         state.value = state.value.copy(
             branchesLoad = BranchesLoad.Loaded,
             destinationOptions = destinationOptions,
@@ -197,7 +202,7 @@ class NewPullRequestViewModel(
         val reconciledSource = NewPullRequestBranchOptions.reconcileSource(
             selectedSource = previousSource,
             options = sourceOptions,
-            currentLocalBranch = currentLocalBranch
+            currentLocalBranch = preferredSourceBranch
         )
         state.value = state.value.copy(
             selectedDestination = destination,

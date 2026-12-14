@@ -1,13 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 16 16" fill="none">
-  <!-- Diffy Bitbucket Git View glyph, drawn for this plugin; transparent background; filled bucket #548AF7, commit graph #FFFFFF (New UI toolbar 20x20, dark theme tint) -->
-  <path d="M2.3 3.6h11.4l-1.5 9.3a1.1 1.1 0 0 1-1.1.9H4.9a1.1 1.1 0 0 1-1.1-.9z" fill="#548AF7"/>
-  <g stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round">
-    <path d="M6.6 6.4v4.7"/>
-    <path d="M6.6 9.6c0-1.2 1-1.6 2.9-1.6"/>
-  </g>
-  <g fill="#FFFFFF">
-    <circle cx="6.6" cy="6.4" r="1"/>
-    <circle cx="6.6" cy="11.1" r="1"/>
-    <circle cx="9.6" cy="8" r="1"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- Diffy Visual Git glyph, drawn for this plugin on a 20 grid (New UI tool window 20x20): a commit graph with a green trunk (two commit rings joined by a straight line) and a purple branch that curves from its own commit ring down to the lower trunk ring; no arrow; ring outer radius as the plugin icon drawn at 20x20; green #59A869, purple #8E44AD -->
+  <path d="M15 5.5v3a7.5 7.5 0 0 1-7.5 7.5" stroke="#8E44AD" stroke-width="2"/>
+  <circle cx="15" cy="4" r="2" stroke="#8E44AD" stroke-width="1"/>
+  <path d="M5 5.5v9" stroke="#59A869" stroke-width="2"/>
+  <circle cx="5" cy="4" r="2" stroke="#59A869" stroke-width="1"/>
+  <circle cx="5" cy="16" r="2" stroke="#59A869" stroke-width="1"/>
 </svg>

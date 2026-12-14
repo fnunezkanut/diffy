@@ -359,7 +359,8 @@ class PullRequestWorktreeOpener(private val coroutineScope: CoroutineScope) {
         }
     }
 
-    private fun focusProject(project: Project) {
+    /** Brings the window of [project] to the front on the EDT. Safe to call from any thread. */
+    fun focusProject(project: Project) {
         ApplicationManager.getApplication().invokeLater {
             if (!project.isDisposed) {
                 // macOS may only bounce the Dock icon when the app is inactive; the sandbox check covers this.

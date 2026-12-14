@@ -400,4 +400,140 @@ class DiffySettingsTest {
             settings.notificationsFilterOutBots shouldBe true
         }
     }
+
+    @Test
+    fun `visualGitShowRemoteBranches - should default to false and round-trip`() {
+        // GIVEN
+        val settings = DiffySettings()
+        val initial = settings.visualGitShowRemoteBranches
+
+        // WHEN
+        settings.visualGitShowRemoteBranches = true
+
+        // THEN
+        assertSoftly {
+            initial shouldBe false
+            settings.visualGitShowRemoteBranches shouldBe true
+        }
+    }
+
+    @Test
+    fun `visualGitShowCommitHashes - should default to true and round-trip`() {
+        // GIVEN
+        val settings = DiffySettings()
+        val initial = settings.visualGitShowCommitHashes
+
+        // WHEN
+        settings.visualGitShowCommitHashes = false
+
+        // THEN
+        assertSoftly {
+            initial shouldBe true
+            settings.visualGitShowCommitHashes shouldBe false
+        }
+    }
+
+    @Test
+    fun `visualGitShowCommitHashes - should round-trip false through XmlSerializer`() {
+        // GIVEN
+        val settings = DiffySettings()
+        settings.visualGitShowCommitHashes = false
+
+        // WHEN
+        val serialized = XmlSerializer.serialize(settings.state)
+        val roundTripped = XmlSerializer.deserialize(serialized, DiffySettings.State::class.java)
+        val reloaded = DiffySettings()
+        reloaded.loadState(roundTripped)
+
+        // THEN
+        reloaded.visualGitShowCommitHashes shouldBe false
+    }
+
+    @Test
+    fun `visualGitUseAncestorOrdering - should default to false and round-trip`() {
+        // GIVEN
+        val settings = DiffySettings()
+        val initial = settings.visualGitUseAncestorOrdering
+
+        // WHEN
+        settings.visualGitUseAncestorOrdering = true
+
+        // THEN
+        assertSoftly {
+            initial shouldBe false
+            settings.visualGitUseAncestorOrdering shouldBe true
+        }
+    }
+
+    @Test
+    fun `visualGitUseAncestorOrdering - should round-trip true through XmlSerializer`() {
+        // GIVEN
+        val settings = DiffySettings()
+        settings.visualGitUseAncestorOrdering = true
+
+        // WHEN
+        val serialized = XmlSerializer.serialize(settings.state)
+        val roundTripped = XmlSerializer.deserialize(serialized, DiffySettings.State::class.java)
+        val reloaded = DiffySettings()
+        reloaded.loadState(roundTripped)
+
+        // THEN
+        reloaded.visualGitUseAncestorOrdering shouldBe true
+    }
+
+    @Test
+    fun `visualGitColumnWidths - should default correctly and round-trip`() {
+        // GIVEN
+        val settings = DiffySettings()
+        val initial = listOf(
+            settings.visualGitGraphColumnWidthDp,
+            settings.visualGitCommitDateColumnWidthDp,
+            settings.visualGitCommitAuthorColumnWidthDp,
+            settings.visualGitCommitHashColumnWidthDp,
+            settings.visualGitCommitDescriptionColumnWidthDp
+        )
+
+        // WHEN
+        settings.visualGitGraphColumnWidthDp = 90
+        settings.visualGitCommitDateColumnWidthDp = 200
+        settings.visualGitCommitAuthorColumnWidthDp = 240
+        settings.visualGitCommitHashColumnWidthDp = 90
+        settings.visualGitCommitDescriptionColumnWidthDp = 600
+
+        // THEN
+        assertSoftly {
+            initial shouldBe listOf(22, 150, 180, 70, 0)
+            settings.visualGitGraphColumnWidthDp shouldBe 90
+            settings.visualGitCommitDateColumnWidthDp shouldBe 200
+            settings.visualGitCommitAuthorColumnWidthDp shouldBe 240
+            settings.visualGitCommitHashColumnWidthDp shouldBe 90
+            settings.visualGitCommitDescriptionColumnWidthDp shouldBe 600
+        }
+    }
+
+    @Test
+    fun `visualGitColumnWidths - should round-trip through XmlSerializer`() {
+        // GIVEN
+        val settings = DiffySettings()
+        settings.visualGitGraphColumnWidthDp = 90
+        settings.visualGitCommitDateColumnWidthDp = 200
+        settings.visualGitCommitAuthorColumnWidthDp = 240
+        settings.visualGitCommitHashColumnWidthDp = 90
+        settings.visualGitCommitDescriptionColumnWidthDp = 600
+
+        // WHEN
+        val serialized = XmlSerializer.serialize(settings.state)
+        val roundTripped = XmlSerializer.deserialize(serialized, DiffySettings.State::class.java)
+        val reloaded = DiffySettings()
+        reloaded.loadState(roundTripped)
+
+        // THEN
+        assertSoftly {
+            reloaded.visualGitGraphColumnWidthDp shouldBe 90
+            reloaded.visualGitCommitDateColumnWidthDp shouldBe 200
+            reloaded.visualGitCommitAuthorColumnWidthDp shouldBe 240
+            reloaded.visualGitCommitHashColumnWidthDp shouldBe 90
+            reloaded.visualGitCommitDescriptionColumnWidthDp shouldBe 600
+        }
+    }
 }

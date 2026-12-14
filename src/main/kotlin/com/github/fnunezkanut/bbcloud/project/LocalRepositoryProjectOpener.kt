@@ -1,10 +1,14 @@
 package com.github.fnunezkanut.bbcloud.project
 
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.intellij.ide.impl.OpenProjectTask
 import com.intellij.ide.impl.ProjectUtil
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.nio.file.Path
 
 /** Opens or focuses a local repository checkout in the IDE. */
@@ -27,7 +31,10 @@ object LocalRepositoryProjectOpener {
      */
     suspend fun openOrFocus(repoSlug: String, checkoutPath: Path): OpenedProject? {
         LOG.info("Opening local repository $repoSlug at $checkoutPath")
-        val existingProject = ProjectUtil.findAndFocusExistingProjectForPath(checkoutPath)
+        // Focusing a window requests app attention, which the platform asserts must run on the EDT.
+        val existingProject = withContext(Dispatchers.EDT) {
+            ProjectUtil.findAndFocusExistingProjectForPath(checkoutPath)
+        }
         if (existingProject != null) {
             LOG.info("Focused the open project for local repository $repoSlug")
             addWorktreeToRecentProjectsGroup(checkoutPath = checkoutPath)
@@ -52,13 +59,22 @@ object LocalRepositoryProjectOpener {
     }
 
     /**
-     * Groups the pull request worktrees in Recent Projects. Plain source clones are ignored by
-     * [PullRequestWorktreeRecentProjects.addToGroup], so this is safe for every checkout this object opens.
+     * Groups the pull request and branch worktrees in Recent Projects. Plain source clones are ignored by the
+     * respective layout filters, so this is safe for every checkout this object opens.
      */
     private fun addWorktreeToRecentProjectsGroup(checkoutPath: Path) {
-        PullRequestWorktreeRecentProjects.getInstance().addToGroup(
+        val recentProjects = PullRequestWorktreeRecentProjects.getInstance()
+        recentProjects.addToGroup(
             worktreePath = checkoutPath,
             groupName = DiffyBundle.message("recentProjects.group.name")
         )
+        val workTreeDirectory = DiffyConfigurationService.getInstance().workTreeDirectoryOrNull()
+        if (workTreeDirectory != null) {
+            recentProjects.addBranchWorktreeToGroup(
+                worktreePath = checkoutPath,
+                workTreeDirectory = Path.of(workTreeDirectory),
+                groupName = DiffyBundle.message("recentProjects.branchGroup.name")
+            )
+        }
     }
 }

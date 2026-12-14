@@ -1,6 +1,11 @@
 package com.github.fnunezkanut.bbcloud.git
 
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.git.view.BranchWorktreeIndicator
+import com.github.fnunezkanut.bbcloud.git.view.isValidBranchName
+import com.github.fnunezkanut.bbcloud.project.BranchWorktreeLayout
+import com.github.fnunezkanut.bbcloud.project.BranchWorktreeLayout.LeftoverAction
+import com.github.fnunezkanut.bbcloud.project.BranchWorktreeLayout.LeftoverFolder
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeLayout
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeRecentProjects
 import com.intellij.openapi.application.ApplicationManager
@@ -40,10 +45,18 @@ import kotlin.coroutines.coroutineContext
  * is used for consistency with the rest of the plugin; otherwise the commands run through a direct process invocation
  * so worktree creation works even when no source-clone project is open.
  *
+ * The worktree branch gets `origin/<branch>` as its upstream when it has none (see [WorktreeBranchTracking]), so the
+ * Visual Git sidebar shows real ahead/behind counts instead of "Local only".
+ *
  * After the worktree is ready, the source and destination branches are fetched and fast-forwarded when that is safe
  * (see [PrBranchSyncEngine]). "Without mutating the shared source clone" stays true: the automatic mode never touches a
  * branch that is checked out in another work tree, and it only moves an unchecked-out `refs/heads/<destination>` by
  * fast-forward.
+ *
+ * [addBranchWorktree] attaches an existing local branch to a branch work tree. It uses that local branch exactly as it
+ * is and does not fetch. It never passes `--force` to `git worktree add`. A leftover folder that is not empty is
+ * removed only when the caller supplies an explicit [LeftoverAction]; a full clone, a symbolic link, or a folder open
+ * in the IDE is never removed.
  */
 class DiffyWorktreeService {
     // The git runner and project locator are seams injected only in tests via the internal factory below. They are not
@@ -54,6 +67,7 @@ class DiffyWorktreeService {
     private var openProjectLocator: OpenProjectLocator = OpenProjectLocatorImpl()
     private var recentProjects: PullRequestWorktreeRecentProjects = PullRequestWorktreeRecentProjects.getInstance()
     private var refreshVfs: (Path) -> Unit = ::refreshWorktreeInVfs
+    private var folderTrash: FolderTrash = DesktopFolderTrash
     private var syncEngine: PrBranchSyncEngine = PrBranchSyncEngine(gitRunner = gitRunner, openProjectLocator = openProjectLocator)
 
     /** Serializes git writes per source checkout so concurrent clicks on two pull requests of the same repo do not contend on the index lock. */
@@ -104,6 +118,199 @@ class DiffyWorktreeService {
         }
     }
 
+    /**
+     * Creates a work tree for an existing local [branchName] at [worktreePath].
+     *
+     * The local branch is checked out exactly as it is, with no fetch and no `-b`. `--force` is never used. A leftover
+     * target is removed only according to [leftoverAction] after the caller obtained consent. The source and target
+     * are checked again under the per-source lock so races cannot remove a newly registered work tree.
+     */
+    suspend fun addBranchWorktree(
+        sourceCheckoutRoot: Path,
+        worktreePath: Path,
+        workTreeDirectory: Path,
+        branchName: String,
+        leftoverAction: LeftoverAction
+    ): BranchWorktreeAddResult {
+        val normalizedSource = sourceCheckoutRoot.toAbsolutePath().normalize()
+        val normalizedWorktree = worktreePath.toAbsolutePath().normalize()
+        val normalizedWorkTreeDirectory = workTreeDirectory.toAbsolutePath().normalize()
+        val branch = branchName.trim()
+        val lock = sourceLocks.getOrPut(normalizedSource) { Mutex() }
+        return lock.withLock {
+            withContext(Dispatchers.IO) {
+                if (!isValidBranchName(name = branch)) {
+                    LOG.info("Cannot attach a branch work tree: invalid branch name")
+                    return@withContext BranchWorktreeAddResult.Failed(output = "invalid branch name")
+                }
+                if (!BranchWorktreeLayout.isBranchWorktreeFolder(
+                        path = normalizedWorktree,
+                        workTreeDirectory = normalizedWorkTreeDirectory
+                    )
+                ) {
+                    LOG.info("Cannot attach a branch work tree: target is outside the branch work tree layout")
+                    return@withContext BranchWorktreeAddResult.Failed(output = "invalid branch work tree path")
+                }
+                try {
+                    Files.createDirectories(normalizedWorkTreeDirectory)
+                } catch (exception: IOException) {
+                    LOG.debug("Could not create the work tree root", exception)
+                    return@withContext BranchWorktreeAddResult.Failed(
+                        output = exception.message.orEmpty(),
+                        cause = exception
+                    )
+                }
+
+                val sourceProject = findOpenProjectForPath(path = normalizedSource)
+                val pruneResult = runGit(
+                    project = sourceProject,
+                    workingDir = normalizedSource,
+                    command = GitCommand.WORKTREE,
+                    parameters = listOf("prune")
+                )
+                if (!pruneResult.success) {
+                    LOG.debug("Pruning worktrees before a branch attach failed")
+                }
+
+                val listResult = runGit(
+                    project = sourceProject,
+                    workingDir = normalizedSource,
+                    command = GitCommand.WORKTREE,
+                    parameters = listOf("list", "--porcelain")
+                )
+                if (!listResult.success) {
+                    return@withContext BranchWorktreeAddResult.Failed(output = listResult.combinedOutput)
+                }
+                if (WorktreeListOutput.containsWorktree(
+                        porcelainOutput = listResult.combinedOutput,
+                        worktreePath = normalizedWorktree
+                    )
+                ) {
+                    return@withContext BranchWorktreeAddResult.PathAlreadyExists(worktreePath = normalizedWorktree)
+                }
+
+                if (!localBranchExists(
+                        sourceProject = sourceProject,
+                        sourceCheckoutRoot = normalizedSource,
+                        branchName = branch
+                    )
+                ) {
+                    return@withContext BranchWorktreeAddResult.Failed(output = "branch not found")
+                }
+
+                var appliedAction = LeftoverAction.NONE
+                when (BranchWorktreeLayout.leftoverFolder(path = normalizedWorktree)) {
+                    LeftoverFolder.ABSENT,
+                    LeftoverFolder.EMPTY_DIRECTORY -> {}
+                    LeftoverFolder.SYMBOLIC_LINK -> {
+                        return@withContext BranchWorktreeAddResult.LeftoverNotRemovable(
+                            reason = LeftoverRefusal.SYMBOLIC_LINK
+                        )
+                    }
+                    LeftoverFolder.NOT_EMPTY -> {
+                        if (leftoverAction == LeftoverAction.NONE) {
+                            return@withContext BranchWorktreeAddResult.PathAlreadyExists(
+                                worktreePath = normalizedWorktree
+                            )
+                        }
+                        if (Files.isDirectory(
+                                normalizedWorktree.resolve(".git"),
+                                LinkOption.NOFOLLOW_LINKS
+                            )
+                        ) {
+                            return@withContext BranchWorktreeAddResult.LeftoverNotRemovable(
+                                reason = LeftoverRefusal.REPOSITORY
+                            )
+                        }
+                        if (findOpenProjectForPath(path = normalizedWorktree) != null) {
+                            return@withContext BranchWorktreeAddResult.LeftoverNotRemovable(
+                                reason = LeftoverRefusal.OPEN_IN_IDE
+                            )
+                        }
+                        when (leftoverAction) {
+                            LeftoverAction.NONE -> {}
+                            LeftoverAction.MOVE_TO_TRASH -> {
+                                if (!folderTrash.canMoveToTrash(path = normalizedWorktree)) {
+                                    return@withContext BranchWorktreeAddResult.TrashUnavailable(
+                                        worktreePath = normalizedWorktree
+                                    )
+                                }
+                                try {
+                                    folderTrash.moveToTrash(path = normalizedWorktree)
+                                } catch (exception: IOException) {
+                                    return@withContext BranchWorktreeAddResult.TrashUnavailable(
+                                        worktreePath = normalizedWorktree,
+                                        cause = exception
+                                    )
+                                }
+                                appliedAction = LeftoverAction.MOVE_TO_TRASH
+                            }
+                            LeftoverAction.DELETE_PERMANENTLY -> {
+                                val failure = deleteFolderOrNull(worktreePath = normalizedWorktree)
+                                if (failure != null) {
+                                    return@withContext BranchWorktreeAddResult.Failed(
+                                        output = failure.output,
+                                        cause = failure.cause
+                                    )
+                                }
+                                LOG.info("Deleted a leftover branch work tree target permanently")
+                                appliedAction = LeftoverAction.DELETE_PERMANENTLY
+                            }
+                        }
+                        refreshVfs(normalizedWorktree)
+                    }
+                }
+
+                val addResult = try {
+                    runGit(
+                        project = sourceProject,
+                        workingDir = normalizedSource,
+                        command = GitCommand.WORKTREE,
+                        parameters = listOf("add", normalizedWorktree.toString(), branch)
+                    )
+                } catch (exception: CancellationException) {
+                    cleanupPartialWorktree(
+                        sourceProject = sourceProject,
+                        sourceCheckoutRoot = normalizedSource,
+                        worktreePath = normalizedWorktree
+                    )
+                    throw exception
+                }
+                if (!addResult.success) {
+                    val output = addResult.combinedOutput
+                    val normalizedOutput = output.lowercase()
+                    return@withContext if (
+                        normalizedOutput.contains("is already checked out at") ||
+                        normalizedOutput.contains("is already used by worktree")
+                    ) {
+                        BranchWorktreeAddResult.BranchCheckedOutElsewhere(output = output)
+                    } else {
+                        BranchWorktreeAddResult.Failed(output = output)
+                    }
+                }
+
+                ensureUpstreamBestEffort(
+                    sourceProject = sourceProject,
+                    sourceCheckoutRoot = normalizedSource,
+                    branchName = branch
+                )
+                refreshVfs(normalizedWorktree)
+                LOG.info("Attached a local branch to a work tree (leftoverAction=$appliedAction)")
+                BranchWorktreeAddResult.Success(
+                    worktreePath = normalizedWorktree,
+                    leftoverAction = appliedAction
+                )
+            }
+        }
+    }
+
+    /**
+     * Returns whether [path] can be moved to the operating system Trash.
+     */
+    fun canMoveToTrash(path: Path): Boolean {
+        return folderTrash.canMoveToTrash(path = path.toAbsolutePath().normalize())
+    }
+
     suspend fun removeWorktree(sourceCheckoutRoot: Path, worktreePath: Path, workTreeDirectory: Path): WorktreeRemovalResult {
         val normalizedSource = sourceCheckoutRoot.toAbsolutePath().normalize()
         val normalizedWorktree = worktreePath.toAbsolutePath().normalize()
@@ -111,39 +318,202 @@ class DiffyWorktreeService {
         if (!isSafeWorktreeTarget(worktreePath = normalizedWorktree, workTreeDirectory = normalizedWorkTreeDirectory)) {
             return WorktreeRemovalResult.Failed(output = "refused to remove an unexpected worktree path: $normalizedWorktree")
         }
+        return withWorktreeLock(sourceCheckoutRoot = normalizedSource) {
+            removeValidatedWorktree(
+                sourceCheckoutRoot = normalizedSource,
+                worktreePath = normalizedWorktree,
+                force = true
+            )
+        }
+    }
 
-        val lock = sourceLocks.getOrPut(normalizedSource) { Mutex() }
-        return lock.withLock {
-            withContext(Dispatchers.IO) {
-                val sourceProject = findOpenProjectForPath(normalizedSource)
-                if (Files.exists(normalizedWorktree)) {
-                    val removeResult = runGit(
-                        project = sourceProject,
-                        workingDir = normalizedSource,
-                        command = GitCommand.WORKTREE,
-                        parameters = listOf("remove", "--force", normalizedWorktree.toString())
-                    )
-                    if (!removeResult.success) {
-                        return@withContext WorktreeRemovalResult.Failed(output = removeResult.combinedOutput)
-                    }
-                }
-
-                val pruneResult = runGit(
-                    project = sourceProject,
-                    workingDir = normalizedSource,
-                    command = GitCommand.WORKTREE,
-                    parameters = listOf("prune")
+    /**
+     * Removes a linked work tree of any kind, including a pull request work tree, without forcing. The branch checked
+     * out in it is kept. The path must be a linked worktree registered in this repository, must not be the main work
+     * tree, the source checkout, the work tree root, a filesystem root, or the user's home directory. Missing folders
+     * are skipped and cleaned up by the prune that follows every removal.
+     */
+    suspend fun removeBranchWorktree(sourceCheckoutRoot: Path, worktreePath: Path, workTreeDirectory: Path): WorktreeRemovalResult {
+        val normalizedSource = sourceCheckoutRoot.toAbsolutePath().normalize()
+        val normalizedWorktree = worktreePath.toAbsolutePath().normalize()
+        val normalizedWorkTreeDirectory = workTreeDirectory.toAbsolutePath().normalize()
+        unsafeRemovalReason(
+            sourceCheckoutRoot = normalizedSource,
+            worktreePath = normalizedWorktree,
+            workTreeDirectory = normalizedWorkTreeDirectory
+        )?.let { reason ->
+            return WorktreeRemovalResult.Failed(output = reason)
+        }
+        return withWorktreeLock(sourceCheckoutRoot = normalizedSource) {
+            val sourceProject = findOpenProjectForPath(normalizedSource)
+            val listResult = runGit(
+                project = sourceProject,
+                workingDir = normalizedSource,
+                command = GitCommand.WORKTREE,
+                parameters = listOf("list", "--porcelain")
+            )
+            if (!listResult.success) {
+                return@withWorktreeLock WorktreeRemovalResult.Failed(output = listResult.combinedOutput)
+            }
+            val entries = WorktreeListOutput.entries(porcelainOutput = listResult.combinedOutput)
+            val registered = entries.firstOrNull { entry -> samePath(first = entry.path, second = normalizedWorktree) }
+            if (registered == null) {
+                LOG.info("Cannot detach a work tree that is not registered in this repository: $normalizedWorktree")
+                return@withWorktreeLock WorktreeRemovalResult.Failed(
+                    output = "work tree is not registered: $normalizedWorktree"
                 )
-                refreshVfs(normalizedWorktree)
-                if (!pruneResult.success) {
-                    WorktreeRemovalResult.Failed(output = pruneResult.combinedOutput)
-                } else {
-                    forgetInRecentProjects(worktreePath = normalizedWorktree)
-                    LOG.debug("Removed or reconciled declined pull request worktree at $normalizedWorktree")
-                    WorktreeRemovalResult.Success
+            }
+            val mainPath = entries.firstOrNull()?.path
+            if (registered.isBare || samePath(first = mainPath, second = normalizedWorktree)) {
+                LOG.info("Cannot detach the main or a bare work tree: $normalizedWorktree")
+                return@withWorktreeLock WorktreeRemovalResult.Failed(
+                    output = "refused to remove the main work tree: $normalizedWorktree"
+                )
+            }
+            if (Files.isSymbolicLink(normalizedWorktree)) {
+                LOG.info("Cannot detach a work tree whose path is a symbolic link: $normalizedWorktree")
+                return@withWorktreeLock WorktreeRemovalResult.Failed(
+                    output = "refused to remove a symbolic link: $normalizedWorktree"
+                )
+            }
+            removeValidatedWorktree(
+                sourceCheckoutRoot = normalizedSource,
+                worktreePath = normalizedWorktree,
+                force = false
+            )
+        }
+    }
+
+    /**
+     * Stashes tracked and untracked changes of [worktreePath] under [message]. A clean work tree is a successful
+     * [StashOutcome.NothingToStash], so the caller can remove it without forcing.
+     */
+    suspend fun stashWorktreeChanges(worktreePath: Path, message: String): StashOutcome {
+        val normalizedWorktree = worktreePath.toAbsolutePath().normalize()
+        return withContext(Dispatchers.IO) {
+            val result = runGit(
+                project = findOpenProjectForPath(normalizedWorktree),
+                workingDir = normalizedWorktree,
+                command = GitCommand.STASH,
+                parameters = listOf("push", "--include-untracked", "-m", message)
+            )
+            when {
+                !result.success -> {
+                    LOG.debug("Stashing work tree changes failed")
+                    StashOutcome.Failed(output = result.combinedOutput)
+                }
+                result.combinedOutput.contains(NO_LOCAL_CHANGES_TO_SAVE) -> {
+                    StashOutcome.NothingToStash
+                }
+                else -> {
+                    StashOutcome.Stashed
                 }
             }
         }
+    }
+
+    /** Unlocks [worktreePath] so a following `git worktree remove` or `git worktree prune` can process it. */
+    suspend fun unlockWorktree(sourceCheckoutRoot: Path, worktreePath: Path): WorktreeRemovalResult {
+        val normalizedSource = sourceCheckoutRoot.toAbsolutePath().normalize()
+        val normalizedWorktree = worktreePath.toAbsolutePath().normalize()
+        return withWorktreeLock(sourceCheckoutRoot = normalizedSource) {
+            val result = runGit(
+                project = findOpenProjectForPath(normalizedSource),
+                workingDir = normalizedSource,
+                command = GitCommand.WORKTREE,
+                parameters = listOf("unlock", normalizedWorktree.toString())
+            )
+            if (result.success) {
+                WorktreeRemovalResult.Success
+            } else {
+                WorktreeRemovalResult.Failed(output = result.combinedOutput)
+            }
+        }
+    }
+
+    private suspend fun withWorktreeLock(sourceCheckoutRoot: Path, block: suspend () -> WorktreeRemovalResult): WorktreeRemovalResult {
+        val lock = sourceLocks.getOrPut(sourceCheckoutRoot) { Mutex() }
+        return lock.withLock {
+            withContext(Dispatchers.IO) {
+                block()
+            }
+        }
+    }
+
+    /** Runs `git worktree remove` for an already validated path, then `git worktree prune`. Runs under the source lock on IO. */
+    private suspend fun removeValidatedWorktree(sourceCheckoutRoot: Path, worktreePath: Path, force: Boolean): WorktreeRemovalResult {
+        val sourceProject = findOpenProjectForPath(sourceCheckoutRoot)
+        if (Files.exists(worktreePath)) {
+            val parameters = buildList {
+                add("remove")
+                if (force) {
+                    add("--force")
+                }
+                add(worktreePath.toString())
+            }
+            val removeResult = runGit(
+                project = sourceProject,
+                workingDir = sourceCheckoutRoot,
+                command = GitCommand.WORKTREE,
+                parameters = parameters
+            )
+            if (!removeResult.success) {
+                return WorktreeRemovalResult.Failed(output = removeResult.combinedOutput)
+            }
+        }
+
+        val pruneResult = runGit(
+            project = sourceProject,
+            workingDir = sourceCheckoutRoot,
+            command = GitCommand.WORKTREE,
+            parameters = listOf("prune")
+        )
+        refreshVfs(worktreePath)
+        return if (!pruneResult.success) {
+            WorktreeRemovalResult.Failed(output = pruneResult.combinedOutput)
+        } else {
+            forgetInRecentProjects(worktreePath = worktreePath)
+            LOG.debug("Removed or reconciled work tree at $worktreePath")
+            WorktreeRemovalResult.Success
+        }
+    }
+
+    private fun unsafeRemovalReason(sourceCheckoutRoot: Path, worktreePath: Path, workTreeDirectory: Path): String? {
+        val target = worktreePath.toAbsolutePath().normalize()
+        val source = sourceCheckoutRoot.toAbsolutePath().normalize()
+        if (target.parent == null) {
+            return "refused to remove a filesystem root: $target"
+        }
+        if (samePath(first = target, second = source)) {
+            return "refused to remove the source checkout: $target"
+        }
+        if (source.startsWith(target)) {
+            return "refused to remove a folder that contains the source checkout: $target"
+        }
+        if (samePath(first = target, second = workTreeDirectory)) {
+            return "refused to remove the work tree root: $target"
+        }
+        val home = userHomePath()
+        if (home != null && (samePath(first = target, second = home) || home.startsWith(target))) {
+            return "refused to remove the user home directory: $target"
+        }
+        return null
+    }
+
+    private fun userHomePath(): Path? {
+        return try {
+            Path.of(System.getProperty("user.home")).toAbsolutePath().normalize()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun samePath(first: Path?, second: Path?): Boolean {
+        if (first == null || second == null) {
+            return false
+        }
+        return BranchWorktreeIndicator.comparablePath(path = first) ==
+            BranchWorktreeIndicator.comparablePath(path = second)
     }
 
     /**
@@ -259,13 +629,14 @@ class DiffyWorktreeService {
 
         // Fetch the pull request source branch so the worktree can be based on FETCH_HEAD. The Bitbucket Cloud
         // refs/pull-requests/<id>/from ref is not reliably exposed on every remote, so the branch name being merged
-        // is used directly.
+        // is used directly. The explicit refspec also updates refs/remotes/origin/<branch>, which the upstream set
+        // after the worktree is prepared points at.
         val fetchResult = runGit(
             project = sourceProject,
             workingDir = sourceCheckoutRoot,
             command = GitCommand.FETCH,
             remoteUrl = remoteUrl,
-            parameters = listOf("origin", branchName)
+            parameters = listOf(REMOTE_NAME, WorktreeBranchTracking.fetchRefspec(remoteName = REMOTE_NAME, branch = branchName))
         )
         if (!fetchResult.success) {
             return WorktreeSetupResult.Failed(output = fetchResult.combinedOutput)
@@ -310,6 +681,7 @@ class DiffyWorktreeService {
             throw exception
         }
 
+        ensureUpstreamBestEffort(sourceProject = sourceProject, sourceCheckoutRoot = sourceCheckoutRoot, branchName = branchName)
         syncBranchesBestEffort(
             worktreePath = worktreePath,
             remoteUrl = remoteUrl,
@@ -322,6 +694,44 @@ class DiffyWorktreeService {
                 "(createdByUs=${reconcileOutcome.createdByUs})"
         )
         return WorktreeSetupResult.Success(worktreePath = worktreePath)
+    }
+
+    /**
+     * Sets `origin/<branchName>` as the upstream of [branchName] when the branch has no upstream, so the worktree shows
+     * ahead/behind and `git pull`/`git push` work without arguments. It covers new branches (created from `FETCH_HEAD`,
+     * which never gets tracking automatically), existing branches, and worktrees created by earlier versions. An
+     * upstream the user already configured is kept. Best-effort: git refuses when the remote's fetch refspec does not
+     * cover the branch, and any failure is logged and never changes the result of preparing the worktree.
+     */
+    private suspend fun ensureUpstreamBestEffort(sourceProject: Project?, sourceCheckoutRoot: Path, branchName: String) {
+        try {
+            val upstreamResult = runGit(
+                project = sourceProject,
+                workingDir = sourceCheckoutRoot,
+                command = GitCommand.FOR_EACH_REF,
+                parameters = listOf("--format=%(upstream)", WorktreeBranchTracking.localRef(branch = branchName))
+            )
+            val upstreamOutput = if (upstreamResult.success) upstreamResult.combinedOutput else null
+            if (!WorktreeBranchTracking.needsUpstream(upstreamOutput = upstreamOutput)) {
+                return
+            }
+            val trackingRef = WorktreeBranchTracking.remoteTrackingRef(remoteName = REMOTE_NAME, branch = branchName)
+            val setResult = runGit(
+                project = sourceProject,
+                workingDir = sourceCheckoutRoot,
+                command = GitCommand.BRANCH,
+                parameters = listOf("--set-upstream-to=$trackingRef", branchName)
+            )
+            if (setResult.success) {
+                LOG.debug("Set the upstream of $branchName to $trackingRef")
+            } else {
+                LOG.debug("Could not set the upstream of $branchName to $trackingRef")
+            }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            LOG.debug("Setting the upstream of $branchName failed", exception)
+        }
     }
 
     /**
@@ -612,7 +1022,7 @@ class DiffyWorktreeService {
      * after git has removed the worktree, so a failed removal keeps the entry.
      */
     private fun forgetInRecentProjects(worktreePath: Path) {
-        LOG.debug("Forgetting removed pull request worktree ${worktreePath.fileName} in recent projects")
+        LOG.debug("Forgetting removed worktree ${worktreePath.fileName} in recent projects")
         recentProjects.forget(
             worktreePath = worktreePath,
             groupName = DiffyBundle.message("recentProjects.group.name")
@@ -647,6 +1057,7 @@ class DiffyWorktreeService {
     companion object {
         private val LOG = logger<DiffyWorktreeService>()
         private const val REMOTE_NAME = "origin"
+        private const val NO_LOCAL_CHANGES_TO_SAVE = "No local changes to save"
 
         fun getInstance(): DiffyWorktreeService {
             return ApplicationManager.getApplication().service()
@@ -661,13 +1072,15 @@ class DiffyWorktreeService {
             gitRunner: GitCommandRunner,
             openProjectLocator: OpenProjectLocator,
             recentProjects: PullRequestWorktreeRecentProjects = PullRequestWorktreeRecentProjects.getInstance(),
-            refreshVfs: (Path) -> Unit = {}
+            refreshVfs: (Path) -> Unit = {},
+            folderTrash: FolderTrash = DesktopFolderTrash
         ): DiffyWorktreeService {
             return DiffyWorktreeService().apply {
                 this.gitRunner = gitRunner
                 this.openProjectLocator = openProjectLocator
                 this.recentProjects = recentProjects
                 this.refreshVfs = refreshVfs
+                this.folderTrash = folderTrash
                 this.syncEngine = PrBranchSyncEngine(gitRunner = gitRunner, openProjectLocator = openProjectLocator)
             }
         }

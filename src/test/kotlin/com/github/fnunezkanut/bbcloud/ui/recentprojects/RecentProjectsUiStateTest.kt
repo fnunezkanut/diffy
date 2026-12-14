@@ -143,19 +143,4 @@ class RecentProjectsUiStateTest {
             }
         }
     }
-
-    @Nested
-    inner class ShortenHomePath {
-        @Test
-        fun `paths - should shorten only whole segments under home`() {
-            // WHEN / THEN
-            assertSoftly {
-                shortenHomePath("/Users/me/app", "/Users/me") shouldBe "~/app"
-                shortenHomePath("/Users/me", "/Users/me") shouldBe "~"
-                shortenHomePath("/opt/app", "/Users/me") shouldBe "/opt/app"
-                shortenHomePath("/Users/mex/app", "/Users/me") shouldBe "/Users/mex/app"
-                shortenHomePath("/Users/me/app", "/Users/me/") shouldBe "~/app"
-            }
-        }
-    }
 }

@@ -42,8 +42,9 @@ class ProductionCacheWiringTest {
         }
 
         // THEN there are constructions to check, and none is unwired
-        // Nine constructions today: the tool window builds three services, the configuration service is built once.
-        constructions shouldBe 9
+        // Ten constructions today: the tool window builds three services, the configuration service is built once,
+        // and Visual Git builds one for its author avatars.
+        constructions shouldBe 10
         unwired.shouldBeEmpty()
     }
 

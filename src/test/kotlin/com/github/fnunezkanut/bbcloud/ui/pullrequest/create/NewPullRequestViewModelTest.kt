@@ -89,6 +89,7 @@ class NewPullRequestViewModelTest {
         findOpenPullRequest: suspend (String, String) -> ExistingPullRequestLookupResult = { _, _ -> ExistingPullRequestLookupResult.None },
         createPullRequest: suspend (NewPullRequest) -> CreatePullRequestResult = { CreatePullRequestResult.Created(summary(1)) },
         currentLocalBranch: String? = "feature/y",
+        initialSourceBranch: String? = null,
         initialTitle: String = "",
         initialDescription: String = "",
         loadLastCommitMessageForBranch: suspend (String) -> ParsedCommitMessage? = { null },
@@ -108,6 +109,7 @@ class NewPullRequestViewModelTest {
             findOpenPullRequest = findOpenPullRequest,
             createPullRequest = createPullRequest,
             currentLocalBranch = currentLocalBranch,
+            initialSourceBranch = initialSourceBranch,
             initialTitle = initialTitle,
             initialDescription = initialDescription,
             loadLastCommitMessageForBranch = loadLastCommitMessageForBranch,
@@ -148,6 +150,24 @@ class NewPullRequestViewModelTest {
                 vm.state.value.selectedSource shouldBe "feature/y"
                 vm.state.value.reviewers.map { it.uuid } shouldBe listOf("{reviewer}")
             }
+        }
+
+    @Test
+    fun `start - prefers the branch the form was opened from over the current local branch`(): Unit =
+        runBlocking {
+            // GIVEN
+            val vm = buildViewModel(
+                scope = this,
+                currentLocalBranch = "feature/y",
+                initialSourceBranch = "feature/x"
+            )
+
+            // WHEN
+            vm.start()
+            drain(this)
+
+            // THEN
+            vm.state.value.selectedSource shouldBe "feature/x"
         }
 
     @Test

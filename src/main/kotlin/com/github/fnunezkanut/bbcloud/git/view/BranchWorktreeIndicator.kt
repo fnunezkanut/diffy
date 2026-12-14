@@ -28,8 +28,17 @@ sealed interface BranchWorktreeState {
     data class CheckedOutHereAndElsewhere(val others: List<WorktreeLocation>) : BranchWorktreeState
 }
 
-/** The worktree facts the view shows about the project itself. */
-data class CurrentWorktreeInfo(val isLinkedWorktree: Boolean, val mainWorktreePath: Path?, val pullRequestId: Long?)
+/**
+ * The worktree facts the view shows about the project itself. [worktreePath] and [isGitLocked] describe this window's
+ * linked work tree; they are null / false when the window is the main work tree.
+ */
+data class CurrentWorktreeInfo(
+    val isLinkedWorktree: Boolean,
+    val mainWorktreePath: Path?,
+    val pullRequestId: Long?,
+    val worktreePath: Path? = null,
+    val isGitLocked: Boolean = false
+)
 
 /** Pure mapping from `git worktree list` entries to per-branch [BranchWorktreeState]s. */
 object BranchWorktreeIndicator {
@@ -54,12 +63,14 @@ object BranchWorktreeIndicator {
     fun currentWorktreeInfo(currentWorktreeRoot: Path, worktrees: List<WorktreeEntry>): CurrentWorktreeInfo {
         val main = worktrees.firstOrNull()
         val current = comparablePath(path = currentWorktreeRoot)
-        val isLinked = main != null && comparablePath(path = main.path) != current &&
-            worktrees.any { entry -> comparablePath(path = entry.path) == current }
+        val currentEntry = worktrees.firstOrNull { entry -> comparablePath(path = entry.path) == current }
+        val isLinked = main != null && comparablePath(path = main.path) != current && currentEntry != null
         return CurrentWorktreeInfo(
             isLinkedWorktree = isLinked,
             mainWorktreePath = if (isLinked) main.path else null,
-            pullRequestId = pullRequestIdOf(path = currentWorktreeRoot)
+            pullRequestId = pullRequestIdOf(path = currentWorktreeRoot),
+            worktreePath = if (isLinked) currentEntry.path else null,
+            isGitLocked = isLinked && currentEntry.isLocked
         )
     }
 

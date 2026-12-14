@@ -9,6 +9,18 @@ sealed interface RemoteRefNode {
     data class Leaf(override val name: String, val ref: GitRefEntry) : RemoteRefNode
 }
 
+/** The branch name on its remote: `feature/x` for the `origin/feature/x` remote-tracking ref. */
+fun remoteBranchName(ref: GitRefEntry): String {
+    val remote = ref.remote ?: return ref.shortName
+    return ref.shortName.removePrefix("$remote/")
+}
+
+/** True for the symbolic `refs/remotes/<remote>/HEAD` pointer, which is not a branch to check out or delete. */
+fun isRemoteHead(ref: GitRefEntry): Boolean {
+    val remote = ref.remote ?: return false
+    return ref.shortName == "$remote/HEAD"
+}
+
 /**
  * Builds the Remotes tree: one top-level folder per remote, then one folder per `/` segment of the branch name
  * (`origin` > `dependabot` > `gradle` > `org.jetbrains.compose-1.12.2`). Folders come before branches, and each level

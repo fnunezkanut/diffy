@@ -114,21 +114,3 @@ private fun RecentProjectRow.matches(needle: String): Boolean {
         displayPath.contains(needle, ignoreCase = true) ||
         branch?.contains(needle, ignoreCase = true) == true
 }
-
-/**
- * Replaces a leading [userHome] in [path] with `~`. Only whole path segments match, so `/Users/fnunez` does not shorten
- * `/Users/fnunezka/app`. Both arguments use forward slashes.
- */
-fun shortenHomePath(path: String, userHome: String): String {
-    val home = userHome.trimEnd('/')
-    if (home.isEmpty()) {
-        return path
-    }
-    if (path == home) {
-        return "~"
-    }
-    if (path.startsWith("$home/")) {
-        return "~" + path.removePrefix(home)
-    }
-    return path
-}

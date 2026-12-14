@@ -54,31 +54,34 @@ class DiffyNewPullRequestSession(
     private var disposed = false
     private var composePanel: ComposePanel? = null
 
+    // Visual Git opens the form for a repository that may not be the IDE project root; its context carries the root.
+    private val repositoryBasePath: String? = file.context.worktreePath ?: project.basePath
+
     // The view model is declared before the Compose host so it is initialized first; the compose { } block captures it
     // by reference and is not invoked until the panel is shown.
     private val viewModel: NewPullRequestViewModel = NewPullRequestViewModel(
         coroutineScope = coroutineScope,
         loadBranches = {
             openPullRequestService.repositoryBranches(
-                projectBasePath = project.basePath,
+                projectBasePath = repositoryBasePath,
                 organizationUrl = file.context.organizationUrl
             )
         },
         loadReviewerCandidates = {
             openPullRequestService.reviewerCandidates(
-                projectBasePath = project.basePath,
+                projectBasePath = repositoryBasePath,
                 organizationUrl = file.context.organizationUrl
             )
         },
         loadCurrentUserUuid = {
             openPullRequestService.currentUserUuid(
-                projectBasePath = project.basePath,
+                projectBasePath = repositoryBasePath,
                 organizationUrl = file.context.organizationUrl
             )
         },
         findOpenPullRequest = { source, destination ->
             openPullRequestService.findOpenPullRequest(
-                projectBasePath = project.basePath,
+                projectBasePath = repositoryBasePath,
                 organizationUrl = file.context.organizationUrl,
                 sourceBranch = source,
                 destinationBranch = destination
@@ -86,12 +89,13 @@ class DiffyNewPullRequestSession(
         },
         createPullRequest = { request ->
             openPullRequestService.createPullRequest(
-                projectBasePath = project.basePath,
+                projectBasePath = repositoryBasePath,
                 organizationUrl = file.context.organizationUrl,
                 request = request
             )
         },
         currentLocalBranch = file.context.currentLocalBranch,
+        initialSourceBranch = file.context.initialSourceBranch,
         initialTitle = file.context.prefilledTitle,
         initialDescription = file.context.prefilledDescription,
         loadLastCommitMessageForBranch = { branchName -> loadLastCommitMessageForBranch(branchName = branchName) },

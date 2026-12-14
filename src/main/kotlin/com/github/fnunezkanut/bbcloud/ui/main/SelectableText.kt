@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import org.jetbrains.jewel.ui.component.Text
 
 /**
@@ -14,8 +15,8 @@ import org.jetbrains.jewel.ui.component.Text
  * consume the clicks meant for those controls.
  */
 @Composable
-internal fun SelectableText(text: String, color: Color = Color.Unspecified, fontFamily: FontFamily? = null) {
+internal fun SelectableText(text: String, color: Color = Color.Unspecified, fontFamily: FontFamily? = null, fontWeight: FontWeight? = null) {
     SelectionContainer {
-        Text(text = text, color = color, fontFamily = fontFamily)
+        Text(text = text, color = color, fontFamily = fontFamily, fontWeight = fontWeight)
     }
 }

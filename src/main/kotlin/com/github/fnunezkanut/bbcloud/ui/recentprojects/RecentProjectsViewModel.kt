@@ -8,6 +8,7 @@ import com.github.fnunezkanut.bbcloud.project.RecentProjectsSource
 import com.github.fnunezkanut.bbcloud.project.isPullRequestWorktreePath
 import com.github.fnunezkanut.bbcloud.project.normalizedFolderKey
 import com.github.fnunezkanut.bbcloud.project.repoSlugForRecentProject
+import com.github.fnunezkanut.bbcloud.ui.components.shortenHomePath
 import com.github.fnunezkanut.bbcloud.ui.main.AuthorAvatarCache
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.toComposeImageBitmap
 import com.intellij.openapi.diagnostic.logger
