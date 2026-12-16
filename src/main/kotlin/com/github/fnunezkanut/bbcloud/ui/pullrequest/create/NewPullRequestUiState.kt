@@ -9,6 +9,15 @@ sealed interface BranchesLoad {
     data object Failed : BranchesLoad
 }
 
+/** The loading state of the repository's default reviewers. */
+sealed interface ReviewersLoad {
+    data object Loading : ReviewersLoad
+
+    data object Loaded : ReviewersLoad
+
+    data object Failed : ReviewersLoad
+}
+
 /** The result of checking whether an OPEN pull request already exists for the selected source and destination. */
 sealed interface ExistingPullRequestCheck {
     data object Idle : ExistingPullRequestCheck
@@ -49,7 +58,7 @@ data class NewPullRequestUiState(
     val selectedDestination: String? = null,
     val isBranchListTruncated: Boolean = false,
     val reviewers: List<NewPullRequestReviewerRow> = emptyList(),
-    val isReviewersLoading: Boolean = false,
+    val reviewersLoad: ReviewersLoad = ReviewersLoad.Loading,
     val closeSourceBranch: Boolean = true,
     val existingPullRequest: ExistingPullRequestCheck = ExistingPullRequestCheck.Idle,
     val workingTree: WorkingTreeCheck = WorkingTreeCheck.Checking,

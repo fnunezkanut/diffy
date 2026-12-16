@@ -26,6 +26,17 @@ internal class PlatformGitViewPullRequestSource(
         return GitViewPullRequestsResult.Listed(result = result)
     }
 
+    override suspend fun listOpenPullRequestsFromBranch(workspace: String, repoSlug: String, sourceBranch: String): GitViewPullRequestsResult {
+        if (!configurationService().isConfigured()) {
+            return GitViewPullRequestsResult.NotConfigured
+        }
+        val result = openPullRequestService().listAllOpenPullRequestsForRepository(
+            workspace = workspace,
+            repoSlug = repoSlug
+        )
+        return GitViewPullRequestsResult.Listed(result = result)
+    }
+
     override fun openPullRequest(workspace: String, repoSlug: String, prNumber: Long) {
         worktreeOpener().openInBackground(workspace = workspace, repoSlug = repoSlug, prNumber = prNumber)
     }

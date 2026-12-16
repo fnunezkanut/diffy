@@ -33,11 +33,12 @@ class WorktreeBehindDestinationBarViewModelTest {
     private fun tips(
         sourceRemote: String = "remote-source",
         destinationRemote: String = "remote-destination",
-        sourceLocal: String = "local-source"
+        sourceLocal: String = "local-source",
+        headRevision: String = "head"
     ): ObservedBranchTips {
         return ObservedBranchTips(
             headBranch = "feature/foo",
-            headRevision = "head",
+            headRevision = headRevision,
             sourceLocal = sourceLocal,
             destinationLocal = "local-destination",
             sourceRemote = sourceRemote,
@@ -61,6 +62,8 @@ class WorktreeBehindDestinationBarViewModelTest {
         val repository = mockk<GitRepository>(relaxed = true)
         val refreshes = AtomicInteger()
         val reloads = AtomicInteger()
+        val ancestorCalls = AtomicInteger()
+        val ancestors = mutableSetOf<Pair<String, String>>()
         val rebasedStates = mutableListOf<BehindDestinationBarUiState>()
 
         val viewModel: WorktreeBehindDestinationBarViewModel = WorktreeBehindDestinationBarViewModel.forTesting(
@@ -74,8 +77,14 @@ class WorktreeBehindDestinationBarViewModelTest {
                 readTips = { _, _, _ -> currentTips },
                 isRepositoryRebasing = { rebasing || mergeInProgress },
                 isRebasing = { rebasing },
+                isAncestor = { _, ancestor, descendant ->
+                    ancestorCalls.incrementAndGet()
+                    (ancestor to descendant) in ancestors
+                },
                 currentRepository = { repository },
                 requestReload = { reloads.incrementAndGet() },
+                gitDispatcher = Dispatchers.Unconfined,
+                awaitingBitbucketTimeout = AWAITING_TIMEOUT,
                 reloadDebounce = DEBOUNCE,
                 retryDelays = retryDelays
             )
@@ -112,6 +121,13 @@ class WorktreeBehindDestinationBarViewModelTest {
 
     private fun letDebounceExpire() {
         Thread.sleep(SETTLE_MILLIS)
+    }
+
+    private fun awaitRebaseProgress(fixture: Fixture, expected: RebaseProgress) {
+        val deadline = System.nanoTime() + AWAIT_NANOS
+        while (fixture.viewModel.rebaseProgress.value != expected && System.nanoTime() < deadline) {
+            Thread.sleep(POLL_MILLIS)
+        }
     }
 
     @Nested
@@ -498,14 +514,14 @@ class WorktreeBehindDestinationBarViewModelTest {
             // WHEN the repository starts rebasing
             fixture.rebasing = true
             fixture.viewModel.onRepositoryChanged(fixture.repository)
-            val whileRebasing = fixture.viewModel.isRebaseInProgress.value
+            val whileRebasing = fixture.viewModel.rebaseProgress.value
             fixture.rebasing = false
             fixture.viewModel.onRepositoryChanged(fixture.repository)
 
             // THEN
             assertSoftly {
-                whileRebasing shouldBe true
-                fixture.viewModel.isRebaseInProgress.value shouldBe false
+                whileRebasing shouldBe RebaseProgress.Rebasing
+                fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.None
             }
         }
 
@@ -520,7 +536,7 @@ class WorktreeBehindDestinationBarViewModelTest {
             fixture.viewModel.onRepositoryChanged(fixture.repository)
 
             // THEN
-            fixture.viewModel.isRebaseInProgress.value shouldBe true
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.Rebasing
         }
 
         @Test
@@ -533,7 +549,7 @@ class WorktreeBehindDestinationBarViewModelTest {
             fixture.viewModel.onRepositoryChanged(fixture.repository)
 
             // THEN
-            fixture.viewModel.isRebaseInProgress.value shouldBe false
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.None
         }
 
         @Test
@@ -547,7 +563,7 @@ class WorktreeBehindDestinationBarViewModelTest {
             fixture.viewModel.onRepositoryChanged(otherRepository)
 
             // THEN
-            fixture.viewModel.isRebaseInProgress.value shouldBe false
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.None
         }
 
         @Test
@@ -560,7 +576,7 @@ class WorktreeBehindDestinationBarViewModelTest {
             fixture.viewModel.seedRebaseState()
 
             // THEN
-            fixture.viewModel.isRebaseInProgress.value shouldBe true
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.Rebasing
         }
 
         @Test
@@ -623,42 +639,241 @@ class WorktreeBehindDestinationBarViewModelTest {
     }
 
     @Nested
-    inner class RebaseLinkVisibility {
+    inner class RebaseAfterGit {
+        private fun rebasedTips(sourceRemote: String = "old", headRevision: String = "rebased"): ObservedBranchTips {
+            return tips(
+                sourceRemote = sourceRemote,
+                destinationRemote = "main-tip",
+                headRevision = headRevision
+            )
+        }
+
         @Test
-        fun `rebaseLinkModeOf - should map every combination of the inputs`() {
-            // GIVEN every combination of the three inputs: Air available, red bar visible, rebase in progress
-            val combinations = listOf(
-                Triple(true, false, false),
-                Triple(true, false, true),
-                Triple(true, true, false),
-                Triple(true, true, true),
-                Triple(false, false, false),
-                Triple(false, false, true),
-                Triple(false, true, false),
-                Triple(false, true, true)
+        fun `onRepositoryChanged - should report awaiting push after the rebase finished locally`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.ancestors.add("main-tip" to "rebased")
+
+            // WHEN the rebase finished: HEAD has main-tip, origin/feature/foo still points at the old commit
+            fixture.observeTips(rebasedTips())
+
+            // THEN
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.AwaitingPush
+        }
+
+        @Test
+        fun `rebaseWithAi - should do nothing while awaiting push`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.ancestors.add("main-tip" to "rebased")
+            fixture.showBehind()
+            fixture.observeTips(rebasedTips())
+
+            // WHEN
+            fixture.viewModel.rebaseWithAi()
+
+            // THEN
+            assertSoftly {
+                fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.AwaitingPush
+                fixture.rebasedStates shouldBe emptyList()
+            }
+        }
+
+        @Test
+        fun `onRepositoryChanged - should report nothing after the rebase was aborted`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.ancestors.add("main-tip" to "rebased")
+            fixture.observeTips(rebasedTips())
+
+            // WHEN HEAD goes back to the commit origin/feature/foo already has
+            fixture.observeTips(rebasedTips(headRevision = "old"))
+
+            // THEN
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.None
+        }
+
+        @Test
+        fun `onRepositoryChanged - should report awaiting Bitbucket after the push`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.ancestors.add("main-tip" to "rebased")
+            fixture.observeTips(rebasedTips())
+
+            // WHEN the pushed branch reaches origin/feature/foo
+            fixture.observeTips(rebasedTips(sourceRemote = "rebased"))
+
+            // THEN
+            awaitRebaseProgress(fixture = fixture, expected = RebaseProgress.AwaitingBitbucket)
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.AwaitingBitbucket
+        }
+
+        @Test
+        fun `onRepositoryChanged - should stop awaiting Bitbucket after the timeout`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.ancestors.add("main-tip" to "rebased")
+            fixture.observeTips(rebasedTips())
+            fixture.observeTips(rebasedTips(sourceRemote = "rebased"))
+            awaitRebaseProgress(fixture = fixture, expected = RebaseProgress.AwaitingBitbucket)
+
+            // WHEN
+            awaitRebaseProgress(fixture = fixture, expected = RebaseProgress.None)
+
+            // THEN
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.None
+        }
+
+        @Test
+        fun `show - should stop awaiting Bitbucket when the pull request is up to date`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.ancestors.add("main-tip" to "rebased")
+            fixture.showBehind()
+            fixture.observeTips(rebasedTips())
+            fixture.observeTips(rebasedTips(sourceRemote = "rebased"))
+            awaitRebaseProgress(fixture = fixture, expected = RebaseProgress.AwaitingBitbucket)
+
+            // WHEN
+            fixture.showBehind(commits = 0)
+
+            // THEN
+            assertSoftly {
+                fixture.viewModel.state.value.shouldBeNull()
+                fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.None
+            }
+        }
+
+        @Test
+        fun `onRepositoryChanged - should not report a rebase in a work tree that was never fetched`() {
+            // GIVEN HEAD and origin/feature/foo both already contain the destination tip
+            val fixture = Fixture()
+            fixture.ancestors.add("main-tip" to "head")
+            fixture.ancestors.add("main-tip" to "remote-source")
+
+            // WHEN
+            fixture.observeTips(tips(destinationRemote = "main-tip"))
+
+            // THEN
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.None
+        }
+
+        @Test
+        fun `onRepositoryChanged - should prefer rebasing over awaiting push`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.ancestors.add("main-tip" to "rebased")
+            fixture.rebasing = true
+
+            // WHEN
+            fixture.observeTips(rebasedTips())
+
+            // THEN
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.Rebasing
+        }
+
+        @Test
+        fun `onBannerChanged - should reset the rebase progress when the branches change`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.ancestors.add("main-tip" to "rebased")
+            fixture.observeTips(rebasedTips())
+
+            // WHEN
+            fixture.ancestors.clear()
+            fixture.changeBanner(fixture.banner.copy(destinationBranch = "develop"))
+
+            // THEN
+            awaitRebaseProgress(fixture = fixture, expected = RebaseProgress.None)
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.None
+        }
+
+        @Test
+        fun `onRepositoryChanged - should run git once for repeated events with the same tips`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.ancestors.add("main-tip" to "same")
+            val sameTips = tips(
+                sourceRemote = "same",
+                destinationRemote = "main-tip",
+                headRevision = "same"
             )
 
             // WHEN
-            val results = combinations.map { (air, red, rebase) ->
-                rebaseLinkModeOf(isAirAvailable = air, isRedBarVisible = red, isRebaseInProgress = rebase)
+            fixture.observeTips(sameTips)
+            fixture.observeTips(sameTips)
+
+            // THEN
+            assertSoftly {
+                fixture.ancestorCalls.get() shouldBe 1
+                fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.None
+            }
+        }
+
+        @Test
+        fun `refreshAncestry - should report awaiting push that existed before the bar started`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.ancestors.add("main-tip" to "rebased")
+            fixture.currentTips = rebasedTips()
+
+            // WHEN
+            fixture.viewModel.refreshAncestry(fixture.repository)
+
+            // THEN
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.AwaitingPush
+        }
+    }
+
+    @Nested
+    inner class RebaseLinkVisibility {
+        @Test
+        fun `rebaseLinkModeOf - should map every combination of the inputs`() {
+            // GIVEN every combination of Air availability, red bar visibility and rebase progress
+            val combinations = buildList {
+                for (air in listOf(true, false)) {
+                    for (red in listOf(false, true)) {
+                        for (progress in RebaseProgress.entries) {
+                            add(Triple(air, red, progress))
+                        }
+                    }
+                }
+            }
+
+            // WHEN
+            val results = combinations.map { (air, red, progress) ->
+                rebaseLinkModeOf(
+                    isAirAvailable = air,
+                    isRedBarVisible = red,
+                    rebaseProgress = progress
+                )
             }
 
             // THEN
             results shouldBe listOf(
                 RebaseLinkMode.Link,
                 RebaseLinkMode.InProgress,
+                RebaseLinkMode.AwaitingPush,
+                RebaseLinkMode.AwaitingBitbucket,
                 RebaseLinkMode.Hidden,
+                RebaseLinkMode.InProgress,
+                RebaseLinkMode.AwaitingPush,
+                RebaseLinkMode.AwaitingBitbucket,
                 RebaseLinkMode.Hidden,
+                RebaseLinkMode.InProgress,
+                RebaseLinkMode.AwaitingPush,
+                RebaseLinkMode.AwaitingBitbucket,
                 RebaseLinkMode.Hidden,
-                RebaseLinkMode.Hidden,
-                RebaseLinkMode.Hidden,
-                RebaseLinkMode.Hidden
+                RebaseLinkMode.InProgress,
+                RebaseLinkMode.AwaitingPush,
+                RebaseLinkMode.AwaitingBitbucket
             )
         }
     }
 
     private companion object {
         val DEBOUNCE = 100.milliseconds
+        val AWAITING_TIMEOUT = 200.milliseconds
         const val SETTLE_MILLIS = 400L
         const val POLL_MILLIS = 10L
         const val RETRY_SETTLE_MILLIS = 800L

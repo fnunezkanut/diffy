@@ -43,8 +43,9 @@ private val LINK_ICON_GAP = 4.dp
  *
  * @param state what the bar shows, or null when the pull request is not behind.
  * @param isPullRequestOpen whether the pull request is proven open.
- * @param rebaseLinkMode what the end of the bar shows: the rebase link, the "Rebase currently in progress" text while a
- *   rebase runs, or nothing when the Air plugin is missing or the red bar is visible.
+ * @param rebaseLinkMode what the end of the bar shows: the rebase link, the "Rebase currently in progress" text while
+ *   a rebase runs, while the rebased branch is not pushed, or while Bitbucket counts the pushed commits again, or
+ *   nothing when the Air plugin is missing or the red bar is visible. The text is shown for a known rebase even then.
  * @param onRebaseWithAi puts the rebase prompt into a new Air chat.
  * @param modifier the modifier of the bar.
  */
@@ -90,7 +91,21 @@ internal fun WorktreeBehindDestinationBar(
                 }
                 when (rebaseLinkMode) {
                     RebaseLinkMode.Link -> RebaseWithAiLink(onClick = onRebaseWithAi)
-                    RebaseLinkMode.InProgress -> RebaseInProgressText()
+                    RebaseLinkMode.InProgress -> RebaseInProgressText(
+                        tooltip = DiffyBundle.message("worktree.behindDestinationBar.rebaseInProgress.tooltip")
+                    )
+                    RebaseLinkMode.AwaitingPush -> RebaseInProgressText(
+                        tooltip = DiffyBundle.message(
+                            "worktree.behindDestinationBar.awaitingPush.tooltip",
+                            state.destinationBranch
+                        )
+                    )
+                    RebaseLinkMode.AwaitingBitbucket -> RebaseInProgressText(
+                        tooltip = DiffyBundle.message(
+                            "worktree.behindDestinationBar.awaitingBitbucket.tooltip",
+                            state.destinationBranch
+                        )
+                    )
                     RebaseLinkMode.Hidden -> Unit
                 }
             }
@@ -116,10 +131,13 @@ private fun RebaseWithAiLink(onClick: () -> Unit) {
     }
 }
 
-/** Replaces the link while a rebase runs. It is not clickable and has no icon, so it cannot be mistaken for the link. */
+/**
+ * Replaces the link while a rebase runs, while the rebased branch is not pushed, or while Bitbucket counts the pushed
+ * commits again. It is not clickable and has no icon, so it cannot be mistaken for the link.
+ */
 @Composable
-private fun RebaseInProgressText() {
-    DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("worktree.behindDestinationBar.rebaseInProgress.tooltip")) }) {
+private fun RebaseInProgressText(tooltip: String) {
+    DiffyTooltip(tooltip = { Text(text = tooltip) }) {
         Text(
             text = DiffyBundle.message("worktree.behindDestinationBar.rebaseInProgress"),
             color = JewelTheme.globalColors.text.info,

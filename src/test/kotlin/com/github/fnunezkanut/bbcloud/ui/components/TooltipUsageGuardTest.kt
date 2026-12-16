@@ -8,12 +8,15 @@ import org.junit.jupiter.api.Test
 import java.io.File
 
 /**
- * Guards that every production tooltip goes through [DiffyTooltip], so no tooltip can be placed on top of the mouse
- * pointer. Direct Jewel tooltip APIs and Jewel buttons with built-in tooltips bypass the wrapper.
+ * Guards that every production tooltip goes through [DiffyTooltip] and its [DiffyTooltipArea], so no tooltip can be
+ * placed on top of the mouse pointer or the hovered control. Direct Jewel tooltip APIs, direct popup renderer use,
+ * and Jewel buttons with built-in tooltips bypass the wrapper.
  */
 @Tag("unit")
 class TooltipUsageGuardTest {
     private val jewelTooltipImport = "org.jetbrains.jewel.ui.component.Tooltip"
+
+    private val popupRendererImport = "org.jetbrains.jewel.ui.component.LocalPopupRenderer"
 
     private val placementImports = setOf(
         "androidx.compose.foundation.TooltipArea",
@@ -29,16 +32,31 @@ class TooltipUsageGuardTest {
     )
 
     @Test
-    fun `src main - only DiffyTooltip imports the Jewel Tooltip`() {
+    fun `src main - no file imports the Jewel Tooltip`() {
         // GIVEN the production sources
         val sources = productionSources()
 
         // WHEN their imports are checked
         val offenders = sources.filter { file ->
-            file.name != "DiffyTooltip.kt" && importedNames(text = file.readText()).contains(jewelTooltipImport)
+            importedNames(text = file.readText()).contains(jewelTooltipImport)
         }
 
-        // THEN no other file bypasses the wrapper
+        // THEN the tooltip wrapper is the only implementation
+        offenders.shouldBeEmpty()
+    }
+
+    @Test
+    fun `src main - only DiffyTooltipArea uses LocalPopupRenderer`() {
+        // GIVEN the production sources
+        val sources = productionSources()
+
+        // WHEN their imports are checked
+        val offenders = sources.filter { file ->
+            file.name != "DiffyTooltipArea.kt" &&
+                importedNames(text = file.readText()).contains(popupRendererImport)
+        }
+
+        // THEN tooltip popup rendering stays in one place
         offenders.shouldBeEmpty()
     }
 
@@ -53,7 +71,7 @@ class TooltipUsageGuardTest {
             val imports = importedNames(text = text)
             val directPlacement = file.name != "PointerSafeTooltipPlacement.kt" &&
                 imports.any { imported -> imported in placementImports }
-            val customPlacement = file.name != "DiffyTooltip.kt" && text.contains("tooltipPlacement =")
+            val customPlacement = text.contains("tooltipPlacement =")
             directPlacement || customPlacement
         }
 

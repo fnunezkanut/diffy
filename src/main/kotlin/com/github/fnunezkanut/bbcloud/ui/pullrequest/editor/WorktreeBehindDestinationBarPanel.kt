@@ -84,7 +84,7 @@ internal class WorktreeBehindDestinationBarPanel private constructor(private val
                 val content = compose(config = { panel = this }) {
                     val state by barViewModel.state.collectAsState()
                     val redBarState by redBarViewModel.state.collectAsState()
-                    val isRebaseInProgress by barViewModel.isRebaseInProgress.collectAsState()
+                    val rebaseProgress by barViewModel.rebaseProgress.collectAsState()
                     val bannerState by bannerViewModel.state
                     val isAirAvailable = remember { AirChatBridge.isAvailable() }
                     WorktreeBehindDestinationBar(
@@ -93,7 +93,7 @@ internal class WorktreeBehindDestinationBarPanel private constructor(private val
                         rebaseLinkMode = rebaseLinkModeOf(
                             isAirAvailable = isAirAvailable,
                             isRedBarVisible = redBarState != null && bannerState.isWorktree,
-                            isRebaseInProgress = isRebaseInProgress
+                            rebaseProgress = rebaseProgress
                         ),
                         onRebaseWithAi = { barViewModel.rebaseWithAi() }
                     )

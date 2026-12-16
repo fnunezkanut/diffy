@@ -19,7 +19,10 @@ class PointerSafeTooltipPlacementTest {
         gapAbovePx = 4,
         horizontalOffsetPx = 4,
         pointerWidthPx = 16,
-        windowMarginPx = 4
+        windowMarginPx = 4,
+        anchorGapPx = 4,
+        maxAnchorShiftVerticalPx = 48,
+        maxAnchorShiftHorizontalPx = 240
     )
 
     @Nested
@@ -34,6 +37,7 @@ class PointerSafeTooltipPlacementTest {
             // WHEN
             val result = position(
                 pointer = pointer,
+                anchor = anchorAround(pointer = pointer),
                 windowSize = windowSize,
                 popupSize = popupSize
             )
@@ -61,6 +65,7 @@ class PointerSafeTooltipPlacementTest {
             // WHEN
             val result = position(
                 pointer = pointer,
+                anchor = anchorAround(pointer = pointer),
                 windowSize = windowSize,
                 popupSize = popupSize
             )
@@ -87,6 +92,7 @@ class PointerSafeTooltipPlacementTest {
             // WHEN
             val result = position(
                 pointer = pointer,
+                anchor = anchorAround(pointer = pointer),
                 windowSize = windowSize,
                 popupSize = popupSize
             )
@@ -115,6 +121,7 @@ class PointerSafeTooltipPlacementTest {
             // WHEN
             val result = position(
                 pointer = pointer,
+                anchor = anchorAround(pointer = pointer),
                 windowSize = windowSize,
                 popupSize = popupSize
             )
@@ -140,6 +147,7 @@ class PointerSafeTooltipPlacementTest {
             // WHEN
             val result = position(
                 pointer = pointer,
+                anchor = anchorAround(pointer = pointer),
                 windowSize = windowSize,
                 popupSize = popupSize
             )
@@ -157,6 +165,189 @@ class PointerSafeTooltipPlacementTest {
     }
 
     @Nested
+    inner class AnchorAvoidance {
+        @Test
+        fun `position - should place below the anchor when the pointer is near the anchor top`() {
+            // GIVEN
+            val anchor = IntRect(
+                left = 900,
+                top = 100,
+                right = 1100,
+                bottom = 130
+            )
+            val pointer = IntOffset(x = 1000, y = 102)
+            val windowSize = IntSize(width = 1200, height = 800)
+            val popupSize = IntSize(width = 300, height = 30)
+
+            // WHEN
+            val result = position(
+                pointer = pointer,
+                anchor = anchor,
+                windowSize = windowSize,
+                popupSize = popupSize
+            )
+
+            // THEN
+            assertSoftly {
+                result.y shouldBe 134
+                tooltipRect(
+                    position = result,
+                    popupSize = popupSize
+                ).overlaps(anchor) shouldBe false
+            }
+        }
+
+        @Test
+        fun `position - should fall back to pointer-only below when the anchor is taller than the shift limit`() {
+            // GIVEN
+            val anchor = IntRect(
+                left = 0,
+                top = 0,
+                right = 1200,
+                bottom = 400
+            )
+            val pointer = IntOffset(x = 500, y = 100)
+            val windowSize = IntSize(width = 1200, height = 800)
+            val popupSize = IntSize(width = 300, height = 30)
+
+            // WHEN
+            val result = position(
+                pointer = pointer,
+                anchor = anchor,
+                windowSize = windowSize,
+                popupSize = popupSize
+            )
+
+            // THEN
+            result.y shouldBe 124
+        }
+
+        @Test
+        fun `position - should place left of the anchor in a one-line window when the pointer is inside a wide link`() {
+            // GIVEN
+            val anchor = IntRect(
+                left = 960,
+                top = 6,
+                right = 1147,
+                bottom = 24
+            )
+            val pointer = IntOffset(x = 1050, y = 15)
+            val windowSize = IntSize(width = 1150, height = 30)
+            val popupSize = IntSize(width = 500, height = 24)
+
+            // WHEN
+            val result = position(
+                pointer = pointer,
+                anchor = anchor,
+                windowSize = windowSize,
+                popupSize = popupSize
+            )
+
+            // THEN
+            assertSoftly {
+                result.x shouldBe 456
+                val tooltip = tooltipRect(
+                    position = result,
+                    popupSize = popupSize
+                )
+                tooltip.overlaps(anchor) shouldBe false
+                tooltip.overlaps(pointerGlyph(pointer = pointer)) shouldBe false
+            }
+        }
+
+        @Test
+        fun `position - should place right of the anchor when the left side has no room`() {
+            // GIVEN
+            val anchor = IntRect(
+                left = 3,
+                top = 6,
+                right = 190,
+                bottom = 24
+            )
+            val pointer = IntOffset(x = 100, y = 15)
+            val windowSize = IntSize(width = 1150, height = 30)
+            val popupSize = IntSize(width = 500, height = 24)
+
+            // WHEN
+            val result = position(
+                pointer = pointer,
+                anchor = anchor,
+                windowSize = windowSize,
+                popupSize = popupSize
+            )
+
+            // THEN
+            assertSoftly {
+                result.x shouldBe 194
+                val tooltip = tooltipRect(
+                    position = result,
+                    popupSize = popupSize
+                )
+                tooltip.overlaps(anchor) shouldBe false
+                tooltip.overlaps(pointerGlyph(pointer = pointer)) shouldBe false
+            }
+        }
+
+        @Test
+        fun `position - should fall back to pointer-only side placement when no anchor-avoiding position fits`() {
+            // GIVEN
+            val anchor = IntRect(
+                left = 960,
+                top = 6,
+                right = 1147,
+                bottom = 24
+            )
+            val pointer = IntOffset(x = 1050, y = 15)
+            val windowSize = IntSize(width = 1150, height = 30)
+            val popupSize = IntSize(width = 1030, height = 24)
+
+            // WHEN
+            val result = position(
+                pointer = pointer,
+                anchor = anchor,
+                windowSize = windowSize,
+                popupSize = popupSize
+            )
+
+            // THEN
+            result.x shouldBe 16
+        }
+
+        @Test
+        fun `position - should place below a one-line bar when the window is the screen`() {
+            // GIVEN
+            val anchor = IntRect(
+                left = 1060,
+                top = 306,
+                right = 1247,
+                bottom = 324
+            )
+            val pointer = IntOffset(x = 1150, y = 315)
+            val windowSize = IntSize(width = 2560, height = 1440)
+            val popupSize = IntSize(width = 500, height = 24)
+
+            // WHEN
+            val result = position(
+                pointer = pointer,
+                anchor = anchor,
+                windowSize = windowSize,
+                popupSize = popupSize
+            )
+
+            // THEN
+            assertSoftly {
+                result.y shouldBeGreaterThan anchor.bottom
+                val tooltip = tooltipRect(
+                    position = result,
+                    popupSize = popupSize
+                )
+                tooltip.overlaps(anchor) shouldBe false
+                tooltip.overlaps(pointerGlyph(pointer = pointer)) shouldBe false
+            }
+        }
+    }
+
+    @Nested
     inner class LastResort {
         @Test
         fun `position - should clamp a popup larger than the window`() {
@@ -168,6 +359,7 @@ class PointerSafeTooltipPlacementTest {
             // WHEN
             val result = position(
                 pointer = pointer,
+                anchor = anchorAround(pointer = pointer),
                 windowSize = windowSize,
                 popupSize = popupSize
             )
@@ -206,6 +398,7 @@ class PointerSafeTooltipPlacementTest {
                         // WHEN
                         val result = position(
                             pointer = pointer,
+                            anchor = anchorAround(pointer = pointer),
                             windowSize = windowSize,
                             popupSize = popupSize
                         )
@@ -237,6 +430,12 @@ class PointerSafeTooltipPlacementTest {
         val popupSize = IntSize(width = 200, height = 32)
         val expected = position(
             pointer = IntOffset(x = 60, y = 65),
+            anchor = IntRect(
+                left = 50,
+                top = 60,
+                right = 60,
+                bottom = 70
+            ),
             windowSize = windowSize,
             popupSize = popupSize
         )
@@ -258,12 +457,22 @@ class PointerSafeTooltipPlacementTest {
         result shouldBe expected
     }
 
-    private fun position(pointer: IntOffset, windowSize: IntSize, popupSize: IntSize): IntOffset {
+    private fun position(pointer: IntOffset, anchor: IntRect, windowSize: IntSize, popupSize: IntSize): IntOffset {
         return pointerSafeTooltipPosition(
             pointer = pointer,
+            anchor = anchor,
             windowSize = windowSize,
             popupSize = popupSize,
             metrics = metrics
+        )
+    }
+
+    private fun anchorAround(pointer: IntOffset): IntRect {
+        return IntRect(
+            left = pointer.x,
+            top = pointer.y,
+            right = pointer.x + 2,
+            bottom = pointer.y + 2
         )
     }
 

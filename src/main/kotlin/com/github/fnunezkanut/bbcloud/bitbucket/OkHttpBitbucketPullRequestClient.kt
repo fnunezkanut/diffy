@@ -9,9 +9,17 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
 class OkHttpBitbucketPullRequestClient(private val httpClient: OkHttpClient = sharedHttpClient) : BitbucketPullRequestClient {
+    // Bitbucket can take longer than the shared read timeout to create a pull request (it computes the diff and adds
+    // the default reviewers before answering), so the create call alone waits longer. The derived client shares the
+    // connection pool and the authenticator of [httpClient].
+    private val createHttpClient: OkHttpClient = httpClient.newBuilder()
+        .readTimeout(CREATE_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
+
     override suspend fun listRecentPullRequests(workspace: String, repoSlug: String, apiToken: String): PullRequestListResult {
         return withContext(Dispatchers.IO) {
             val url = BitbucketPullRequestResponseParser.buildListPullRequestsUrl(
@@ -272,12 +280,12 @@ class OkHttpBitbucketPullRequestClient(private val httpClient: OkHttpClient = sh
         }
     }
 
-    override suspend fun listEffectiveDefaultReviewerUuids(workspace: String, repoSlug: String, apiToken: String): Set<String>? {
+    override suspend fun listEffectiveDefaultReviewers(workspace: String, repoSlug: String, apiToken: String): List<ReviewerCandidate>? {
         return withContext(Dispatchers.IO) {
             val url = BitbucketPullRequestResponseParser.buildEffectiveDefaultReviewersUrl(workspace = workspace, repoSlug = repoSlug)
             val body = fetchBody(url = url, apiToken = apiToken) ?: return@withContext null
-            parseOrNull(url = url) { BitbucketPullRequestResponseParser.parseDefaultReviewerUuids(body) }?.also { uuids ->
-                LOG.debug("Parsed ${uuids.size} effective default reviewers for $workspace/$repoSlug")
+            parseOrNull(url = url) { BitbucketPullRequestResponseParser.parseDefaultReviewers(body) }?.also { reviewers ->
+                LOG.debug("Parsed ${reviewers.size} effective default reviewers for $workspace/$repoSlug")
             }
         }
     }
@@ -459,7 +467,7 @@ class OkHttpBitbucketPullRequestClient(private val httpClient: OkHttpClient = sh
         LOG.debug(description)
         val startNanos = System.nanoTime()
         return try {
-            httpClient.newCall(request).execute().use { response ->
+            createHttpClient.newCall(request).execute().use { response ->
                 LOG.debug("$description -> ${response.code} in ${elapsedMillis(startNanos = startNanos)} ms")
                 val responseBody = response.body.string()
                 if (response.isSuccessful) {
@@ -480,6 +488,9 @@ class OkHttpBitbucketPullRequestClient(private val httpClient: OkHttpClient = sh
                     CreatePullRequestResult.Failed(message = message)
                 }
             }
+        } catch (exception: SocketTimeoutException) {
+            LOG.debug("$description timed out after ${elapsedMillis(startNanos = startNanos)} ms", exception)
+            CreatePullRequestResult.Failed(cause = exception, isTimeout = true)
         } catch (exception: Exception) {
             LOG.debug("$description failed after ${elapsedMillis(startNanos = startNanos)} ms", exception)
             CreatePullRequestResult.Failed(cause = exception)
@@ -900,6 +911,9 @@ class OkHttpBitbucketPullRequestClient(private val httpClient: OkHttpClient = sh
         private const val EMPTY_JSON_BODY = "{}"
 
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
+
+        /** The read timeout of the create pull request call, longer than the shared client's 30 seconds. */
+        internal const val CREATE_READ_TIMEOUT_SECONDS = 60L
 
         private val sharedHttpClient: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

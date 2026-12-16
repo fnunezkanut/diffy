@@ -170,8 +170,15 @@ object BitbucketPullRequestResponseParser {
     }
 
     fun buildEffectiveDefaultReviewersUrl(workspace: String, repoSlug: String): String {
-        return "$BITBUCKET_API_BASE/repositories/$workspace/$repoSlug/effective-default-reviewers" +
-            "?pagelen=$COUNT_PAGE_LEN&fields=next,values.user.uuid"
+        return "$BITBUCKET_API_BASE/repositories/$workspace/$repoSlug/effective-default-reviewers".toHttpUrl()
+            .newBuilder()
+            .addQueryParameter(name = "pagelen", value = COUNT_PAGE_LEN.toString())
+            .addQueryParameter(
+                name = "fields",
+                value = "next,values.user.uuid,values.user.account_id,values.user.display_name,values.user.nickname,values.user.links.avatar.href"
+            )
+            .build()
+            .toString()
     }
 
     fun buildTasksUrl(workspace: String, repoSlug: String, pullRequestId: Long): String {
@@ -505,9 +512,9 @@ object BitbucketPullRequestResponseParser {
         )
     }
 
-    fun parseDefaultReviewerUuids(responseBody: String): Set<String> {
+    fun parseDefaultReviewers(responseBody: String): List<ReviewerCandidate> {
         val page = json.decodeFromString(PaginatedMemberships.serializer(), responseBody)
-        return page.values.mapNotNull { entry -> entry.user?.uuid?.takeIf { it.isNotBlank() } }.toSet()
+        return page.values.mapNotNull { entry -> entry.user?.toCandidate() }.distinctBy { candidate -> candidate.uuid }
     }
 
     fun parseBuildStatusesPage(responseBody: String): BuildStatusPage {

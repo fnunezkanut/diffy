@@ -470,8 +470,8 @@ class DiffyOpenPullRequestService(
         LOG.debug("Loading reviewer candidates for ${target.workspace}/${target.repoSlug}")
         return coroutineScope {
             val members = async { workspaceMembers(workspace = target.workspace, apiToken = target.apiToken) }
-            val defaultReviewerUuids = async {
-                pullRequestClient.listEffectiveDefaultReviewerUuids(
+            val defaultReviewers = async {
+                pullRequestClient.listEffectiveDefaultReviewers(
                     workspace = target.workspace,
                     repoSlug = target.repoSlug,
                     apiToken = target.apiToken
@@ -480,9 +480,37 @@ class DiffyOpenPullRequestService(
             val loadedMembers = members.await() ?: return@coroutineScope null
             ReviewerCandidates(
                 members = loadedMembers.members,
-                defaultReviewerUuids = defaultReviewerUuids.await().orEmpty(),
+                defaultReviewerUuids = defaultReviewers.await().orEmpty().map { reviewer -> reviewer.uuid }.toSet(),
                 isTruncated = loadedMembers.isTruncated
             )
+        }
+    }
+
+    /**
+     * Loads the effective default reviewers of the repository with their names and avatars, without the workspace
+     * member list; null when they could not be loaded.
+     */
+    suspend fun defaultReviewers(projectBasePath: String?, organizationUrl: String): List<ReviewerCandidate>? {
+        val target = resolveTarget(
+            operation = "load default reviewers",
+            projectBasePath = projectBasePath,
+            organizationUrl = organizationUrl
+        ) ?: return null
+
+        LOG.debug("Loading default reviewers for ${target.workspace}/${target.repoSlug}")
+        return try {
+            val reviewers = pullRequestClient.listEffectiveDefaultReviewers(
+                workspace = target.workspace,
+                repoSlug = target.repoSlug,
+                apiToken = target.apiToken
+            )
+            LOG.debug("Loaded ${reviewers?.size ?: 0} default reviewers for ${target.workspace}/${target.repoSlug}")
+            reviewers
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            LOG.debug("Could not load default reviewers for ${target.workspace}/${target.repoSlug}", exception)
+            null
         }
     }
 
@@ -562,7 +590,10 @@ class DiffyOpenPullRequestService(
         )
     }
 
-    /** Creates a pull request; a null target fails the create. */
+    /**
+     * Creates a pull request; a null target fails the create. When Bitbucket does not answer in time it may still have
+     * created the pull request, so an open pull request for the same branches is looked up and returned as created.
+     */
     suspend fun createPullRequest(projectBasePath: String?, organizationUrl: String, request: NewPullRequest): CreatePullRequestResult {
         val target = resolveTarget(
             operation = "create a pull request",
@@ -571,12 +602,17 @@ class DiffyOpenPullRequestService(
         ) ?: return CreatePullRequestResult.Failed()
 
         LOG.debug("Creating a pull request for ${target.workspace}/${target.repoSlug} (draft=${request.isDraft})")
-        val result = pullRequestClient.createPullRequest(
+        val created = pullRequestClient.createPullRequest(
             workspace = target.workspace,
             repoSlug = target.repoSlug,
             request = request,
             apiToken = target.apiToken
         )
+        val result = if (created is CreatePullRequestResult.Failed && created.isTimeout) {
+            recoverTimedOutCreate(target = target, request = request, timeout = created)
+        } else {
+            created
+        }
         if (result is CreatePullRequestResult.Created) {
             // Show the new pull request on the next automatic load instead of after the listing's freshness window.
             pullRequestCache.upsert(workspace = target.workspace, repoSlug = target.repoSlug, summary = result.summary)
@@ -586,6 +622,40 @@ class DiffyOpenPullRequestService(
             pullRequestCache.invalidateListing(listingId = PullRequestListingIds.workspaceAuthored(workspace = target.workspace))
         }
         return result
+    }
+
+    /**
+     * Returns the open pull request for the branches of [request] as created when Bitbucket has one, otherwise
+     * [timeout]. The form checks for an open pull request right before it creates one, so one found now is the one the
+     * timed-out request created.
+     */
+    private suspend fun recoverTimedOutCreate(
+        target: RepositoryTarget,
+        request: NewPullRequest,
+        timeout: CreatePullRequestResult.Failed
+    ): CreatePullRequestResult {
+        LOG.debug("Creating a pull request in ${target.workspace}/${target.repoSlug} timed out; looking for the pull request on Bitbucket")
+        val lookup = pullRequestClient.findOpenPullRequest(
+            workspace = target.workspace,
+            repoSlug = target.repoSlug,
+            sourceBranch = request.sourceBranch,
+            destinationBranch = request.destinationBranch,
+            apiToken = target.apiToken
+        )
+        return when (lookup) {
+            is ExistingPullRequestLookupResult.Found -> {
+                LOG.info("The timed-out create made pull request #${lookup.summary.id} in ${target.workspace}/${target.repoSlug}")
+                CreatePullRequestResult.Created(summary = lookup.summary)
+            }
+            ExistingPullRequestLookupResult.None -> {
+                LOG.debug("No pull request was found after the timed-out create in ${target.workspace}/${target.repoSlug}")
+                timeout
+            }
+            is ExistingPullRequestLookupResult.Failed -> {
+                LOG.debug("Could not look for the pull request after the timed-out create in ${target.workspace}/${target.repoSlug}", lookup.cause)
+                timeout
+            }
+        }
     }
 
     /**

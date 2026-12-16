@@ -57,21 +57,36 @@ enum class RebaseLinkMode {
     /** The clickable "Rebase onto latest with AI" link. */
     Link,
 
-    /** The plain text "Rebase currently in progress", so the user does not start a second rebase. */
-    InProgress
+    /** The plain text "Rebase currently in progress" while git reports that a rebase is running. */
+    InProgress,
+
+    /**
+     * The plain text "Rebase currently in progress": the work tree branch has the latest destination commits but is
+     * not pushed yet.
+     */
+    AwaitingPush,
+
+    /**
+     * The plain text "Rebase currently in progress": the branch was pushed and Bitbucket has not counted the commits
+     * again yet.
+     */
+    AwaitingBitbucket
 }
 
 /**
- * What takes the place of the "Rebase onto latest with AI" link. Nothing is shown unless the Air plugin is available and
- * the red "local branches are behind Bitbucket" bar is not visible, because a force push would then discard commits the
- * local branch lacks. When that holds, a rebase that is running in the work tree replaces the link with a text.
+ * What takes the place of the "Rebase onto latest with AI" link.
+ *
+ * A known [RebaseProgress] replaces the link with a non-clickable text, even when the red "local branches are behind
+ * Bitbucket" bar is visible or the Air plugin is missing: the text only informs, so the force push that the link could
+ * cause is not offered. Otherwise the link is shown only when Air is available and the red bar is hidden, because a
+ * force push would then discard commits the local branch lacks.
  */
-internal fun rebaseLinkModeOf(isAirAvailable: Boolean, isRedBarVisible: Boolean, isRebaseInProgress: Boolean): RebaseLinkMode {
-    if (!isAirAvailable || isRedBarVisible) {
-        return RebaseLinkMode.Hidden
+internal fun rebaseLinkModeOf(isAirAvailable: Boolean, isRedBarVisible: Boolean, rebaseProgress: RebaseProgress): RebaseLinkMode {
+    return when {
+        rebaseProgress == RebaseProgress.Rebasing -> RebaseLinkMode.InProgress
+        rebaseProgress == RebaseProgress.AwaitingPush -> RebaseLinkMode.AwaitingPush
+        rebaseProgress == RebaseProgress.AwaitingBitbucket -> RebaseLinkMode.AwaitingBitbucket
+        !isAirAvailable || isRedBarVisible -> RebaseLinkMode.Hidden
+        else -> RebaseLinkMode.Link
     }
-    if (isRebaseInProgress) {
-        return RebaseLinkMode.InProgress
-    }
-    return RebaseLinkMode.Link
 }

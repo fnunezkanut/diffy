@@ -70,6 +70,7 @@ fun worktreeDetachEnabled(ref: GitRefEntry, state: GitViewUiState): Boolean {
         !state.worktreeDetachInProgress &&
         !state.branchCheckoutInProgress &&
         !state.branchDeletionInProgress &&
+        !state.branchRenameInProgress &&
         !state.remoteBranchDeletionInProgress &&
         !state.pushInProgress &&
         !state.tagCreationInProgress &&

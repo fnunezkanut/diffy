@@ -117,6 +117,8 @@ data class GitViewUiState(
     val tagDeletionInProgress: Boolean = false,
     /** True while a branch is being created, so a second request is ignored. */
     val branchCreationInProgress: Boolean = false,
+    /** True while a local branch is being renamed, so a second request is ignored. */
+    val branchRenameInProgress: Boolean = false,
     /** True while a tag is being created (and optionally pushed), so a second request is ignored. */
     val tagCreationInProgress: Boolean = false,
     /** True while a local branch checkout is being confirmed or run, so a second request is ignored. */
@@ -255,8 +257,8 @@ fun pushAllowed(state: GitViewUiState): Boolean {
 
 /** False while a push or pull runs or when there is no remote or local branch to push. */
 fun pushAvailable(state: GitViewUiState): Boolean {
-    return !state.pushInProgress && !state.pullInProgress && state.remoteNames.isNotEmpty() &&
-        state.refs.any { ref -> ref.kind == GitRefKind.LOCAL }
+    return !state.pushInProgress && !state.pullInProgress && !state.branchRenameInProgress &&
+        state.remoteNames.isNotEmpty() && state.refs.any { ref -> ref.kind == GitRefKind.LOCAL }
 }
 
 /** False while a pull or push runs. An unclear target is still clickable because the IntelliJ Pull dialog is useful. */

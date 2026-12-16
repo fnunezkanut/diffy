@@ -30,6 +30,7 @@ import com.github.fnunezkanut.bbcloud.git.view.GraphEdgeLineStyle
 import com.github.fnunezkanut.bbcloud.git.view.GraphNodeKind
 import com.github.fnunezkanut.bbcloud.git.view.HistoryOrder
 import com.github.fnunezkanut.bbcloud.git.view.HistoryScope
+import com.github.fnunezkanut.bbcloud.git.view.RemoteRenameOutcome
 import com.github.fnunezkanut.bbcloud.git.view.WorktreeLocation
 import com.github.fnunezkanut.bbcloud.project.BranchWorktreeLayout.LeftoverAction
 import io.kotest.assertions.assertSoftly
@@ -44,6 +45,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -2851,6 +2853,554 @@ class GitViewViewModelTest {
                 dataSource.createBranchCalls.shouldBeEmpty()
                 branchCreationInProgress shouldBe false
                 infoMessage shouldBe "branch creation cancelled"
+            }
+        }
+    }
+
+    @Nested
+    inner class BranchRename {
+        private fun localRef(name: String = "feature-x", isHead: Boolean = false): GitRefEntry {
+            return GitRefEntry(
+                kind = GitRefKind.LOCAL,
+                fullName = "refs/heads/$name",
+                shortName = name,
+                remote = null,
+                targetHash = "c0",
+                isHead = isHead,
+                upstream = null,
+                ahead = 0,
+                behind = 0,
+                upstreamGone = false
+            )
+        }
+
+        private fun remoteRename(): RemoteBranchRename {
+            return RemoteBranchRename(remote = "origin", oldBranch = "feature-x", newBranch = "feature-y")
+        }
+
+        private fun request(newName: String = "feature-y", remoteRename: RemoteBranchRename? = null, wasHead: Boolean = false): BranchRenameRequest {
+            return BranchRenameRequest(
+                oldName = "feature-x",
+                newName = newName,
+                remoteRename = remoteRename,
+                wasHead = wasHead
+            )
+        }
+
+        private fun renameModel(
+            dataSource: FakeGitViewDataSource,
+            runInBackground: suspend (String, suspend () -> Unit) -> Unit = { _, block -> block() },
+            onWorkingTreeChanged: () -> Unit = {},
+            pullRequestSource: GitViewPullRequestSource = NoGitViewPullRequests,
+            coroutineScope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined)
+        ): GitViewViewModel {
+            return GitViewViewModel(
+                repository = repository,
+                dataSource = dataSource,
+                coroutineScope = coroutineScope,
+                runOnEdt = { block -> block() },
+                operationState = { GitOperationState.NONE },
+                jumpTargetNotLoadedMessage = { "not loaded" },
+                onWorkingTreeChanged = onWorkingTreeChanged,
+                runInBackground = runInBackground,
+                pullRequestSource = pullRequestSource
+            )
+        }
+
+        private fun loadedModel(
+            dataSource: FakeGitViewDataSource,
+            runInBackground: suspend (String, suspend () -> Unit) -> Unit = { _, block -> block() },
+            onWorkingTreeChanged: () -> Unit = {},
+            pullRequestSource: GitViewPullRequestSource = NoGitViewPullRequests,
+            coroutineScope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined)
+        ): GitViewViewModel {
+            val model = renameModel(
+                dataSource = dataSource,
+                runInBackground = runInBackground,
+                onWorkingTreeChanged = onWorkingTreeChanged,
+                pullRequestSource = pullRequestSource,
+                coroutineScope = coroutineScope
+            )
+            model.refresh()
+            return model
+        }
+
+        private fun remoteDataSource(result: RemoteRenameOutcome): FakeGitViewDataSource {
+            val dataSource = FakeGitViewDataSource(refs = listOf(localRef()))
+            dataSource.renameRemoteBranchResult = GitViewResult.Success(value = result)
+            return dataSource
+        }
+
+        private fun originTarget(): RemoteBranchTarget {
+            return RemoteBranchTarget(remote = "origin", branch = "feature-x")
+        }
+
+        private fun checkModel(source: FakeGitViewPullRequestSource, repository: GitViewRepository = this@GitViewViewModelTest.repository): GitViewViewModel {
+            return viewModel(
+                dataSource = FakeGitViewDataSource(),
+                pullRequestSource = source,
+                repository = repository
+            )
+        }
+
+        private fun pullRequestRefreshModesAfter(outcome: RemoteRenameOutcome): List<PullRequestCacheRefresh> {
+            val source = FakeGitViewPullRequestSource()
+            val model = loadedModel(dataSource = remoteDataSource(result = outcome), pullRequestSource = source)
+            model.toggleSidebarSection(section = SidebarSection.PULL_REQUESTS)
+            model.renameBranch(request = request(remoteRename = remoteRename()))
+            return source.listCalls.map { call -> call.refresh }
+        }
+
+        @Test
+        fun `renameBranch - should rename only the local branch, show info and reset progress`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(refs = listOf(localRef()))
+            val model = loadedModel(dataSource = dataSource)
+
+            // WHEN
+            model.renameBranch(request = request())
+
+            // THEN
+            assertSoftly(model.state.value) {
+                dataSource.renameBranchCalls shouldContainExactly listOf(
+                    RenameBranchCall(oldName = "feature-x", newName = "feature-y")
+                )
+                dataSource.renameRemoteBranchCalls.shouldBeEmpty()
+                infoMessage shouldBe "renamed feature-x to feature-y"
+                errorMessage.shouldBeNull()
+                branchRenameInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `renameBranch - should refresh the working tree when the renamed branch was HEAD`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(refs = listOf(localRef(isHead = true)))
+            var workingTreeRefreshes = 0
+            val model = loadedModel(
+                dataSource = dataSource,
+                onWorkingTreeChanged = { workingTreeRefreshes++ }
+            )
+
+            // WHEN
+            model.renameBranch(request = request(wasHead = true))
+
+            // THEN
+            workingTreeRefreshes shouldBe 1
+        }
+
+        @Test
+        fun `renameBranch - should not refresh the working tree when the renamed branch was not HEAD`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(refs = listOf(localRef()))
+            var workingTreeRefreshes = 0
+            val model = loadedModel(
+                dataSource = dataSource,
+                onWorkingTreeChanged = { workingTreeRefreshes++ }
+            )
+
+            // WHEN
+            model.renameBranch(request = request(wasHead = false))
+
+            // THEN
+            workingTreeRefreshes shouldBe 0
+        }
+
+        @Test
+        fun `renameBranch - should show the local error and not call the remote when the local rename fails`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(refs = listOf(localRef()))
+            dataSource.renameBranchResult = GitViewResult.Failure(message = "fatal: branch rename failed")
+            val model = loadedModel(dataSource = dataSource)
+
+            // WHEN
+            model.renameBranch(request = request(remoteRename = remoteRename()))
+
+            // THEN
+            assertSoftly(model.state.value) {
+                dataSource.renameBranchCalls shouldContainExactly listOf(
+                    RenameBranchCall(oldName = "feature-x", newName = "feature-y")
+                )
+                dataSource.renameRemoteBranchCalls.shouldBeEmpty()
+                infoMessage.shouldBeNull()
+                errorMessage shouldBe "fatal: branch rename failed"
+                branchRenameInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `renameBranch - should show the remote success info`() {
+            // GIVEN
+            val dataSource = remoteDataSource(result = RemoteRenameOutcome.Renamed)
+            val model = loadedModel(dataSource = dataSource)
+
+            // WHEN
+            model.renameBranch(request = request(remoteRename = remoteRename()))
+
+            // THEN
+            assertSoftly(model.state.value) {
+                dataSource.renameRemoteBranchCalls shouldContainExactly listOf(
+                    RenameRemoteBranchCall(
+                        remote = "origin",
+                        oldBranch = "feature-x",
+                        newBranch = "feature-y",
+                        localBranch = "feature-y"
+                    )
+                )
+                infoMessage shouldBe "renamed feature-x to feature-y and origin/feature-y"
+                errorMessage.shouldBeNull()
+                branchRenameInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `renameBranch - should keep the local info and show the reason when the remote was not copied`() {
+            // GIVEN
+            val dataSource = remoteDataSource(result = RemoteRenameOutcome.NotCopied(reason = "remote name exists"))
+            val model = loadedModel(dataSource = dataSource)
+
+            // WHEN
+            model.renameBranch(request = request(remoteRename = remoteRename()))
+
+            // THEN
+            assertSoftly(model.state.value) {
+                infoMessage shouldBe "renamed feature-x to feature-y"
+                errorMessage shouldBe "renamed the local branch to feature-y, but origin/feature-x was not renamed: remote name exists"
+                branchRenameInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `renameBranch - should keep the local info and show the reason when the old remote branch was kept`() {
+            // GIVEN
+            val dataSource = remoteDataSource(result = RemoteRenameOutcome.OldKept(reason = "branch moved"))
+            val model = loadedModel(dataSource = dataSource)
+
+            // WHEN
+            model.renameBranch(request = request(remoteRename = remoteRename()))
+
+            // THEN
+            assertSoftly(model.state.value) {
+                infoMessage shouldBe "renamed feature-x to feature-y"
+                errorMessage shouldBe "renamed the branch to feature-y and created origin/feature-y, " +
+                    "but origin/feature-x was kept: branch moved"
+                branchRenameInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `renameBranch - should show remote success and the upstream error when the upstream was not set`() {
+            // GIVEN
+            val dataSource = remoteDataSource(result = RemoteRenameOutcome.UpstreamNotSet(reason = "permission denied"))
+            val model = loadedModel(dataSource = dataSource)
+
+            // WHEN
+            model.renameBranch(request = request(remoteRename = remoteRename()))
+
+            // THEN
+            assertSoftly(model.state.value) {
+                infoMessage shouldBe "renamed feature-x to feature-y and origin/feature-y"
+                errorMessage shouldBe "renamed the branch to feature-y and on the remote, but it does not track " +
+                    "origin/feature-y yet: permission denied"
+                branchRenameInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `renameBranch - should keep the local info and show a remote data source failure`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(refs = listOf(localRef()))
+            dataSource.renameRemoteBranchResult = GitViewResult.Failure(message = "remote unavailable")
+            val model = loadedModel(dataSource = dataSource)
+
+            // WHEN
+            model.renameBranch(request = request(remoteRename = remoteRename()))
+
+            // THEN
+            assertSoftly(model.state.value) {
+                infoMessage shouldBe "renamed feature-x to feature-y"
+                errorMessage shouldBe "renamed the local branch to feature-y, but origin/feature-x was not renamed: remote unavailable"
+                branchRenameInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `renameBranch - should run through the background runner with the progress title`() {
+            // GIVEN
+            val titles = mutableListOf<String>()
+            val dataSource = FakeGitViewDataSource(refs = listOf(localRef()))
+            val model = loadedModel(
+                dataSource = dataSource,
+                runInBackground = { title, block ->
+                    titles += title
+                    block()
+                }
+            )
+
+            // WHEN
+            model.renameBranch(request = request())
+
+            // THEN
+            assertSoftly {
+                titles shouldContainExactly listOf("renaming feature-x")
+                dataSource.renameBranchCalls shouldHaveSize 1
+            }
+        }
+
+        @Test
+        fun `renameBranch - should ignore a second request while one runs`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(refs = listOf(localRef()))
+            val gate = CompletableDeferred<Unit>()
+            dataSource.renameBranchGate = gate
+            val model = loadedModel(dataSource = dataSource)
+
+            // WHEN
+            model.renameBranch(request = request(newName = "feature-y"))
+            model.renameBranch(request = request(newName = "feature-z"))
+            val runningWhileHeld = model.state.value.branchRenameInProgress
+            gate.complete(Unit)
+
+            // THEN
+            assertSoftly {
+                runningWhileHeld shouldBe true
+                dataSource.renameBranchCalls shouldContainExactly listOf(
+                    RenameBranchCall(oldName = "feature-x", newName = "feature-y")
+                )
+                model.state.value.branchRenameInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `renameBranch - should reset progress and show cancelled when cancelled before the local rename`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(refs = listOf(localRef()))
+            val model = loadedModel(
+                dataSource = dataSource,
+                runInBackground = { _, _ -> throw CancellationException("cancelled") }
+            )
+
+            // WHEN
+            model.renameBranch(request = request(remoteRename = remoteRename()))
+
+            // THEN
+            assertSoftly(model.state.value) {
+                dataSource.renameBranchCalls.shouldBeEmpty()
+                dataSource.renameRemoteBranchCalls.shouldBeEmpty()
+                infoMessage shouldBe "branch rename cancelled"
+                errorMessage.shouldBeNull()
+                branchRenameInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `renameBranch - should report the local rename when cancelled during the remote step`() {
+            // GIVEN
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            val dataSource = FakeGitViewDataSource(refs = listOf(localRef()))
+            dataSource.renameRemoteBranchGate = CompletableDeferred()
+            val model = loadedModel(dataSource = dataSource, coroutineScope = scope)
+
+            // WHEN
+            model.renameBranch(request = request(remoteRename = remoteRename()))
+            val runningWhileHeld = model.state.value.branchRenameInProgress
+            scope.cancel()
+
+            // THEN
+            assertSoftly {
+                runningWhileHeld shouldBe true
+                dataSource.renameBranchCalls shouldContainExactly listOf(
+                    RenameBranchCall(oldName = "feature-x", newName = "feature-y")
+                )
+                dataSource.renameRemoteBranchCalls.shouldBeEmpty()
+                model.state.value.infoMessage shouldBe "renamed feature-x to feature-y, remote rename cancelled"
+                model.state.value.errorMessage.shouldBeNull()
+                model.state.value.branchRenameInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `renameBranch - should do nothing during a rebase`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(refs = listOf(localRef()))
+            val model = loadedModel(dataSource = dataSource)
+            model.state.value = model.state.value.copy(operationState = GitOperationState.REBASING)
+
+            // WHEN
+            model.renameBranch(request = request(remoteRename = remoteRename()))
+
+            // THEN
+            assertSoftly {
+                dataSource.renameBranchCalls.shouldBeEmpty()
+                dataSource.renameRemoteBranchCalls.shouldBeEmpty()
+                model.state.value.branchRenameInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `renameBranch - should do nothing for a branch checked out in a pull request work tree`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(
+                refs = listOf(localRef()),
+                worktrees = listOf(worktree(path = "/nonexistent/repo--pr-839", branch = "feature-x"))
+            )
+            val model = loadedModel(dataSource = dataSource)
+
+            // WHEN
+            model.renameBranch(request = request(remoteRename = remoteRename()))
+
+            // THEN
+            assertSoftly {
+                dataSource.renameBranchCalls.shouldBeEmpty()
+                dataSource.renameRemoteBranchCalls.shouldBeEmpty()
+                model.state.value.branchRenameInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `renamePullRequestCheck - should be NotApplicable for a non-Bitbucket repository and a different remote`() {
+            // GIVEN
+            val source = FakeGitViewPullRequestSource()
+            val nonBitbucket = checkModel(
+                source = source,
+                repository = repository.copy(workspace = null, repoSlug = null, remoteName = null)
+            )
+            val bitbucket = checkModel(source = source)
+
+            // WHEN
+            val nonBitbucketResult = runBlocking {
+                nonBitbucket.renamePullRequestCheck(source = originTarget())
+            }
+            val otherRemoteResult = runBlocking {
+                bitbucket.renamePullRequestCheck(
+                    source = RemoteBranchTarget(remote = "upstream", branch = "feature-x")
+                )
+            }
+
+            // THEN
+            assertSoftly {
+                nonBitbucketResult shouldBe RenamePullRequestCheck.NotApplicable
+                otherRemoteResult shouldBe RenamePullRequestCheck.NotApplicable
+                source.sourceBranchListCalls.shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `renamePullRequestCheck - should be Unavailable when not configured, the list fails or the lookup throws`() {
+            // GIVEN
+            val notConfiguredSource = FakeGitViewPullRequestSource()
+            notConfiguredSource.sourceBranchListResult = GitViewPullRequestsResult.NotConfigured
+            val failedSource = FakeGitViewPullRequestSource()
+            failedSource.sourceBranchListResult = GitViewPullRequestsResult.Listed(
+                result = PullRequestListResult.Failed()
+            )
+            val throwingSource = FakeGitViewPullRequestSource()
+            throwingSource.sourceBranchListFailure = IllegalStateException("lookup failed")
+
+            // WHEN
+            val notConfigured = runBlocking {
+                checkModel(source = notConfiguredSource).renamePullRequestCheck(source = originTarget())
+            }
+            val failed = runBlocking {
+                checkModel(source = failedSource).renamePullRequestCheck(source = originTarget())
+            }
+            val thrown = runBlocking {
+                checkModel(source = throwingSource).renamePullRequestCheck(source = originTarget())
+            }
+
+            // THEN
+            assertSoftly {
+                notConfigured shouldBe RenamePullRequestCheck.Unavailable
+                failed shouldBe RenamePullRequestCheck.Unavailable
+                thrown shouldBe RenamePullRequestCheck.Unavailable
+            }
+        }
+
+        @Test
+        fun `renamePullRequestCheck - should be NoneOpen when the source has no open pull requests`() {
+            // GIVEN
+            val source = FakeGitViewPullRequestSource()
+            source.sourceBranchListResult = GitViewPullRequestsResult.Listed(
+                result = PullRequestListResult.Success(pullRequests = emptyList())
+            )
+            val model = checkModel(source = source)
+
+            // WHEN
+            val result = runBlocking {
+                model.renamePullRequestCheck(source = originTarget())
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe RenamePullRequestCheck.NoneOpen
+                source.sourceBranchListCalls shouldContainExactly listOf(
+                    FakeGitViewPullRequestSource.SourceBranchListCall(
+                        workspace = "acme",
+                        repoSlug = "repo",
+                        sourceBranch = "feature-x"
+                    )
+                )
+            }
+        }
+
+        @Test
+        fun `renamePullRequestCheck - should return only matching open pull requests newest first`() {
+            // GIVEN
+            val older = openSummary(id = 1).copy(
+                sourceBranch = "feature-x",
+                updatedOn = Instant.parse("2026-01-02T00:00:00Z")
+            )
+            val newer = openSummary(id = 2).copy(
+                sourceBranch = "feature-x",
+                updatedOn = Instant.parse("2026-01-04T00:00:00Z")
+            )
+            val otherBranch = openSummary(id = 3).copy(
+                sourceBranch = "other",
+                updatedOn = Instant.parse("2026-01-05T00:00:00Z")
+            )
+            val merged = openSummary(id = 4).copy(
+                sourceBranch = "feature-x",
+                state = PullRequestState.Merged,
+                updatedOn = Instant.parse("2026-01-06T00:00:00Z")
+            )
+            val source = FakeGitViewPullRequestSource()
+            source.sourceBranchListResult = GitViewPullRequestsResult.Listed(
+                result = PullRequestListResult.Success(
+                    pullRequests = listOf(otherBranch, older, merged, newer)
+                )
+            )
+            val model = checkModel(source = source)
+
+            // WHEN
+            val result = runBlocking {
+                model.renamePullRequestCheck(source = originTarget())
+            }
+
+            // THEN
+            val open = result.shouldBeInstanceOf<RenamePullRequestCheck.Open>()
+            open.pullRequests.map { pullRequest -> pullRequest.id } shouldContainExactly listOf(2L, 1L)
+        }
+
+        @Test
+        fun `renameBranch - should force reload a loaded Pull Requests section after remote changes`() {
+            // GIVEN
+            val expectedRefreshes = listOf(
+                PullRequestCacheRefresh.IfStale,
+                PullRequestCacheRefresh.Force
+            )
+
+            // WHEN
+            val renamed = pullRequestRefreshModesAfter(outcome = RemoteRenameOutcome.Renamed)
+            val oldKept = pullRequestRefreshModesAfter(outcome = RemoteRenameOutcome.OldKept(reason = "branch moved"))
+            val upstreamNotSet = pullRequestRefreshModesAfter(
+                outcome = RemoteRenameOutcome.UpstreamNotSet(reason = "permission denied")
+            )
+
+            // THEN
+            assertSoftly {
+                renamed shouldContainExactly expectedRefreshes
+                oldKept shouldContainExactly expectedRefreshes
+                upstreamNotSet shouldContainExactly expectedRefreshes
             }
         }
     }

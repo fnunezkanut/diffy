@@ -48,6 +48,7 @@ class GitViewScreenActions(
     val onRemoveRequested: (paths: List<String>, keptFiles: Int) -> Unit,
     val onShowCommitDiff: (String) -> Unit,
     val onDeleteBranchRequested: (GitRefEntry) -> Unit,
+    val onRenameBranchRequested: (GitRefEntry) -> Unit,
     val onNewBranchRequested: (GitRefEntry?) -> Unit,
     val onCreateTagRequested: (GitTagTarget) -> Unit,
     val onDeleteTagRequested: (GitRefEntry) -> Unit,
@@ -199,6 +200,7 @@ fun GitViewSidebarPane(viewModel: GitViewViewModel, actions: GitViewScreenAction
             GitViewSidebar(
                 viewModel = viewModel,
                 onDeleteBranch = actions.onDeleteBranchRequested,
+                onRenameBranch = actions.onRenameBranchRequested,
                 onBranchFromRef = actions.onNewBranchRequested,
                 onCreateTag = actions.onCreateTagRequested,
                 onDeleteTag = actions.onDeleteTagRequested,

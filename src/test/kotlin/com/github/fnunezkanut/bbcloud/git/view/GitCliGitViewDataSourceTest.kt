@@ -1868,6 +1868,423 @@ class GitCliGitViewDataSourceTest {
     }
 
     @Nested
+    inner class BranchRename {
+        private val oldBranch = "feature/old"
+        private val newBranch = "feature/new"
+        private val localBranch = "feature-local"
+        private val commitHash = "0123456789abcdef0123456789abcdef01234567"
+        private val trackingRef = "refs/remotes/origin/$oldBranch"
+
+        private fun failure(output: String): GitCommandResult {
+            return GitCommandResult(success = false, combinedOutput = output)
+        }
+
+        private fun success(output: String = "$ git"): GitCommandResult {
+            return GitCommandResult(success = true, combinedOutput = output)
+        }
+
+        private fun processRunner(
+            revParseOutput: GitProcessOutput = processOutput(
+                exitCode = 0,
+                stderr = "",
+                stdout = "$commitHash\n"
+            ),
+            onRead: ((List<String>) -> Unit)? = null
+        ): GitViewProcessRunner {
+            return GitViewProcessRunner { _, arguments ->
+                onRead?.invoke(arguments)
+                when (arguments.firstOrNull()) {
+                    "remote" -> processOutput(exitCode = 0, stderr = "")
+                    "rev-parse" -> revParseOutput
+                    else -> processOutput(exitCode = 0, stderr = "")
+                }
+            }
+        }
+
+        @Test
+        fun `renameBranchArguments - should rename with -m and never force`() {
+            // WHEN
+            val arguments = GitCliGitViewDataSource.renameBranchArguments(oldName = oldBranch, newName = newBranch)
+
+            // THEN
+            arguments shouldContainExactly listOf("-m", oldBranch, newBranch)
+        }
+
+        @Test
+        fun `remote rename argument builders - should return the verified argument lists`() {
+            // WHEN
+            val fetch = GitCliGitViewDataSource.fetchRemoteBranchArguments(remote = "origin", branch = oldBranch)
+            val trackingRef = GitCliGitViewDataSource.remoteTrackingRef(remote = "origin", branch = oldBranch)
+            val copy = GitCliGitViewDataSource.copyRemoteBranchArguments(
+                remote = "origin",
+                commitHash = commitHash,
+                newBranch = newBranch
+            )
+            val delete = GitCliGitViewDataSource.deleteRemoteBranchWithLeaseArguments(
+                remote = "origin",
+                branch = oldBranch,
+                commitHash = commitHash
+            )
+            val upstream = GitCliGitViewDataSource.setUpstreamToArguments(
+                remote = "origin",
+                remoteBranch = newBranch,
+                localBranch = localBranch
+            )
+
+            // THEN
+            assertSoftly {
+                fetch shouldContainExactly listOf("--no-tags", "origin", "refs/heads/$oldBranch")
+                trackingRef shouldBe "refs/remotes/origin/$oldBranch"
+                copy shouldContainExactly listOf(
+                    "--porcelain",
+                    "--force-with-lease=refs/heads/$newBranch:",
+                    "origin",
+                    "$commitHash:refs/heads/$newBranch"
+                )
+                delete shouldContainExactly listOf(
+                    "--porcelain",
+                    "--force-with-lease=refs/heads/$oldBranch:$commitHash",
+                    "origin",
+                    "--delete",
+                    "refs/heads/$oldBranch"
+                )
+                upstream shouldContainExactly listOf("--set-upstream-to=origin/$newBranch", localBranch)
+            }
+        }
+
+        @Test
+        fun `renameBranch - should run git branch -m`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(writeRunner = writeRunner).renameBranch(oldName = oldBranch, newName = newBranch)
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(value = Unit)
+                writeRunner.calls shouldContainExactly listOf(GitCommand.BRANCH to listOf("-m", oldBranch, newBranch))
+            }
+        }
+
+        @Test
+        fun `renameBranch - should fail without running git for invalid names`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+            val source = dataSource(writeRunner = writeRunner)
+
+            // WHEN
+            val invalidOldName = runBlocking { source.renameBranch(oldName = "--force", newName = newBranch) }
+            val invalidNewName = runBlocking { source.renameBranch(oldName = oldBranch, newName = "bad..name") }
+
+            // THEN
+            assertSoftly {
+                invalidOldName shouldBe GitViewResult.Failure(message = "Invalid branch name")
+                invalidNewName shouldBe GitViewResult.Failure(message = "Invalid branch name")
+                writeRunner.calls.shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `renameBranch - should report git's first error line`() {
+            // GIVEN
+            val output = "$ git branch -m $oldBranch $newBranch\n" +
+                "error: branch '$oldBranch' not found\n" +
+                "hint: use another name"
+            val writeRunner = RecordingWriteRunner(results = listOf(failure(output = output)))
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(writeRunner = writeRunner).renameBranch(oldName = oldBranch, newName = newBranch)
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Failure(message = "error: branch '$oldBranch' not found")
+                writeRunner.calls shouldContainExactly listOf(GitCommand.BRANCH to listOf("-m", oldBranch, newBranch))
+            }
+        }
+
+        @Test
+        fun `renameRemoteBranch - should fail without running git for invalid names`() {
+            // GIVEN
+            var processCalls = 0
+            val processRunner = GitViewProcessRunner { _, _ ->
+                processCalls++
+                processOutput(exitCode = 0, stderr = "")
+            }
+            val writeRunner = RecordingWriteRunner()
+            val source = dataSource(processRunner = processRunner, writeRunner = writeRunner)
+
+            // WHEN
+            val invalidRemote = runBlocking {
+                source.renameRemoteBranch(remote = "--mirror", oldBranch = oldBranch, newBranch = newBranch, localBranch = localBranch)
+            }
+            val invalidOldBranch = runBlocking {
+                source.renameRemoteBranch(remote = "origin", oldBranch = " ", newBranch = newBranch, localBranch = localBranch)
+            }
+            val invalidNewBranch = runBlocking {
+                source.renameRemoteBranch(remote = "origin", oldBranch = oldBranch, newBranch = "bad..name", localBranch = localBranch)
+            }
+            val invalidLocalBranch = runBlocking {
+                source.renameRemoteBranch(remote = "origin", oldBranch = oldBranch, newBranch = newBranch, localBranch = "-local")
+            }
+
+            // THEN
+            assertSoftly {
+                invalidRemote shouldBe GitViewResult.Failure(message = "Invalid remote branch name")
+                invalidOldBranch shouldBe GitViewResult.Failure(message = "Invalid remote branch name")
+                invalidNewBranch shouldBe GitViewResult.Failure(message = "Invalid remote branch name")
+                invalidLocalBranch shouldBe GitViewResult.Failure(message = "Invalid remote branch name")
+                processCalls shouldBe 0
+                writeRunner.calls.shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `renameRemoteBranch - should return NotCopied when the fetch fails`() {
+            // GIVEN
+            val output = "$ git fetch\nerror: fetch refused\nhint: try again"
+            val writeRunner = RecordingWriteRunner(results = listOf(failure(output = output)))
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = processRunner(), writeRunner = writeRunner).renameRemoteBranch(
+                    remote = "origin",
+                    oldBranch = oldBranch,
+                    newBranch = newBranch,
+                    localBranch = localBranch
+                )
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(
+                    value = RemoteRenameOutcome.NotCopied(reason = "error: fetch refused")
+                )
+                writeRunner.calls shouldContainExactly listOf(
+                    GitCommand.FETCH to listOf("--no-tags", "origin", "refs/heads/$oldBranch")
+                )
+            }
+        }
+
+        @Test
+        fun `renameRemoteBranch - should return NotCopied when rev-parse fails`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner(results = listOf(success()))
+            val processRunner = processRunner(
+                revParseOutput = processOutput(exitCode = 128, stderr = "fatal: bad revision\n")
+            )
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = processRunner, writeRunner = writeRunner).renameRemoteBranch(
+                    remote = "origin",
+                    oldBranch = oldBranch,
+                    newBranch = newBranch,
+                    localBranch = localBranch
+                )
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(
+                    value = RemoteRenameOutcome.NotCopied(reason = "fatal: bad revision")
+                )
+                writeRunner.calls shouldContainExactly listOf(
+                    GitCommand.FETCH to listOf("--no-tags", "origin", "refs/heads/$oldBranch")
+                )
+            }
+        }
+
+        @Test
+        fun `renameRemoteBranch - should return NotCopied when the copy is rejected`() {
+            // GIVEN
+            val copyOutput = "!\t$commitHash:refs/heads/$newBranch\t[rejected] (stale info)"
+            val writeRunner = RecordingWriteRunner(
+                results = listOf(success(), success(output = copyOutput))
+            )
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = processRunner(), writeRunner = writeRunner).renameRemoteBranch(
+                    remote = "origin",
+                    oldBranch = oldBranch,
+                    newBranch = newBranch,
+                    localBranch = localBranch
+                )
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(
+                    value = RemoteRenameOutcome.NotCopied(reason = "[rejected] (stale info)")
+                )
+                writeRunner.calls shouldContainExactly listOf(
+                    GitCommand.FETCH to listOf("--no-tags", "origin", "refs/heads/$oldBranch"),
+                    GitCommand.PUSH to listOf(
+                        "--porcelain",
+                        "--force-with-lease=refs/heads/$newBranch:",
+                        "origin",
+                        "$commitHash:refs/heads/$newBranch"
+                    )
+                )
+            }
+        }
+
+        @Test
+        fun `renameRemoteBranch - should return OldKept when the delete is rejected`() {
+            // GIVEN
+            val copyOutput = "*\t$commitHash:refs/heads/$newBranch\t[new branch]"
+            val deleteOutput = "!\t:refs/heads/$oldBranch\t[rejected] (stale info)"
+            val writeRunner = RecordingWriteRunner(
+                results = listOf(
+                    success(),
+                    success(output = copyOutput),
+                    success(output = deleteOutput),
+                    failure(output = "$ git ls-remote\nfatal: lookup failed")
+                )
+            )
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = processRunner(), writeRunner = writeRunner).renameRemoteBranch(
+                    remote = "origin",
+                    oldBranch = oldBranch,
+                    newBranch = newBranch,
+                    localBranch = localBranch
+                )
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(
+                    value = RemoteRenameOutcome.OldKept(reason = "[rejected] (stale info)")
+                )
+                writeRunner.calls.map { (command, _) -> command } shouldContainExactly listOf(
+                    GitCommand.FETCH,
+                    GitCommand.PUSH,
+                    GitCommand.PUSH,
+                    GitCommand.LS_REMOTE
+                )
+            }
+        }
+
+        @Test
+        fun `renameRemoteBranch - should return UpstreamNotSet when setting the upstream fails`() {
+            // GIVEN
+            val copyOutput = "*\t$commitHash:refs/heads/$newBranch\t[new branch]"
+            val deleteOutput = "-\t:refs/heads/$oldBranch\t[deleted]"
+            val upstreamOutput = "$ git branch\nerror: upstream rejected\nhint: use another upstream"
+            val writeRunner = RecordingWriteRunner(
+                results = listOf(
+                    success(),
+                    success(output = copyOutput),
+                    success(output = deleteOutput),
+                    failure(output = upstreamOutput)
+                )
+            )
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = processRunner(), writeRunner = writeRunner).renameRemoteBranch(
+                    remote = "origin",
+                    oldBranch = oldBranch,
+                    newBranch = newBranch,
+                    localBranch = localBranch
+                )
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(
+                    value = RemoteRenameOutcome.UpstreamNotSet(reason = "error: upstream rejected")
+                )
+                writeRunner.calls shouldContainExactly listOf(
+                    GitCommand.FETCH to listOf("--no-tags", "origin", "refs/heads/$oldBranch"),
+                    GitCommand.PUSH to listOf(
+                        "--porcelain",
+                        "--force-with-lease=refs/heads/$newBranch:",
+                        "origin",
+                        "$commitHash:refs/heads/$newBranch"
+                    ),
+                    GitCommand.PUSH to listOf(
+                        "--porcelain",
+                        "--force-with-lease=refs/heads/$oldBranch:$commitHash",
+                        "origin",
+                        "--delete",
+                        "refs/heads/$oldBranch"
+                    ),
+                    GitCommand.BRANCH to listOf("--set-upstream-to=origin/$newBranch", localBranch)
+                )
+            }
+        }
+
+        @Test
+        fun `renameRemoteBranch - should run fetch, rev-parse, copy, delete and set-upstream in order`() {
+            // GIVEN
+            val copyOutput = "*\t$commitHash:refs/heads/$newBranch\t[new branch]"
+            val deleteOutput = "-\t:refs/heads/$oldBranch\t[deleted]"
+            val writeRunner = RecordingWriteRunner(
+                results = listOf(
+                    success(),
+                    success(output = copyOutput),
+                    success(output = deleteOutput),
+                    success()
+                )
+            )
+            val processReads = mutableListOf<List<String>>()
+            val processRunner = processRunner(
+                onRead = { arguments ->
+                    processReads += arguments
+                    if (arguments.firstOrNull() == "rev-parse") {
+                        writeRunner.calls.map { (command, _) -> command } shouldContainExactly listOf(GitCommand.FETCH)
+                    }
+                }
+            )
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = processRunner, writeRunner = writeRunner).renameRemoteBranch(
+                    remote = "origin",
+                    oldBranch = oldBranch,
+                    newBranch = newBranch,
+                    localBranch = localBranch
+                )
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(value = RemoteRenameOutcome.Renamed)
+                processReads shouldContainExactly listOf(
+                    listOf("remote", "-v"),
+                    listOf("remote", "-v"),
+                    listOf("rev-parse", "--verify", trackingRef)
+                )
+                writeRunner.calls shouldContainExactly listOf(
+                    GitCommand.FETCH to listOf("--no-tags", "origin", "refs/heads/$oldBranch"),
+                    GitCommand.PUSH to listOf(
+                        "--porcelain",
+                        "--force-with-lease=refs/heads/$newBranch:",
+                        "origin",
+                        "$commitHash:refs/heads/$newBranch"
+                    ),
+                    GitCommand.PUSH to listOf(
+                        "--porcelain",
+                        "--force-with-lease=refs/heads/$oldBranch:$commitHash",
+                        "origin",
+                        "--delete",
+                        "refs/heads/$oldBranch"
+                    ),
+                    GitCommand.BRANCH to listOf("--set-upstream-to=origin/$newBranch", localBranch)
+                )
+            }
+        }
+    }
+
+    @Nested
     inner class TagCreation {
         private val hash = "0123456789abcdef0123456789abcdef01234567"
 

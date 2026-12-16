@@ -203,6 +203,7 @@ class AttachWorktreeDecisionTest {
             attachInProgress: Boolean = false,
             detachInProgress: Boolean = false,
             checkoutInProgress: Boolean = false,
+            renameInProgress: Boolean = false,
             window: CurrentWorktreeInfo? = plainWindow
         ): GitViewUiState {
             return GitViewUiState(
@@ -211,6 +212,7 @@ class AttachWorktreeDecisionTest {
                 worktreeAttachInProgress = attachInProgress,
                 worktreeDetachInProgress = detachInProgress,
                 branchCheckoutInProgress = checkoutInProgress,
+                branchRenameInProgress = renameInProgress,
                 currentWorktree = window
             )
         }
@@ -232,6 +234,7 @@ class AttachWorktreeDecisionTest {
                 worktreeAttachEnabled(ref = ref(name = "feat"), state = state(attachInProgress = true)) shouldBe false
                 worktreeAttachEnabled(ref = ref(name = "feat"), state = state(detachInProgress = true)) shouldBe false
                 worktreeAttachEnabled(ref = ref(name = "feat"), state = state(checkoutInProgress = true)) shouldBe false
+                worktreeAttachEnabled(ref = ref(name = "feat"), state = state(renameInProgress = true)) shouldBe false
             }
         }
 

@@ -66,7 +66,8 @@ interface BitbucketPullRequestClient {
     /** Returns null when any page fails; stops at the page limit and reports that through [WorkspaceMembers.isTruncated]. */
     suspend fun listWorkspaceMembers(workspace: String, apiToken: String): WorkspaceMembers?
 
-    suspend fun listEffectiveDefaultReviewerUuids(workspace: String, repoSlug: String, apiToken: String): Set<String>?
+    /** Returns null when the request fails or the body cannot be parsed; an empty list when the repository has no default reviewers. */
+    suspend fun listEffectiveDefaultReviewers(workspace: String, repoSlug: String, apiToken: String): List<ReviewerCandidate>?
 
     suspend fun updateReviewers(
         workspace: String,

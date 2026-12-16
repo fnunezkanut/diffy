@@ -173,6 +173,18 @@ class BranchCheckoutDecisionTest {
     }
 
     @Test
+    fun `localBranchCheckoutEnabled - should be disabled while a branch rename runs`() {
+        // GIVEN
+        val state = state(branchRenameInProgress = true)
+
+        // WHEN
+        val enabled = localBranchCheckoutEnabled(ref = ref(name = "feature-x"), state = state)
+
+        // THEN
+        enabled shouldBe false
+    }
+
+    @Test
     fun `localBranchCheckoutEnabled - should be disabled while a merge, rebase, cherry-pick or revert is in progress`() {
         // THEN
         assertSoftly {
@@ -212,6 +224,7 @@ class BranchCheckoutDecisionTest {
         operationState: GitOperationState = GitOperationState.NONE,
         branchCheckoutInProgress: Boolean = false,
         worktreeDetachInProgress: Boolean = false,
+        branchRenameInProgress: Boolean = false,
         branchWorktreeStates: Map<String, BranchWorktreeState> = emptyMap()
     ): GitViewUiState {
         return GitViewUiState(
@@ -219,6 +232,7 @@ class BranchCheckoutDecisionTest {
             operationState = operationState,
             branchCheckoutInProgress = branchCheckoutInProgress,
             worktreeDetachInProgress = worktreeDetachInProgress,
+            branchRenameInProgress = branchRenameInProgress,
             branchWorktreeStates = branchWorktreeStates
         )
     }

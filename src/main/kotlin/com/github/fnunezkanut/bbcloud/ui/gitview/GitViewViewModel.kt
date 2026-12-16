@@ -30,9 +30,11 @@ import com.github.fnunezkanut.bbcloud.git.view.GraphLayoutState
 import com.github.fnunezkanut.bbcloud.git.view.GraphTrunk
 import com.github.fnunezkanut.bbcloud.git.view.HistoryOrder
 import com.github.fnunezkanut.bbcloud.git.view.HistoryScope
+import com.github.fnunezkanut.bbcloud.git.view.RemoteRenameOutcome
 import com.github.fnunezkanut.bbcloud.project.BranchWorktreeLayout.LeftoverAction
 import com.intellij.openapi.diagnostic.logger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -153,6 +155,39 @@ class GitViewBranchCreationMessages(
             created = { name -> "created $name" },
             createdCheckedOut = { name -> "created and checked out $name" },
             cancelled = { "branch creation cancelled" }
+        )
+    }
+}
+
+/** User-facing texts the view model shows while and after renaming a branch; supplied by [GitViewRepositoryPane]. */
+class GitViewBranchRenameMessages(
+    val progressTitle: (String) -> String,
+    val renamed: (oldName: String, newName: String) -> String,
+    val renamedWithRemote: (oldName: String, newName: String, remoteLabel: String) -> String,
+    val remoteNotCopied: (newName: String, remoteLabel: String, reason: String) -> String,
+    val remoteOldKept: (newName: String, newRemoteLabel: String, oldRemoteLabel: String, reason: String) -> String,
+    val remoteUpstreamNotSet: (newName: String, remoteLabel: String, reason: String) -> String,
+    val renamedRemoteCancelled: (oldName: String, newName: String) -> String,
+    val cancelled: () -> String
+) {
+    companion object {
+        val DEFAULT = GitViewBranchRenameMessages(
+            progressTitle = { name -> "renaming $name" },
+            renamed = { oldName, newName -> "renamed $oldName to $newName" },
+            renamedWithRemote = { oldName, newName, remoteLabel -> "renamed $oldName to $newName and $remoteLabel" },
+            remoteNotCopied = { newName, remoteLabel, reason ->
+                "renamed the local branch to $newName, but $remoteLabel was not renamed: $reason"
+            },
+            remoteOldKept = { newName, newRemoteLabel, oldRemoteLabel, reason ->
+                "renamed the branch to $newName and created $newRemoteLabel, but $oldRemoteLabel was kept: $reason"
+            },
+            remoteUpstreamNotSet = { newName, remoteLabel, reason ->
+                "renamed the branch to $newName and on the remote, but it does not track $remoteLabel yet: $reason"
+            },
+            renamedRemoteCancelled = { oldName, newName ->
+                "renamed $oldName to $newName, remote rename cancelled"
+            },
+            cancelled = { "branch rename cancelled" }
         )
     }
 }
@@ -351,6 +386,7 @@ class GitViewViewModel(
     private val branchDeletionMessages: GitViewBranchDeletionMessages = GitViewBranchDeletionMessages.DEFAULT,
     private val remoteBranchDeletionMessages: GitViewRemoteBranchDeletionMessages = GitViewRemoteBranchDeletionMessages.DEFAULT,
     private val branchCreationMessages: GitViewBranchCreationMessages = GitViewBranchCreationMessages.DEFAULT,
+    private val branchRenameMessages: GitViewBranchRenameMessages = GitViewBranchRenameMessages.DEFAULT,
     private val tagCreationMessages: GitViewTagCreationMessages = GitViewTagCreationMessages.DEFAULT,
     private val tagDeletionMessages: GitViewTagDeletionMessages = GitViewTagDeletionMessages.DEFAULT,
     private val branchCheckoutMessages: GitViewBranchCheckoutMessages = GitViewBranchCheckoutMessages.DEFAULT,
@@ -768,6 +804,64 @@ class GitViewViewModel(
 
     private fun pullRequestsExpanded(): Boolean {
         return SidebarSection.PULL_REQUESTS !in state.value.collapsedSidebarSections
+    }
+
+    /**
+     * What the Rename Branch dialog should say about open pull requests whose source is [source]. The lookup is live
+     * and never cached. Runs off the EDT like [loadPullRequests] and never throws for a Bitbucket failure.
+     */
+    suspend fun renamePullRequestCheck(source: RemoteBranchTarget): RenamePullRequestCheck {
+        val repository = state.value.repository
+        if (!repository.hasBitbucketRemote) {
+            LOG.info("Visual Git branch rename pull request check: outcome=NotApplicable, count=0")
+            return RenamePullRequestCheck.NotApplicable
+        }
+        val workspace = repository.workspace
+        val repoSlug = repository.repoSlug
+        if (workspace == null || repoSlug == null || source.remote != repository.remoteName) {
+            LOG.info("Visual Git branch rename pull request check: outcome=NotApplicable, count=0")
+            return RenamePullRequestCheck.NotApplicable
+        }
+        val check = try {
+            val result = withContext(Dispatchers.Default) {
+                pullRequestSource.listOpenPullRequestsFromBranch(
+                    workspace = workspace,
+                    repoSlug = repoSlug,
+                    sourceBranch = source.branch
+                )
+            }
+            when (result) {
+                GitViewPullRequestsResult.NotConfigured -> {
+                    RenamePullRequestCheck.Unavailable
+                }
+                is GitViewPullRequestsResult.Listed -> {
+                    when (val listResult = result.result) {
+                        is PullRequestListResult.Success -> {
+                            val open = openPullRequestsFromBranch(
+                                summaries = listResult.pullRequests,
+                                sourceBranch = source.branch
+                            )
+                            if (open.isEmpty()) {
+                                RenamePullRequestCheck.NoneOpen
+                            } else {
+                                RenamePullRequestCheck.Open(pullRequests = open)
+                            }
+                        }
+                        is PullRequestListResult.Failed -> {
+                            RenamePullRequestCheck.Unavailable
+                        }
+                    }
+                }
+            }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            LOG.warn("Visual Git could not check open pull requests for a branch rename", exception)
+            RenamePullRequestCheck.Unavailable
+        }
+        val count = (check as? RenamePullRequestCheck.Open)?.pullRequests?.size ?: 0
+        LOG.info("Visual Git branch rename pull request check: outcome=${check.javaClass.simpleName}, count=$count")
+        return check
     }
 
     /** Loads the open pull requests. Must be called on the EDT. */
@@ -1283,6 +1377,10 @@ class GitViewViewModel(
             LOG.info("User tried to push in the Visual Git while another push runs")
             return
         }
+        if (state.value.branchRenameInProgress) {
+            LOG.info("User tried to push in the Visual Git while a branch rename runs")
+            return
+        }
         val tracked = request.branches.count { branch -> branch.setUpstream }
         LOG.info(
             "User pushed in the Visual Git: remote=${request.remote}, branches=${request.branches.size}, " +
@@ -1488,6 +1586,10 @@ class GitViewViewModel(
             LOG.info("User tried to delete a branch in the Visual Git while a work tree detach runs")
             return
         }
+        if (state.value.branchRenameInProgress) {
+            LOG.info("User tried to delete a branch in the Visual Git while a rename runs")
+            return
+        }
         LOG.info(
             "User deleted a local branch in the Visual Git: force=${request.force}, deleteRemote=${request.remoteBranch != null}, pruneFirst=${request.pruneWorktreesFirst}"
         )
@@ -1567,6 +1669,10 @@ class GitViewViewModel(
             LOG.info("User tried to delete a remote branch in the Visual Git while another deletion runs")
             return
         }
+        if (state.value.branchRenameInProgress) {
+            LOG.info("User tried to delete a remote branch in the Visual Git while a rename runs")
+            return
+        }
         LOG.info("User requested remote branch deletion in the Visual Git: remote=${target.remote}")
         state.value = state.value.copy(remoteBranchDeletionInProgress = true)
         coroutineScope.launch {
@@ -1620,6 +1726,10 @@ class GitViewViewModel(
             LOG.info("User tried to create a branch in the Visual Git while another creation runs")
             return
         }
+        if (state.value.branchRenameInProgress) {
+            LOG.info("User tried to create a branch in the Visual Git while a rename runs")
+            return
+        }
         LOG.info(
             "User created a branch in the Visual Git: checkout=${request.checkout}, startPointIsHead=${request.startPoint == "HEAD"}"
         )
@@ -1663,6 +1773,198 @@ class GitViewViewModel(
             onWorkingTreeChanged()
         }
         refresh()
+    }
+
+    /**
+     * Renames a local branch, and optionally its tracked remote branch, as one cancellable background task. The remote
+     * steps run only after the local rename succeeded. Partial failures are kept and named; nothing is rolled back.
+     */
+    fun renameBranch(request: BranchRenameRequest) {
+        val current = state.value
+        if (current.branchRenameInProgress) {
+            LOG.info("User tried to rename a branch in the Visual Git while another rename runs")
+            return
+        }
+        val ref = current.refs.firstOrNull { candidate ->
+            candidate.kind == GitRefKind.LOCAL && candidate.shortName == request.oldName
+        }
+        if (ref == null) {
+            LOG.info("User tried to rename a branch that is no longer listed in the Visual Git")
+            return
+        }
+        if (!localBranchRenameEnabled(ref = ref, state = current)) {
+            LOG.info("User tried to rename an unavailable local branch in the Visual Git")
+            return
+        }
+        LOG.info(
+            "User renamed a local branch in the Visual Git: remote=${request.remoteRename != null}, wasHead=${request.wasHead}"
+        )
+        state.value = current.copy(branchRenameInProgress = true)
+        coroutineScope.launch {
+            var localRenamed = false
+            try {
+                runInBackground(branchRenameMessages.progressTitle(request.oldName)) {
+                    val local = dataSource.renameBranch(oldName = request.oldName, newName = request.newName)
+                    localRenamed = local is GitViewResult.Success
+                    val remoteTarget = request.remoteRename?.takeIf { localRenamed }
+                    if (remoteTarget != null) {
+                        currentCoroutineContext().ensureActive()
+                    }
+                    val remote = remoteTarget?.let { target ->
+                        dataSource.renameRemoteBranch(
+                            remote = target.remote,
+                            oldBranch = target.oldBranch,
+                            newBranch = target.newBranch,
+                            localBranch = request.newName
+                        )
+                    }
+                    runOnEdt { finishBranchRename(request = request, local = local, remote = remote) }
+                }
+            } catch (exception: CancellationException) {
+                LOG.info("User cancelled renaming a branch in the Visual Git: localRenamed=$localRenamed")
+                runOnEdt { finishCancelledBranchRename(request = request, localRenamed = localRenamed) }
+                throw exception
+            }
+        }
+    }
+
+    private fun finishBranchRename(request: BranchRenameRequest, local: GitViewResult<Unit>, remote: GitViewResult<RemoteRenameOutcome>?) {
+        if (local is GitViewResult.Failure) {
+            LOG.warn("Renaming a local branch failed in the Visual Git")
+            errorToKeep = local.message
+            state.value = state.value.copy(
+                branchRenameInProgress = false,
+                errorMessage = local.message,
+                infoMessage = null
+            )
+            refresh()
+            return
+        }
+        val renamed = branchRenameMessages.renamed(request.oldName, request.newName)
+        val remoteRename = request.remoteRename
+        var reloadPullRequests = false
+        if (remote == null || remoteRename == null) {
+            errorToKeep = null
+            state.value = state.value.copy(
+                branchRenameInProgress = false,
+                infoMessage = renamed,
+                errorMessage = null
+            )
+        } else {
+            when (remote) {
+                is GitViewResult.Failure -> {
+                    LOG.warn("Renaming the remote branch failed in the Visual Git")
+                    val errorText = branchRenameMessages.remoteNotCopied(
+                        request.newName,
+                        remoteRename.oldLabel,
+                        remote.message
+                    )
+                    errorToKeep = errorText
+                    state.value = state.value.copy(
+                        branchRenameInProgress = false,
+                        infoMessage = renamed,
+                        errorMessage = errorText
+                    )
+                }
+                is GitViewResult.Success -> {
+                    when (val outcome = remote.value) {
+                        is RemoteRenameOutcome.NotCopied -> {
+                            LOG.warn("Copying the renamed remote branch failed in the Visual Git")
+                            val errorText = branchRenameMessages.remoteNotCopied(
+                                request.newName,
+                                remoteRename.oldLabel,
+                                outcome.reason
+                            )
+                            errorToKeep = errorText
+                            state.value = state.value.copy(
+                                branchRenameInProgress = false,
+                                infoMessage = renamed,
+                                errorMessage = errorText
+                            )
+                        }
+                        is RemoteRenameOutcome.OldKept -> {
+                            LOG.warn("Deleting the old remote branch after a rename failed in the Visual Git")
+                            val errorText = branchRenameMessages.remoteOldKept(
+                                request.newName,
+                                remoteRename.newLabel,
+                                remoteRename.oldLabel,
+                                outcome.reason
+                            )
+                            errorToKeep = errorText
+                            reloadPullRequests = true
+                            state.value = state.value.copy(
+                                branchRenameInProgress = false,
+                                infoMessage = renamed,
+                                errorMessage = errorText
+                            )
+                        }
+                        is RemoteRenameOutcome.UpstreamNotSet -> {
+                            LOG.warn("Setting the upstream after a remote branch rename failed in the Visual Git")
+                            val errorText = branchRenameMessages.remoteUpstreamNotSet(
+                                request.newName,
+                                remoteRename.newLabel,
+                                outcome.reason
+                            )
+                            errorToKeep = errorText
+                            reloadPullRequests = true
+                            state.value = state.value.copy(
+                                branchRenameInProgress = false,
+                                infoMessage = branchRenameMessages.renamedWithRemote(
+                                    request.oldName,
+                                    request.newName,
+                                    remoteRename.newLabel
+                                ),
+                                errorMessage = errorText
+                            )
+                        }
+                        RemoteRenameOutcome.Renamed -> {
+                            errorToKeep = null
+                            reloadPullRequests = true
+                            state.value = state.value.copy(
+                                branchRenameInProgress = false,
+                                infoMessage = branchRenameMessages.renamedWithRemote(
+                                    request.oldName,
+                                    request.newName,
+                                    remoteRename.newLabel
+                                ),
+                                errorMessage = null
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (request.wasHead) {
+            onWorkingTreeChanged()
+        }
+        if (reloadPullRequests) {
+            reloadPullRequestsAfterRemoteRename()
+        }
+        refresh()
+    }
+
+    private fun finishCancelledBranchRename(request: BranchRenameRequest, localRenamed: Boolean) {
+        val info = when {
+            localRenamed && request.remoteRename != null -> {
+                branchRenameMessages.renamedRemoteCancelled(request.oldName, request.newName)
+            }
+            localRenamed -> {
+                branchRenameMessages.renamed(request.oldName, request.newName)
+            }
+            else -> {
+                branchRenameMessages.cancelled()
+            }
+        }
+        errorToKeep = null
+        state.value = state.value.copy(branchRenameInProgress = false, errorMessage = null, infoMessage = info)
+        refresh()
+    }
+
+    /** Reloads the Pull Requests section with fresh data when a remote rename changed its source branch names. */
+    private fun reloadPullRequestsAfterRemoteRename() {
+        if (state.value.pullRequests is SidebarPullRequestsState.Loaded) {
+            loadPullRequests(refresh = PullRequestCacheRefresh.Force)
+        }
     }
 
     /**
@@ -1894,6 +2196,10 @@ class GitViewViewModel(
             LOG.info("User tried to check out a branch in the Visual Git while a work tree detach runs")
             return
         }
+        if (current.branchRenameInProgress) {
+            LOG.info("User tried to check out a branch in the Visual Git while a rename runs")
+            return
+        }
         val lastKnownStatus = current.statusEntries
         LOG.info("User requested branch checkout in the Visual Git")
         state.value = current.copy(branchCheckoutInProgress = true)
@@ -1980,6 +2286,10 @@ class GitViewViewModel(
         }
         if (state.value.worktreeDetachInProgress) {
             LOG.info("User tried to attach a branch to a work tree in the Visual Git while a detach runs")
+            return
+        }
+        if (state.value.branchRenameInProgress) {
+            LOG.info("User tried to attach a branch to a work tree in the Visual Git while a rename runs")
             return
         }
         LOG.info(
@@ -2135,7 +2445,9 @@ class GitViewViewModel(
             LOG.info("User tried to detach a branch from a work tree in the Visual Git while another detach runs")
             return
         }
-        if (current.worktreeAttachInProgress || current.branchCheckoutInProgress || current.branchDeletionInProgress) {
+        if (current.worktreeAttachInProgress || current.branchCheckoutInProgress || current.branchDeletionInProgress ||
+            current.branchRenameInProgress
+        ) {
             LOG.info("User tried to detach a branch from a work tree in the Visual Git while another branch operation runs")
             return
         }

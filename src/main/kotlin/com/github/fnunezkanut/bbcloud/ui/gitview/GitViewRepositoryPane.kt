@@ -45,6 +45,7 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.application.edtWriteAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
@@ -57,6 +58,7 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ui.popup.PopupStep
 import com.intellij.openapi.ui.popup.util.BaseListPopupStep
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.vcs.changes.ChangeListListener
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
@@ -191,6 +193,32 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
             created = { name -> DiffyBundle.message("gitView.branch.new.done", name) },
             createdCheckedOut = { name -> DiffyBundle.message("gitView.branch.new.doneCheckedOut", name) },
             cancelled = { DiffyBundle.message("gitView.branch.new.cancelled") }
+        ),
+        branchRenameMessages = GitViewBranchRenameMessages(
+            progressTitle = { name -> DiffyBundle.message("gitView.branch.rename.progress", name) },
+            renamed = { oldName, newName -> DiffyBundle.message("gitView.branch.rename.done", oldName, newName) },
+            renamedWithRemote = { oldName, newName, remoteLabel ->
+                DiffyBundle.message("gitView.branch.rename.doneWithRemote", oldName, newName, remoteLabel)
+            },
+            remoteNotCopied = { newName, remoteLabel, reason ->
+                DiffyBundle.message("gitView.branch.rename.remoteNotCopied", newName, remoteLabel, reason)
+            },
+            remoteOldKept = { newName, newRemoteLabel, oldRemoteLabel, reason ->
+                DiffyBundle.message(
+                    "gitView.branch.rename.remoteOldKept",
+                    newName,
+                    newRemoteLabel,
+                    oldRemoteLabel,
+                    reason
+                )
+            },
+            remoteUpstreamNotSet = { newName, remoteLabel, reason ->
+                DiffyBundle.message("gitView.branch.rename.remoteUpstreamNotSet", newName, remoteLabel, reason)
+            },
+            renamedRemoteCancelled = { oldName, newName ->
+                DiffyBundle.message("gitView.branch.rename.remoteCancelled", oldName, newName)
+            },
+            cancelled = { DiffyBundle.message("gitView.branch.rename.cancelled") }
         ),
         tagCreationMessages = GitViewTagCreationMessages(
             progressTitle = { name -> DiffyBundle.message("gitView.tag.progress", name) },
@@ -370,6 +398,7 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         onRemoveRequested = ::confirmRemove,
         onShowCommitDiff = ::showCommitDiff,
         onDeleteBranchRequested = ::confirmDeleteBranch,
+        onRenameBranchRequested = ::openRenameBranchDialog,
         onNewBranchRequested = ::openNewBranchDialog,
         onCreateTagRequested = ::openCreateTagDialog,
         onDeleteTagRequested = ::confirmDeleteTag,
@@ -692,9 +721,12 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         val state = viewModel.state.value
         val pathsToSave = (paths + state.statusEntries.filter { entry -> entry.path in paths }.mapNotNull { entry -> entry.originalPath }).distinct()
         val documentManager = FileDocumentManager.getInstance()
-        for (path in pathsToSave) {
-            val file = LocalFileSystem.getInstance().findFileByNioFile(repository.root.resolve(path)) ?: continue
-            documentManager.getCachedDocument(file)?.let { document -> documentManager.saveDocument(document) }
+        // Compose click callbacks run on the EDT without write intent, which FileDocumentManager.saveDocument requires.
+        WriteIntentReadAction.run {
+            for (path in pathsToSave) {
+                val file = LocalFileSystem.getInstance().findFileByNioFile(repository.root.resolve(path)) ?: continue
+                documentManager.getCachedDocument(file)?.let { document -> documentManager.saveDocument(document) }
+            }
         }
         if (GitViewPendingFileDialogs.confirmDiscard(project = project, paths = paths, skippedNewFiles = skippedNewFiles)) {
             viewModel.discardChanges(paths = paths)
@@ -858,6 +890,45 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         )
         val request = dialog.showAndGetRequest() ?: return
         viewModel.createBranch(request = request)
+    }
+
+    /** Opens the Diffy Rename Branch dialog for [ref], then runs the confirmed local and optional remote rename. */
+    private fun openRenameBranchDialog(ref: GitRefEntry) {
+        val state = viewModel.state.value
+        if (!localBranchRenameEnabled(ref = ref, state = state)) {
+            LOG.info(
+                "Rename Branch was requested while unavailable: operation=${state.operationState}, " +
+                    "branchRenameInProgress=${state.branchRenameInProgress}, isHead=${ref.isHead}"
+            )
+            return
+        }
+        val remoteSource = renameRemoteSource(ref = ref, refs = state.refs)
+        LOG.info(
+            "User opened the Rename Branch dialog in the Visual Git: " +
+                "isHead=${ref.isHead}, hasRemote=${remoteSource != null}"
+        )
+        val existingLocalNames = state.refs
+            .filter { candidate -> candidate.kind == GitRefKind.LOCAL }
+            .map { candidate -> candidate.shortName }
+            .toSet()
+        val dialog = GitViewRenameBranchDialog(
+            project = project,
+            ref = ref,
+            existingLocalNames = existingLocalNames,
+            remoteBranchNames = remoteBranchNames(refs = state.refs),
+            remoteSource = remoteSource,
+            remoteBranchesOnSource = remoteSource
+                ?.let { source -> remoteBranchNamesOn(remote = source.remote, refs = state.refs) }
+                .orEmpty(),
+            caseSensitiveFileSystem = SystemInfo.isFileSystemCaseSensitive,
+            pullRequestCheck = {
+                remoteSource
+                    ?.let { source -> viewModel.renamePullRequestCheck(source = source) }
+                    ?: RenamePullRequestCheck.NotApplicable
+            }
+        )
+        val request = dialog.showAndGetRequest() ?: return
+        viewModel.renameBranch(request = request)
     }
 
     /** Opens the Diffy Create Tag dialog for the captured commit or local-branch target, then runs the confirmed request. */

@@ -20,6 +20,12 @@ interface GitViewPullRequestSource {
      */
     suspend fun listPullRequests(workspace: String, repoSlug: String, refresh: PullRequestCacheRefresh): GitViewPullRequestsResult
 
+    /**
+     * All open pull requests of [workspace]/[repoSlug], live and never cached, so the caller can find the ones whose
+     * source is a branch. Called off the EDT.
+     */
+    suspend fun listOpenPullRequestsFromBranch(workspace: String, repoSlug: String, sourceBranch: String): GitViewPullRequestsResult
+
     /** Opens [prNumber] in its own PR work tree window, or focuses that window. Returns at once; the work runs in the background. */
     fun openPullRequest(workspace: String, repoSlug: String, prNumber: Long)
 }
@@ -27,6 +33,10 @@ interface GitViewPullRequestSource {
 /** No pull requests: used for repositories without a Bitbucket remote and as the default in tests. */
 internal object NoGitViewPullRequests : GitViewPullRequestSource {
     override suspend fun listPullRequests(workspace: String, repoSlug: String, refresh: PullRequestCacheRefresh): GitViewPullRequestsResult {
+        return GitViewPullRequestsResult.Listed(result = PullRequestListResult.Success(pullRequests = emptyList()))
+    }
+
+    override suspend fun listOpenPullRequestsFromBranch(workspace: String, repoSlug: String, sourceBranch: String): GitViewPullRequestsResult {
         return GitViewPullRequestsResult.Listed(result = PullRequestListResult.Success(pullRequests = emptyList()))
     }
 

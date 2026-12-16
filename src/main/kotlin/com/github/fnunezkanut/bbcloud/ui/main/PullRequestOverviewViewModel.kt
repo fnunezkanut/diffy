@@ -522,7 +522,7 @@ class PullRequestOverviewViewModel(
         reviewerEditor.removeReviewer(reviewer)
     }
 
-    fun onAddReviewer() {
+    fun onAddReviewer(anchor: ReviewerSearchAnchor? = null) {
         val scope = coroutineScope ?: return
         if (state.value.reviewers.isUpdating) {
             LOG.debug("Ignoring add reviewer click on pull request #$displayedPullRequestId; a reviewer update is in progress")
@@ -540,7 +540,8 @@ class PullRequestOverviewViewModel(
                     LOG.info("User selected a reviewer to add to pull request #$displayedPullRequestId")
                     setReviewersUpdating(true)
                     reviewerEditor.addReviewer(candidate)
-                }
+                },
+                anchor = anchor
             )
         )
     }
@@ -808,5 +809,7 @@ data class ReviewerSearchRequest(
     val avatarCache: AuthorAvatarCache,
     val coroutineScope: CoroutineScope,
     val loadCandidates: ((com.github.fnunezkanut.bbcloud.bitbucket.ReviewerCandidates?) -> Unit) -> Unit,
-    val onSelected: (com.github.fnunezkanut.bbcloud.bitbucket.ReviewerCandidate) -> Unit
+    val onSelected: (com.github.fnunezkanut.bbcloud.bitbucket.ReviewerCandidate) -> Unit,
+    /** Where the Add reviewer link is; null opens the popup under the whole host. */
+    val anchor: ReviewerSearchAnchor? = null
 )
