@@ -73,6 +73,12 @@ class DiffyNewPullRequestSession(
                 organizationUrl = file.context.organizationUrl
             )
         },
+        loadDefaultReviewers = {
+            openPullRequestService.defaultReviewers(
+                projectBasePath = repositoryBasePath,
+                organizationUrl = file.context.organizationUrl
+            )
+        },
         loadCurrentUserUuid = {
             openPullRequestService.currentUserUuid(
                 projectBasePath = repositoryBasePath,
@@ -109,6 +115,7 @@ class DiffyNewPullRequestSession(
         onOpenExistingPullRequest = { url -> BrowserUtil.browse(url) },
         onEdtDispatcher = { action -> invokeOnEdt(action) },
         genericFailureMessage = DiffyBundle.message("newPr.create.failed.generic"),
+        timeoutFailureMessage = DiffyBundle.message("newPr.create.failed.timeout"),
         descriptionPlaceholder = DiffyBundle.message("newPr.description.placeholder"),
         descriptionSubmitLabel = DiffyBundle.message("newPr.description.submit"),
         descriptionSubmitHint = DiffyBundle.message("newPr.description.submitHint"),
@@ -164,7 +171,7 @@ class DiffyNewPullRequestSession(
             coroutineScope = request.coroutineScope,
             onSelected = request.onSelected
         )
-        popup.show(anchor = composeComponent)
+        popup.show(host = composeComponent, anchor = request.anchor)
         request.loadCandidates { candidates -> popup.showCandidates(candidates) }
     }
 
@@ -225,7 +232,7 @@ class DiffyNewPullRequestSession(
             .getNotificationGroup(NOTIFICATION_GROUP_ID)
             .createNotification(
                 DiffyBundle.message("newPr.create.failed.title"),
-                failure.message ?: DiffyBundle.message("newPr.create.failed.generic"),
+                viewModel.failureMessageFor(failure),
                 NotificationType.ERROR
             )
             .notify(project)

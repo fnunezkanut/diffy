@@ -13,6 +13,7 @@ import com.github.fnunezkanut.bbcloud.bitbucket.ReviewerCandidates
 import com.github.fnunezkanut.bbcloud.git.ParsedCommitMessage
 import com.github.fnunezkanut.bbcloud.git.WorkingTreeStatus
 import com.github.fnunezkanut.bbcloud.ui.main.AuthorAvatarCache
+import com.github.fnunezkanut.bbcloud.ui.main.ReviewerSearchAnchor
 import com.github.fnunezkanut.bbcloud.ui.main.ReviewerSearchRequest
 import io.kotest.assertions.assertSoftly
 import io.kotest.matchers.shouldBe
@@ -42,6 +43,7 @@ class NewPullRequestViewModelTest {
         defaultReviewerUuids = setOf("{me}", "{reviewer}"),
         isTruncated = false
     )
+    private val defaultReviewers = candidates.members
 
     /** Joins every child coroutine of [scope], repeatedly, so chains of launched work settle before assertions. */
     private suspend fun drain(scope: CoroutineScope) {
@@ -85,6 +87,7 @@ class NewPullRequestViewModelTest {
         scope: CoroutineScope,
         loadBranches: suspend () -> NewPullRequestBranchData? = { branchData },
         loadReviewerCandidates: suspend () -> ReviewerCandidates? = { candidates },
+        loadDefaultReviewers: suspend () -> List<ReviewerCandidate>? = { defaultReviewers },
         loadCurrentUserUuid: suspend () -> String? = { "{me}" },
         findOpenPullRequest: suspend (String, String) -> ExistingPullRequestLookupResult = { _, _ -> ExistingPullRequestLookupResult.None },
         createPullRequest: suspend (NewPullRequest) -> CreatePullRequestResult = { CreatePullRequestResult.Created(summary(1)) },
@@ -105,6 +108,7 @@ class NewPullRequestViewModelTest {
             coroutineScope = scope,
             loadBranches = loadBranches,
             loadReviewerCandidates = loadReviewerCandidates,
+            loadDefaultReviewers = loadDefaultReviewers,
             loadCurrentUserUuid = loadCurrentUserUuid,
             findOpenPullRequest = findOpenPullRequest,
             createPullRequest = createPullRequest,
@@ -123,6 +127,7 @@ class NewPullRequestViewModelTest {
             onOpenExistingPullRequest = {},
             onEdtDispatcher = { it() },
             genericFailureMessage = "generic",
+            timeoutFailureMessage = "timed out",
             descriptionPlaceholder = "placeholder",
             descriptionSubmitLabel = "submit",
             descriptionSubmitHint = "hint",
@@ -149,6 +154,270 @@ class NewPullRequestViewModelTest {
                 vm.state.value.selectedDestination shouldBe "main"
                 vm.state.value.selectedSource shouldBe "feature/y"
                 vm.state.value.reviewers.map { it.uuid } shouldBe listOf("{reviewer}")
+                vm.state.value.reviewersLoad shouldBe ReviewersLoad.Loaded
+            }
+        }
+
+    @Test
+    fun `start - shows the reviewers as loading until the default reviewers resolve`(): Unit =
+        runBlocking {
+            // GIVEN
+            val gate = CompletableDeferred<List<ReviewerCandidate>?>()
+            val vm = buildViewModel(
+                scope = this,
+                initialTitle = "t",
+                loadDefaultReviewers = { gate.await() }
+            )
+
+            // WHEN
+            vm.start()
+            repeat(START_SETTLE_YIELDS) { yield() }
+
+            // THEN the rest of the form settles while the default reviewers are held back
+            assertSoftly {
+                vm.state.value.reviewersLoad shouldBe ReviewersLoad.Loading
+                vm.state.value.reviewers shouldBe emptyList()
+                NewPullRequestSubmitRules.areCreateButtonsEnabled(vm.state.value) shouldBe false
+            }
+
+            gate.complete(defaultReviewers)
+            drain(this)
+
+            assertSoftly {
+                vm.state.value.reviewersLoad shouldBe ReviewersLoad.Loaded
+                vm.state.value.reviewers.map { it.uuid } shouldBe listOf("{reviewer}")
+            }
+        }
+
+    @Test
+    fun `start - shows the default reviewers without waiting for the workspace members`(): Unit =
+        runBlocking {
+            // GIVEN
+            val gate = CompletableDeferred<ReviewerCandidates?>()
+            val vm = buildViewModel(
+                scope = this,
+                loadReviewerCandidates = { gate.await() }
+            )
+
+            // WHEN
+            vm.start()
+            repeat(START_SETTLE_YIELDS) { yield() }
+
+            // THEN the default reviewers arrive independently of the popup candidates
+            assertSoftly {
+                vm.state.value.reviewersLoad shouldBe ReviewersLoad.Loaded
+                vm.state.value.reviewers.map { it.uuid } shouldBe listOf("{reviewer}")
+            }
+
+            gate.complete(candidates)
+            drain(this)
+        }
+
+    @Test
+    fun `start - loads the current user and the default reviewers in parallel`(): Unit =
+        runBlocking {
+            // GIVEN
+            val currentUserGate = CompletableDeferred<String?>()
+            var defaultsInvoked = false
+            val vm = buildViewModel(
+                scope = this,
+                loadCurrentUserUuid = { currentUserGate.await() },
+                loadDefaultReviewers = {
+                    defaultsInvoked = true
+                    defaultReviewers
+                }
+            )
+
+            // WHEN
+            vm.start()
+            repeat(START_SETTLE_YIELDS) { yield() }
+
+            // THEN the defaults started while the current user is still loading
+            defaultsInvoked shouldBe true
+
+            currentUserGate.complete("{me}")
+            drain(this)
+        }
+
+    @Test
+    fun `start - marks the default reviewers as failed and keeps the list when they cannot be loaded`(): Unit =
+        runBlocking {
+            // GIVEN
+            val vm = buildViewModel(
+                scope = this,
+                initialTitle = "a title",
+                loadDefaultReviewers = { null }
+            )
+
+            // WHEN
+            vm.start()
+            drain(this)
+
+            // THEN a failed load is visible and does not block creation
+            assertSoftly {
+                vm.state.value.reviewersLoad shouldBe ReviewersLoad.Failed
+                vm.state.value.reviewers shouldBe emptyList()
+                NewPullRequestSubmitRules.areCreateButtonsEnabled(vm.state.value) shouldBe true
+            }
+        }
+
+    @Test
+    fun `onRetryDefaultReviewersClicked - reloads the default reviewers after a failure`(): Unit =
+        runBlocking {
+            // GIVEN
+            var calls = 0
+            val vm = buildViewModel(
+                scope = this,
+                loadDefaultReviewers = {
+                    calls++
+                    if (calls == 1) null else defaultReviewers
+                }
+            )
+            vm.start()
+            drain(this)
+
+            // WHEN
+            vm.onRetryDefaultReviewersClicked()
+            drain(this)
+
+            // THEN
+            assertSoftly {
+                vm.state.value.reviewersLoad shouldBe ReviewersLoad.Loaded
+                vm.state.value.reviewers.map { it.uuid } shouldBe listOf("{reviewer}")
+                calls shouldBe 2
+            }
+        }
+
+    @Test
+    fun `start - keeps a reviewer added while the default reviewers were loading`(): Unit =
+        runBlocking {
+            // GIVEN
+            val gate = CompletableDeferred<List<ReviewerCandidate>?>()
+            var searchRequest: ReviewerSearchRequest? = null
+            val vm = buildViewModel(
+                scope = this,
+                loadDefaultReviewers = { gate.await() },
+                openReviewerSearch = { searchRequest = it }
+            )
+            vm.start()
+            vm.onAddReviewerClicked()
+
+            // WHEN the user adds a reviewer before the defaults arrive
+            searchRequest?.onSelected(
+                ReviewerCandidate(uuid = "{other}", displayName = "Other", nickname = null, avatarUrl = null)
+            )
+            gate.complete(defaultReviewers)
+            drain(this)
+
+            // THEN the user's reviewer stays first and the missing defaults are appended
+            vm.state.value.reviewers.map { it.uuid } shouldBe listOf("{other}", "{reviewer}")
+        }
+
+    @Test
+    fun `start - does not duplicate a default reviewer the user already added while loading`(): Unit =
+        runBlocking {
+            // GIVEN
+            val gate = CompletableDeferred<List<ReviewerCandidate>?>()
+            var searchRequest: ReviewerSearchRequest? = null
+            val vm = buildViewModel(
+                scope = this,
+                loadDefaultReviewers = { gate.await() },
+                openReviewerSearch = { searchRequest = it }
+            )
+            vm.start()
+            vm.onAddReviewerClicked()
+
+            // WHEN the user adds a reviewer who is also a default
+            searchRequest?.onSelected(defaultReviewers.first { reviewer -> reviewer.uuid == "{reviewer}" })
+            gate.complete(defaultReviewers)
+            drain(this)
+
+            // THEN
+            vm.state.value.reviewers.map { it.uuid } shouldBe listOf("{reviewer}")
+        }
+
+    @Test
+    fun `onAddReviewerClicked - reuses the prefetched reviewer candidates instead of loading them again`(): Unit =
+        runBlocking {
+            // GIVEN
+            var loadCount = 0
+            var searchRequest: ReviewerSearchRequest? = null
+            var loaded: ReviewerCandidates? = null
+            val vm = buildViewModel(
+                scope = this,
+                loadReviewerCandidates = {
+                    loadCount++
+                    candidates
+                },
+                openReviewerSearch = { searchRequest = it }
+            )
+            vm.start()
+            drain(this)
+            vm.onAddReviewerClicked()
+
+            // WHEN
+            searchRequest?.loadCandidates { loaded = it }
+            drain(this)
+
+            // THEN
+            assertSoftly {
+                loadCount shouldBe 1
+                loaded shouldBe candidates
+            }
+        }
+
+    @Test
+    fun `onAddReviewerClicked - passes the link anchor to the reviewer search request`(): Unit =
+        runBlocking {
+            // GIVEN
+            var searchRequest: ReviewerSearchRequest? = null
+            val vm = buildViewModel(
+                scope = this,
+                openReviewerSearch = { searchRequest = it }
+            )
+            val anchor = ReviewerSearchAnchor(x = 10, top = 20, bottom = 40)
+
+            // WHEN
+            vm.onAddReviewerClicked(anchor = anchor)
+
+            // THEN
+            searchRequest?.anchor shouldBe anchor
+        }
+
+    @Test
+    fun `onAddReviewerClicked - leaves the anchor null without a link position`(): Unit =
+        runBlocking {
+            // GIVEN
+            var searchRequest: ReviewerSearchRequest? = null
+            val vm = buildViewModel(
+                scope = this,
+                openReviewerSearch = { searchRequest = it }
+            )
+
+            // WHEN
+            vm.onAddReviewerClicked()
+
+            // THEN
+            searchRequest?.anchor shouldBe null
+        }
+
+    @Test
+    fun `start - applies the default reviewers without excluding the author when the current user is unknown`(): Unit =
+        runBlocking {
+            // GIVEN
+            val vm = buildViewModel(
+                scope = this,
+                loadCurrentUserUuid = { null }
+            )
+
+            // WHEN
+            vm.start()
+            drain(this)
+
+            // THEN
+            assertSoftly {
+                vm.state.value.reviewersLoad shouldBe ReviewersLoad.Loaded
+                vm.state.value.reviewers.map { it.uuid } shouldBe listOf("{me}", "{reviewer}")
             }
         }
 
@@ -296,6 +565,43 @@ class NewPullRequestViewModelTest {
                 failedCalled shouldBe true
                 vm.state.value.failureMessage shouldBe "no changes"
                 vm.state.value.isSubmitting shouldBe false
+            }
+        }
+
+    @Test
+    fun `create Failed - shows the timeout message when Bitbucket did not answer in time`(): Unit =
+        runBlocking {
+            // GIVEN
+            val vm = buildViewModel(
+                scope = this,
+                createPullRequest = { CreatePullRequestResult.Failed(isTimeout = true) }
+            )
+            vm.start()
+            drain(this)
+            vm.onTitleChanged("a title")
+
+            // WHEN
+            vm.onCreatePullRequestClicked()
+            drain(this)
+
+            // THEN
+            assertSoftly {
+                vm.state.value.failureMessage shouldBe "timed out"
+                vm.state.value.isSubmitting shouldBe false
+            }
+        }
+
+    @Test
+    fun `failureMessageFor - prefers the Bitbucket message, then the timeout message, then the generic one`(): Unit =
+        runBlocking {
+            // GIVEN
+            val vm = buildViewModel(scope = this)
+
+            // WHEN / THEN
+            assertSoftly {
+                vm.failureMessageFor(CreatePullRequestResult.Failed(message = "no changes", isTimeout = true)) shouldBe "no changes"
+                vm.failureMessageFor(CreatePullRequestResult.Failed(isTimeout = true)) shouldBe "timed out"
+                vm.failureMessageFor(CreatePullRequestResult.Failed()) shouldBe "generic"
             }
         }
 
@@ -562,5 +868,6 @@ class NewPullRequestViewModelTest {
 
     private companion object {
         const val STALE_READ_YIELDS = 5
+        const val START_SETTLE_YIELDS = 10
     }
 }

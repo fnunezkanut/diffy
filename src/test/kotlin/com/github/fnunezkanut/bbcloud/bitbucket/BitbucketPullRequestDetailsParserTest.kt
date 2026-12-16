@@ -392,15 +392,119 @@ class BitbucketPullRequestDetailsParserTest {
         }
 
         @Test
-        fun `parseDefaultReviewerUuids - should return reviewer uuids`() {
+        fun `parseDefaultReviewers - should return each default reviewer with name and avatar`() {
             // GIVEN
-            val json = """{ "values": [ { "user": { "uuid": "{a}" }, "reviewer_type": "project" }, { "user": { "uuid": "{b}" } } ] }"""
+            val json =
+                """
+                {
+                  "values": [
+                    {
+                      "reviewer_type": "project",
+                      "user": {
+                        "uuid": "{a}",
+                        "account_id": "712020:aaaa-bbbb",
+                        "display_name": "Anna Lee",
+                        "nickname": "alee",
+                        "links": { "avatar": { "href": "https://avatar/a" } }
+                      }
+                    },
+                    {
+                      "reviewer_type": "repository",
+                      "user": {
+                        "uuid": "{b}",
+                        "account_id": "712020:bbbb-cccc",
+                        "display_name": "Bob Brown",
+                        "nickname": "bobby",
+                        "links": { "avatar": { "href": "https://avatar/b" } }
+                      }
+                    }
+                  ]
+                }
+                """.trimIndent()
 
             // WHEN
-            val uuids = BitbucketPullRequestResponseParser.parseDefaultReviewerUuids(json)
+            val reviewers = BitbucketPullRequestResponseParser.parseDefaultReviewers(json)
 
             // THEN
-            uuids shouldBe setOf("{a}", "{b}")
+            reviewers shouldBe listOf(
+                ReviewerCandidate(
+                    uuid = "{a}",
+                    displayName = "Anna Lee",
+                    nickname = "alee",
+                    avatarUrl = "https://avatar/a",
+                    accountId = "712020:aaaa-bbbb"
+                ),
+                ReviewerCandidate(
+                    uuid = "{b}",
+                    displayName = "Bob Brown",
+                    nickname = "bobby",
+                    avatarUrl = "https://avatar/b",
+                    accountId = "712020:bbbb-cccc"
+                )
+            )
+        }
+
+        @Test
+        fun `parseDefaultReviewers - should drop entries without a uuid or a name and remove duplicates`() {
+            // GIVEN
+            val json =
+                """
+                {
+                  "values": [
+                    { "reviewer_type": "repository" },
+                    { "user": { "display_name": "No Uuid" } },
+                    { "user": { "uuid": "{nameless}" } },
+                    {
+                      "reviewer_type": "repository",
+                      "user": { "uuid": "{a}", "display_name": "Anna Lee" }
+                    },
+                    {
+                      "reviewer_type": "project",
+                      "user": { "uuid": "{a}", "display_name": "Anna Lee" }
+                    }
+                  ]
+                }
+                """.trimIndent()
+
+            // WHEN
+            val reviewers = BitbucketPullRequestResponseParser.parseDefaultReviewers(json)
+
+            // THEN
+            reviewers shouldBe listOf(
+                ReviewerCandidate(uuid = "{a}", displayName = "Anna Lee", nickname = null, avatarUrl = null)
+            )
+        }
+
+        @Test
+        fun `parseDefaultReviewers - should fall back to the nickname when the display name is blank`() {
+            // GIVEN
+            val json =
+                """
+                { "values": [ { "user": { "uuid": "{a}", "display_name": "  ", "nickname": "alee" } } ] }
+                """.trimIndent()
+
+            // WHEN
+            val reviewers = BitbucketPullRequestResponseParser.parseDefaultReviewers(json)
+
+            // THEN
+            reviewers.single().displayName shouldBe "alee"
+        }
+
+        @Test
+        fun `buildEffectiveDefaultReviewersUrl - should request the user fields needed to show each reviewer`() {
+            // WHEN
+            val url = BitbucketPullRequestResponseParser.buildEffectiveDefaultReviewersUrl(
+                workspace = "my-workspace",
+                repoSlug = "examplerepo"
+            ).toHttpUrl()
+
+            // THEN
+            assertSoftly(url) {
+                encodedPath shouldBe "/2.0/repositories/my-workspace/examplerepo/effective-default-reviewers"
+                queryParameter("pagelen") shouldBe "100"
+                queryParameter("fields") shouldBe
+                    "next,values.user.uuid,values.user.account_id,values.user.display_name,values.user.nickname,values.user.links.avatar.href"
+            }
         }
 
         private fun reviewer(uuid: String, displayName: String): String {

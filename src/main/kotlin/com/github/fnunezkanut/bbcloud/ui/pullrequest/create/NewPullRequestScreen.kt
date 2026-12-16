@@ -20,8 +20,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -30,9 +34,11 @@ import com.github.fnunezkanut.bbcloud.ui.main.MainPanelStatusSupport
 import com.github.fnunezkanut.bbcloud.ui.main.MarkdownDraftEditor
 import com.github.fnunezkanut.bbcloud.ui.main.ReviewerIdentityRow
 import com.github.fnunezkanut.bbcloud.ui.main.TitledCardBox
+import com.github.fnunezkanut.bbcloud.ui.main.reviewerSearchAnchor
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.toComposeImageBitmap
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.CheckboxRow
+import org.jetbrains.jewel.ui.component.CircularProgressIndicator
 import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
@@ -228,9 +234,14 @@ private fun WorkingTreeWarning(state: NewPullRequestUiState, viewModel: NewPullR
 
 @Composable
 private fun ReviewersCard(state: NewPullRequestUiState, viewModel: NewPullRequestViewModel) {
+    var addReviewerBounds by remember { mutableStateOf<Rect?>(null) }
+    val density = LocalDensity.current
     TitledCardBox(title = DiffyBundle.message("newPr.reviewers.label")) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (state.reviewers.isEmpty()) {
+            if (state.reviewersLoad == ReviewersLoad.Failed) {
+                ReviewersFailedRow(onRetry = viewModel::onRetryDefaultReviewersClicked)
+            }
+            if (state.reviewersLoad == ReviewersLoad.Loaded && state.reviewers.isEmpty()) {
                 Text(text = DiffyBundle.message("main.branch.reviewers.empty"), color = JewelTheme.globalColors.text.info)
             }
             state.reviewers.forEach { reviewer ->
@@ -246,15 +257,44 @@ private fun ReviewersCard(state: NewPullRequestUiState, viewModel: NewPullReques
                     onRemove = { viewModel.onRemoveReviewerClicked(reviewer.uuid) }
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (state.reviewersLoad == ReviewersLoad.Loading) {
+                ReviewersLoadingRow()
+            }
+            Row(
+                modifier = Modifier.onGloballyPositioned { coordinates -> addReviewerBounds = coordinates.boundsInRoot() },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Icon(key = AllIconsKeys.General.Add, contentDescription = null)
                 Link(
                     text = DiffyBundle.message("main.branch.reviewers.add"),
-                    onClick = viewModel::onAddReviewerClicked,
+                    onClick = {
+                        viewModel.onAddReviewerClicked(
+                            anchor = addReviewerBounds?.let { bounds ->
+                                reviewerSearchAnchor(boundsInRoot = bounds, density = density.density)
+                            }
+                        )
+                    },
                     enabled = !state.isSubmitting
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ReviewersLoadingRow() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        CircularProgressIndicator()
+        Text(text = DiffyBundle.message("newPr.reviewers.loading"), color = JewelTheme.globalColors.text.info)
+    }
+}
+
+@Composable
+private fun ReviewersFailedRow(onRetry: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(text = DiffyBundle.message("newPr.reviewers.failed"), color = MainPanelStatusSupport.errorForeground())
+        Link(text = DiffyBundle.message("newPr.reviewers.retry"), onClick = onRetry)
     }
 }
 

@@ -49,6 +49,27 @@ class PullRequestOverviewViewModelTest {
     }
 
     @Test
+    fun `onAddReviewer - should pass the link anchor to the reviewer search request`() {
+        // GIVEN
+        var searchRequest: ReviewerSearchRequest? = null
+        val viewModel = createViewModel(openSearchPopup = { searchRequest = it })
+        val scope = CoroutineScope(SupervisorJob())
+        val anchor = ReviewerSearchAnchor(x = 5, top = 6, bottom = 7)
+
+        try {
+            viewModel.showReviewers(details = pullRequestDetails(description = null), coroutineScope = scope)
+
+            // WHEN
+            viewModel.onAddReviewer(anchor = anchor)
+
+            // THEN
+            searchRequest?.anchor shouldBe anchor
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `description editing - should open and cancel without changing raw Markdown`() {
         // GIVEN
         val viewModel = createViewModel()
@@ -1017,6 +1038,7 @@ class PullRequestOverviewViewModelTest {
         isRebaseAvailable: () -> Boolean = { false },
         onRebaseWithAi: () -> Unit = {},
         onRetryChecksRequested: () -> Unit = {},
+        openSearchPopup: (ReviewerSearchRequest) -> Unit = {},
         clock: () -> Instant = { Instant.parse("2026-11-10T10:00:00Z") }
     ): PullRequestOverviewViewModel {
         return PullRequestOverviewViewModel(
@@ -1024,7 +1046,7 @@ class PullRequestOverviewViewModelTest {
             taskEditor = mockk(relaxed = true),
             descriptionEditor = mockk(relaxed = true),
             workspaceSlug = { workspace },
-            openSearchPopup = {},
+            openSearchPopup = openSearchPopup,
             isAirAvailable = isAirAvailable,
             onExplainWithAi = onExplainWithAi,
             onReviewWithAi = onReviewWithAi,

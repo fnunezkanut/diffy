@@ -75,7 +75,7 @@ internal fun localBranchCheckoutBlockedByOperation(state: GitViewUiState): Boole
  * is in progress. A branch another worktree holds stays enabled so that choosing it explains the lock.
  */
 internal fun localBranchCheckoutEnabled(ref: GitRefEntry, state: GitViewUiState): Boolean {
-    if (state.branchCheckoutInProgress || state.worktreeDetachInProgress) {
+    if (state.branchCheckoutInProgress || state.worktreeDetachInProgress || state.branchRenameInProgress) {
         return false
     }
     if (localBranchCheckoutBlockedByOperation(state = state)) {

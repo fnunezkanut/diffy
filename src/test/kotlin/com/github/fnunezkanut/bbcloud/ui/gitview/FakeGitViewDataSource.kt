@@ -17,6 +17,7 @@ import com.github.fnunezkanut.bbcloud.git.view.GitViewDataSource
 import com.github.fnunezkanut.bbcloud.git.view.GitViewResult
 import com.github.fnunezkanut.bbcloud.git.view.HistoryOrder
 import com.github.fnunezkanut.bbcloud.git.view.HistoryScope
+import com.github.fnunezkanut.bbcloud.git.view.RemoteRenameOutcome
 import kotlinx.coroutines.CompletableDeferred
 import kotlin.time.Instant
 
@@ -64,6 +65,12 @@ internal fun testBranchInfo(
 
 /** One recorded call to [FakeGitViewDataSource.createBranch]. */
 internal data class CreateBranchCall(val name: String, val startPoint: String, val checkout: Boolean)
+
+/** One recorded call to [FakeGitViewDataSource.renameBranch]. */
+internal data class RenameBranchCall(val oldName: String, val newName: String)
+
+/** One recorded call to [FakeGitViewDataSource.renameRemoteBranch]. */
+internal data class RenameRemoteBranchCall(val remote: String, val oldBranch: String, val newBranch: String, val localBranch: String)
 
 /** One recorded call to [FakeGitViewDataSource.createTag]. */
 internal data class CreateTagCall(val name: String, val commitHash: String)
@@ -124,12 +131,17 @@ internal class FakeGitViewDataSource(
     var deleteLocalBranchResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
     var deleteRemoteBranchResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
     var createBranchResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
+    var renameBranchResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
+    var renameRemoteBranchResult: GitViewResult<RemoteRenameOutcome> =
+        GitViewResult.Success(RemoteRenameOutcome.Renamed)
     var createTagResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
     var checkoutBranchResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
     var branchMergeState: BranchMergeState = BranchMergeState.MERGED
     val deleteLocalBranchCalls = mutableListOf<Pair<String, Boolean>>()
     val deleteRemoteBranchCalls = mutableListOf<Pair<String, String>>()
     val createBranchCalls = mutableListOf<CreateBranchCall>()
+    val renameBranchCalls = mutableListOf<RenameBranchCall>()
+    val renameRemoteBranchCalls = mutableListOf<RenameRemoteBranchCall>()
     val createTagCalls = mutableListOf<CreateTagCall>()
     var deleteLocalTagResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
     var deleteRemoteTagResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
@@ -158,6 +170,12 @@ internal class FakeGitViewDataSource(
     /** When set, [createBranch] suspends until it completes; lets a test hold a creation open. */
     var createBranchGate: CompletableDeferred<Unit>? = null
 
+    /** When set, [renameBranch] suspends until it completes; lets a test hold a rename open. */
+    var renameBranchGate: CompletableDeferred<Unit>? = null
+
+    /** When set, [renameRemoteBranch] suspends until it completes; lets a test hold the remote rename open. */
+    var renameRemoteBranchGate: CompletableDeferred<Unit>? = null
+
     /** When set, [createTag] suspends until it completes; lets a test hold a tag creation open. */
     var createTagGate: CompletableDeferred<Unit>? = null
 
@@ -166,6 +184,9 @@ internal class FakeGitViewDataSource(
 
     /** Runs at the start of [createBranch]; a test throws a `CancellationException` here to cancel the creation. */
     var onCreateBranch: () -> Unit = {}
+
+    /** Runs at the start of [renameBranch]; a test throws a `CancellationException` here to cancel the rename. */
+    var onRenameBranch: () -> Unit = {}
 
     /** Runs at the start of [deleteRemoteBranch]; a test throws a `CancellationException` here to cancel the deletion. */
     var onDeleteRemoteBranch: () -> Unit = {}
@@ -377,6 +398,24 @@ internal class FakeGitViewDataSource(
         createBranchGate?.await()
         createBranchCalls += CreateBranchCall(name = name, startPoint = startPoint, checkout = checkout)
         return createBranchResult
+    }
+
+    override suspend fun renameBranch(oldName: String, newName: String): GitViewResult<Unit> {
+        onRenameBranch()
+        renameBranchGate?.await()
+        renameBranchCalls += RenameBranchCall(oldName = oldName, newName = newName)
+        return renameBranchResult
+    }
+
+    override suspend fun renameRemoteBranch(remote: String, oldBranch: String, newBranch: String, localBranch: String): GitViewResult<RemoteRenameOutcome> {
+        renameRemoteBranchGate?.await()
+        renameRemoteBranchCalls += RenameRemoteBranchCall(
+            remote = remote,
+            oldBranch = oldBranch,
+            newBranch = newBranch,
+            localBranch = localBranch
+        )
+        return renameRemoteBranchResult
     }
 
     override suspend fun createTag(name: String, commitHash: String): GitViewResult<Unit> {

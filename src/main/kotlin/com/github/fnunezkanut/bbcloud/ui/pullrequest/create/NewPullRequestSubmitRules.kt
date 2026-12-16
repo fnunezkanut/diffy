@@ -7,7 +7,7 @@ object NewPullRequestSubmitRules {
         return existing !is ExistingPullRequestCheck.Found
     }
 
-    /** The create buttons are enabled only when the form holds a complete, submittable, non-blocked selection. */
+    /** The create buttons are enabled only when the form holds a complete, submittable, non-blocked selection and the default reviewers are no longer loading. */
     fun areCreateButtonsEnabled(state: NewPullRequestUiState): Boolean {
         if (state.title.isBlank()) {
             return false
@@ -24,6 +24,9 @@ object NewPullRequestSubmitRules {
             return false
         }
         if (state.existingPullRequest is ExistingPullRequestCheck.Checking) {
+            return false
+        }
+        if (state.reviewersLoad == ReviewersLoad.Loading) {
             return false
         }
         val workingTree = state.workingTree

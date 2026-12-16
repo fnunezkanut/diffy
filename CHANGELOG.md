@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## *1.22.0* - 2026-12-16
+* Added: Visual Git's local branch menu now has Rename Branch, with live validation, optional remote branch renaming, and a warning when open pull requests use that remote branch as their source. It is hidden for main/master, rejects those names, and is unavailable during merge, rebase, cherry-pick or revert, or for pull request work tree branches
+* Changed: the yellow "behind destination" bar keeps "Rebase currently in progress" after a work tree rebase until it is pushed and Bitbucket updates its commit count, instead of restoring the AI rebase link early
+* Fixed: tooltips no longer cover the hovered control; one-line editor bar tooltips appear above or below the bar, and long tooltips wrap
+* Changed: Create pull request loads default reviewers without waiting for the full workspace member list, showing a spinner and disabling both create buttons until loading finishes. Failures offer Retry, and reviewers added while loading are kept
+* Fixed: pull request creation now waits up to 60 seconds. On timeout, Diffy checks whether Bitbucket created it and opens it if so; otherwise it reports that Bitbucket did not respond in time
+
 ## *1.21.0* - 2026-12-14
 * Added: Chrome and Firefox extensions (1.21.0) add a "Clone in IntelliJ" card to Bitbucket's clone dialog, backed by `/api/diffy/clone`; repositories clone over SSH into the Projects Directory, are added to Watched Projects and open in a new IntelliJ window, or open directly if already cloned
 * Changed: the Visual Git toolbar row no longer shows branch details; it appears only during a rebase, merge, cherry-pick or revert, when the branch is checked out in another worktree, or when a worktree folder is missing

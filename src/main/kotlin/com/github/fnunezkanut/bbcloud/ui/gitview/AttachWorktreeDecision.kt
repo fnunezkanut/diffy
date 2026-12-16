@@ -92,6 +92,7 @@ fun worktreeAttachEnabled(ref: GitRefEntry, state: GitViewUiState): Boolean {
         !state.worktreeDetachInProgress &&
         !state.branchDeletionInProgress &&
         !state.branchCheckoutInProgress &&
+        !state.branchRenameInProgress &&
         attachWorktreeDecision(
             ref = ref,
             states = state.branchWorktreeStates,

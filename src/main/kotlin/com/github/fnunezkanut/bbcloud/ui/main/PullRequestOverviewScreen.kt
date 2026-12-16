@@ -31,9 +31,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
@@ -430,8 +434,9 @@ private fun SectionStatus(statusIcon: SectionStatusIcon, tooltip: String?) {
 
 /** An inline icon-and-text link rendered as a clickable Row, since Jewel's Link has no icon slot. */
 @Composable
-private fun IconLink(text: String, icon: IconKey, enabled: Boolean, onClick: () -> Unit) {
+private fun IconLink(text: String, icon: IconKey, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Row(
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -624,6 +629,8 @@ private fun checkStatusIconKey(kind: CheckRowIcon): IconKey {
 private fun ReviewersCard(viewModel: PullRequestOverviewViewModel) {
     val state by viewModel.state
     val reviewers = state.reviewers
+    var addReviewerBounds by remember { mutableStateOf<Rect?>(null) }
+    val density = LocalDensity.current
     CollapsibleSection(
         title = reviewers.title,
         isExpanded = reviewers.isExpanded,
@@ -648,7 +655,14 @@ private fun ReviewersCard(viewModel: PullRequestOverviewViewModel) {
                 text = DiffyBundle.message("main.branch.reviewers.add"),
                 icon = AllIconsKeys.General.Add,
                 enabled = !reviewers.isUpdating,
-                onClick = viewModel::onAddReviewer
+                onClick = {
+                    viewModel.onAddReviewer(
+                        anchor = addReviewerBounds?.let { bounds ->
+                            reviewerSearchAnchor(boundsInRoot = bounds, density = density.density)
+                        }
+                    )
+                },
+                modifier = Modifier.onGloballyPositioned { coordinates -> addReviewerBounds = coordinates.boundsInRoot() }
             )
         }
     }

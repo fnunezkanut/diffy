@@ -160,7 +160,7 @@ class CheckedOutBranchPanel(
             coroutineScope = request.coroutineScope,
             onSelected = request.onSelected
         )
-        popup.show(anchor = detailComposeComponent)
+        popup.show(host = detailComposeComponent, anchor = request.anchor)
         request.loadCandidates { candidates -> popup.showCandidates(candidates) }
     }
 

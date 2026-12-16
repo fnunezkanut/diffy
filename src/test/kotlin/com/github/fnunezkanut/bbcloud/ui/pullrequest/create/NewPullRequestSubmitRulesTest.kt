@@ -15,6 +15,7 @@ class NewPullRequestSubmitRulesTest {
             selectedSource = "feature/x",
             destinationOptions = listOf("main"),
             selectedDestination = "main",
+            reviewersLoad = ReviewersLoad.Loaded,
             existingPullRequest = ExistingPullRequestCheck.None,
             workingTree = WorkingTreeCheck.Clean
         )
@@ -61,6 +62,15 @@ class NewPullRequestSubmitRulesTest {
             NewPullRequestSubmitRules.areCreateButtonsEnabled(validState().copy(existingPullRequest = ExistingPullRequestCheck.Checking)) shouldBe false
             NewPullRequestSubmitRules.areCreateButtonsEnabled(validState().copy(isSubmitting = true)) shouldBe false
             NewPullRequestSubmitRules.areCreateButtonsEnabled(validState().copy(branchesLoad = BranchesLoad.Failed)) shouldBe false
+        }
+    }
+
+    @Test
+    fun `areCreateButtonsEnabled - should wait for the default reviewers but not block on a failed load`() {
+        assertSoftly {
+            NewPullRequestSubmitRules.areCreateButtonsEnabled(validState().copy(reviewersLoad = ReviewersLoad.Loading)) shouldBe false
+            NewPullRequestSubmitRules.areCreateButtonsEnabled(validState().copy(reviewersLoad = ReviewersLoad.Failed)) shouldBe true
+            NewPullRequestSubmitRules.areCreateButtonsEnabled(validState().copy(reviewersLoad = ReviewersLoad.Loaded)) shouldBe true
         }
     }
 

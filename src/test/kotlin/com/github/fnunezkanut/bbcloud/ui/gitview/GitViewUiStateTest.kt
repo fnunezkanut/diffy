@@ -980,6 +980,10 @@ class GitViewUiStateTest {
                 ) shouldBe false
                 pushAvailable(
                     pushState(info = testBranchInfo(), remotes = listOf("origin"), refs = listOf(ref(GitRefKind.LOCAL, "main")))
+                        .copy(branchRenameInProgress = true)
+                ) shouldBe false
+                pushAvailable(
+                    pushState(info = testBranchInfo(), remotes = listOf("origin"), refs = listOf(ref(GitRefKind.LOCAL, "main")))
                 ) shouldBe true
             }
         }

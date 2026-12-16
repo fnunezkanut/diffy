@@ -14,10 +14,14 @@ import com.github.fnunezkanut.bbcloud.git.WorkingTreeStatus
 import com.github.fnunezkanut.bbcloud.ui.main.AuthorAvatarCache
 import com.github.fnunezkanut.bbcloud.ui.main.CommentComposerViewModel
 import com.github.fnunezkanut.bbcloud.ui.main.CommentInput
+import com.github.fnunezkanut.bbcloud.ui.main.ReviewerSearchAnchor
 import com.github.fnunezkanut.bbcloud.ui.main.ReviewerSearchRequest
 import com.intellij.openapi.diagnostic.logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -30,6 +34,8 @@ class NewPullRequestViewModel(
     private val coroutineScope: CoroutineScope,
     private val loadBranches: suspend () -> NewPullRequestBranchData?,
     private val loadReviewerCandidates: suspend () -> ReviewerCandidates?,
+    // Loads only the default reviewers (fast); the full candidate list is for the reviewer search popup.
+    private val loadDefaultReviewers: suspend () -> List<ReviewerCandidate>?,
     private val loadCurrentUserUuid: suspend () -> String?,
     private val findOpenPullRequest: suspend (source: String, destination: String) -> ExistingPullRequestLookupResult,
     private val createPullRequest: suspend (NewPullRequest) -> CreatePullRequestResult,
@@ -51,6 +57,8 @@ class NewPullRequestViewModel(
     private val onOpenExistingPullRequest: (String) -> Unit,
     private val onEdtDispatcher: (() -> Unit) -> Unit,
     private val genericFailureMessage: String,
+    // Shown when Bitbucket did not answer the create in time and no pull request was found afterwards.
+    private val timeoutFailureMessage: String,
     private val descriptionPlaceholder: String,
     private val descriptionSubmitLabel: String,
     private val descriptionSubmitHint: String,
@@ -90,14 +98,17 @@ class NewPullRequestViewModel(
     private var currentUserUuid: String? = null
     private var reviewerCandidates: ReviewerCandidates? = null
     private var existingCheckJob: Job? = null
+    private var defaultReviewersJob: Job? = null
+    private var reviewerCandidatesPrefetch: Deferred<ReviewerCandidates?>? = null
     private var workingTreeJob: Job? = null
     private var lastFailurePromptKey: String? = null
 
-    /** Loads the branches, the current user uuid, and the reviewer candidates in parallel. */
+    /** Loads the branches, the current user with the default reviewers, and the popup candidates in parallel. */
     fun start() {
-        state.value = state.value.copy(branchesLoad = BranchesLoad.Loading, isReviewersLoading = true)
+        state.value = state.value.copy(branchesLoad = BranchesLoad.Loading, reviewersLoad = ReviewersLoad.Loading)
         loadBranchesInternal()
-        loadReviewersAndCurrentUser()
+        loadDefaultReviewersAndCurrentUser()
+        prefetchReviewerCandidates()
     }
 
     private fun loadBranchesInternal() {
@@ -136,24 +147,55 @@ class NewPullRequestViewModel(
         recheckWorkingTree()
     }
 
-    private fun loadReviewersAndCurrentUser() {
-        coroutineScope.launch {
-            val uuid = loadCurrentUserUuid()
-            val candidates = loadReviewerCandidates()
+    private fun loadDefaultReviewersAndCurrentUser() {
+        defaultReviewersJob?.cancel()
+        defaultReviewersJob = coroutineScope.launch {
+            val uuid = async { loadCurrentUserUuid() }
+            val defaults = async { loadDefaultReviewers() }
+            val loadedUuid = uuid.await()
+            val loadedDefaults = defaults.await()
             onEdtDispatcher {
-                currentUserUuid = uuid
-                reviewerCandidates = candidates
-                if (candidates != null) {
-                    val defaults = candidates.members.filter { member ->
-                        member.uuid in candidates.defaultReviewerUuids && member.uuid != uuid
-                    }
-                    val rows = defaults.map { member ->
-                        NewPullRequestReviewerRow(uuid = member.uuid, displayName = member.displayName, avatarUrl = member.avatarUrl)
-                    }
-                    state.value = state.value.copy(reviewers = rows, isReviewersLoading = false)
-                    prefetchReviewerAvatars(rows)
-                } else {
-                    state.value = state.value.copy(isReviewersLoading = false)
+                currentUserUuid = loadedUuid
+                applyDefaultReviewers(defaults = loadedDefaults, currentUserUuid = loadedUuid)
+            }
+        }
+    }
+
+    private fun applyDefaultReviewers(defaults: List<ReviewerCandidate>?, currentUserUuid: String?) {
+        if (defaults == null) {
+            LOG.info("Could not load the default reviewers for the new pull request form")
+            state.value = state.value.copy(reviewersLoad = ReviewersLoad.Failed)
+            return
+        }
+        val existingUuids = state.value.reviewers.map { row -> row.uuid }.toSet()
+        val appended = defaults.filter { reviewer ->
+            reviewer.uuid != currentUserUuid && reviewer.uuid !in existingUuids
+        }.map { reviewer ->
+            NewPullRequestReviewerRow(uuid = reviewer.uuid, displayName = reviewer.displayName, avatarUrl = reviewer.avatarUrl)
+        }
+        state.value = state.value.copy(reviewers = state.value.reviewers + appended, reviewersLoad = ReviewersLoad.Loaded)
+        LOG.debug("Applied ${appended.size} default reviewers to the new pull request form")
+        prefetchReviewerAvatars(appended)
+        if (currentUserUuid == null) {
+            LOG.debug("Current user uuid unknown; default reviewers are applied without excluding the author")
+        }
+    }
+
+    private fun prefetchReviewerCandidates() {
+        val prefetch = coroutineScope.async { loadReviewerCandidates() }
+        reviewerCandidatesPrefetch = prefetch
+        coroutineScope.launch {
+            val loaded = try {
+                prefetch.await()
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                LOG.debug("Could not preload reviewer candidates for the new pull request form", exception)
+                null
+            }
+            onEdtDispatcher {
+                if (reviewerCandidates == null) {
+                    reviewerCandidates = loaded
                 }
             }
         }
@@ -173,6 +215,12 @@ class NewPullRequestViewModel(
         LOG.info("User retried loading the branches in the new pull request form")
         state.value = state.value.copy(branchesLoad = BranchesLoad.Loading)
         loadBranchesInternal()
+    }
+
+    fun onRetryDefaultReviewersClicked() {
+        LOG.info("User retried loading the default reviewers in the new pull request form")
+        state.value = state.value.copy(reviewersLoad = ReviewersLoad.Loading)
+        loadDefaultReviewersAndCurrentUser()
     }
 
     fun onTitleChanged(value: String) {
@@ -309,7 +357,7 @@ class NewPullRequestViewModel(
         state.value = state.value.copy(closeSourceBranch = checked)
     }
 
-    fun onAddReviewerClicked() {
+    fun onAddReviewerClicked(anchor: ReviewerSearchAnchor? = null) {
         LOG.info("User clicked Add reviewer in the new pull request form")
         val excludedUuids = state.value.reviewers.map { it.uuid }.toSet() + setOfNotNull(currentUserUuid)
         openReviewerSearch(
@@ -323,7 +371,7 @@ class NewPullRequestViewModel(
                         onLoaded(cached)
                     } else {
                         coroutineScope.launch {
-                            val loaded = loadReviewerCandidates()
+                            val loaded = reviewerCandidatesPrefetch?.await() ?: loadReviewerCandidates()
                             onEdtDispatcher {
                                 reviewerCandidates = loaded
                                 onLoaded(loaded)
@@ -331,7 +379,8 @@ class NewPullRequestViewModel(
                         }
                     }
                 },
-                onSelected = { candidate -> onReviewerSelected(candidate) }
+                onSelected = { candidate -> onReviewerSelected(candidate) },
+                anchor = anchor
             )
         )
     }
@@ -473,12 +522,23 @@ class NewPullRequestViewModel(
                 is CreatePullRequestResult.Failed -> {
                     state.value = state.value.copy(
                         isSubmitting = false,
-                        failureMessage = result.message ?: genericFailureMessage
+                        failureMessage = failureMessageFor(result)
                     )
                     onCreateFailed(result)
                 }
             }
         }
+    }
+
+    /** Bitbucket's own message first, then the timeout message, then the generic one. */
+    fun failureMessageFor(failure: CreatePullRequestResult.Failed): String {
+        if (failure.message != null) {
+            return failure.message
+        }
+        if (failure.isTimeout) {
+            return timeoutFailureMessage
+        }
+        return genericFailureMessage
     }
 
     fun onExistingPullRequestLinkClicked() {

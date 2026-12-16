@@ -110,6 +110,9 @@ internal fun sidebarRowBackground(highlighted: Boolean, contextMenuOpen: Boolean
  * rebase, cherry-pick or revert is in progress), Create Tag (under the same availability rule), Create Pull Request,
  * Attach to Work Tree (or Detach from Work Tree when a linked work tree holds the branch; disabled while a merge,
  * rebase, cherry-pick or revert is in progress) and, for a branch no existing worktree has checked out, Delete Branch.
+ * Rename Branch sits directly above Delete Branch. It is hidden for `main` and `master`; for every other local
+ * branch it is shown disabled while a merge, rebase, cherry-pick or revert is in progress, while another branch
+ * write runs, and for a branch checked out by a pull request work tree.
  * Right-clicking a branch under Remotes offers Checkout, Copy Branch Name,
  * Delete and Create Pull Request. Right-clicking a stash offers Apply Stash and Delete Stash.
  * Rows with a context menu use the IDE's inactive tree selection fill while the menu is open.
@@ -118,6 +121,7 @@ internal fun sidebarRowBackground(highlighted: Boolean, contextMenuOpen: Boolean
 internal fun GitViewSidebar(
     viewModel: GitViewViewModel,
     onDeleteBranch: (GitRefEntry) -> Unit,
+    onRenameBranch: (GitRefEntry) -> Unit,
     onBranchFromRef: (GitRefEntry) -> Unit,
     onCreateTag: (GitTagTarget) -> Unit,
     onDeleteTag: (GitRefEntry) -> Unit,
@@ -243,11 +247,15 @@ internal fun GitViewSidebar(
                                 syncBadge = syncBadges[ref.fullName],
                                 missingOnRemote = ref.shortName in missingOnRemote,
                                 deletable = branchDeletable(ref = ref, worktrees = state.worktrees) &&
-                                    !state.branchDeletionInProgress && !state.worktreeDetachInProgress,
+                                    !state.branchDeletionInProgress && !state.worktreeDetachInProgress &&
+                                    !state.branchRenameInProgress,
                                 branchActionEnabled = state.operationState == GitOperationState.NONE,
                                 tagCreationEnabled = tagCreationEnabled,
                                 checkoutEnabled = localBranchCheckoutEnabled(ref = ref, state = state),
                                 onDelete = { onDeleteBranch(ref) },
+                                renameOffered = renameOffered(ref = ref),
+                                renameEnabled = localBranchRenameEnabled(ref = ref, state = state),
+                                onRename = { onRenameBranch(ref) },
                                 onBranch = { onBranchFromRef(ref) },
                                 onCreateTag = { onCreateTag(branchTagTarget(ref = ref, commits = state.commits)) },
                                 createPullRequestEnabled = state.repository.hasBitbucketRemote &&
@@ -279,7 +287,7 @@ internal fun GitViewSidebar(
                                 node = node,
                                 depth = 1,
                                 onRefClick = { ref -> viewModel.jumpToCommit(hash = ref.targetHash) },
-                                deleteEnabled = !state.remoteBranchDeletionInProgress,
+                                deleteEnabled = !state.remoteBranchDeletionInProgress && !state.branchRenameInProgress,
                                 createPullRequestRemoteName = state.repository.remoteName,
                                 onCheckout = onRemoteBranchCheckout,
                                 onCopyBranchName = viewModel::copyBranchName,
@@ -669,6 +677,9 @@ private fun LocalBranchRow(
     detachWorktree: Boolean,
     detachWorktreeEnabled: Boolean,
     onDelete: () -> Unit,
+    renameOffered: Boolean,
+    renameEnabled: Boolean,
+    onRename: () -> Unit,
     onBranch: () -> Unit,
     onCreateTag: () -> Unit,
     onCreatePullRequest: () -> Unit,
@@ -744,6 +755,17 @@ private fun LocalBranchRow(
                                 enabled = attachWorktreeEnabled,
                                 label = DiffyBundle.message("gitView.sidebar.branch.attachWorktree"),
                                 action = onAttachWorktree
+                            )
+                        )
+                    }
+                    if (renameOffered) {
+                        add(
+                            ContextMenuItemOption(
+                                icon = AllIconsKeys.Actions.Edit,
+                                actionType = null,
+                                enabled = renameEnabled,
+                                label = DiffyBundle.message("gitView.sidebar.branch.rename"),
+                                action = onRename
                             )
                         )
                     }

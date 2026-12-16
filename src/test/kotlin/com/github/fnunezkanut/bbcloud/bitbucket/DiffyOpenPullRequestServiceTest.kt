@@ -1473,8 +1473,8 @@ class DiffyOpenPullRequestServiceTest {
                     client.listWorkspaceMembers(workspace = "my-workspace", apiToken = "token")
                 } returns WorkspaceMembers(members = listOf(member), isTruncated = false)
                 coEvery {
-                    client.listEffectiveDefaultReviewerUuids(workspace = "my-workspace", repoSlug = "examplerepo", apiToken = "token")
-                } returns setOf("{c}")
+                    client.listEffectiveDefaultReviewers(workspace = "my-workspace", repoSlug = "examplerepo", apiToken = "token")
+                } returns listOf(member)
                 val service = DiffyOpenPullRequestService(storeWithToken("token"), client)
 
                 // WHEN
@@ -1497,7 +1497,7 @@ class DiffyOpenPullRequestServiceTest {
                 val member = ReviewerCandidate(uuid = "{c}", displayName = "Carla", nickname = null, avatarUrl = null)
                 val client = mockk<BitbucketPullRequestClient>()
                 coEvery { client.listWorkspaceMembers(any(), any()) } returns WorkspaceMembers(members = listOf(member), isTruncated = true)
-                coEvery { client.listEffectiveDefaultReviewerUuids(any(), any(), any()) } returns null
+                coEvery { client.listEffectiveDefaultReviewers(any(), any(), any()) } returns null
                 val service = DiffyOpenPullRequestService(storeWithToken("token"), client)
 
                 // WHEN
@@ -1513,7 +1513,8 @@ class DiffyOpenPullRequestServiceTest {
                 // GIVEN
                 val client = mockk<BitbucketPullRequestClient>()
                 coEvery { client.listWorkspaceMembers(any(), any()) } returns null
-                coEvery { client.listEffectiveDefaultReviewerUuids(any(), any(), any()) } returns setOf("{c}")
+                coEvery { client.listEffectiveDefaultReviewers(any(), any(), any()) } returns
+                    listOf(ReviewerCandidate(uuid = "{c}", displayName = "Carla", nickname = null, avatarUrl = null))
                 val service = DiffyOpenPullRequestService(storeWithToken("token"), client)
 
                 // WHEN
@@ -1521,6 +1522,79 @@ class DiffyOpenPullRequestServiceTest {
 
                 // THEN
                 candidates.shouldBeNull()
+            }
+
+        @Test
+        fun `defaultReviewers - should return the default reviewers without loading the workspace members`(): Unit =
+            runBlocking {
+                // GIVEN
+                val defaultReviewers = listOf(
+                    ReviewerCandidate(uuid = "{a}", displayName = "Anna", nickname = null, avatarUrl = "https://avatar/a"),
+                    ReviewerCandidate(uuid = "{b}", displayName = "Bob", nickname = null, avatarUrl = null)
+                )
+                val client = mockk<BitbucketPullRequestClient>()
+                coEvery {
+                    client.listEffectiveDefaultReviewers(
+                        workspace = "my-workspace",
+                        repoSlug = "examplerepo",
+                        apiToken = "token"
+                    )
+                } returns defaultReviewers
+                val service = DiffyOpenPullRequestService(storeWithToken("token"), client)
+
+                // WHEN
+                val result = service.defaultReviewers(projectBasePath = basePath, organizationUrl = organizationUrl)
+
+                // THEN
+                result shouldBe defaultReviewers
+                coVerify(exactly = 0) { client.listWorkspaceMembers(any(), any()) }
+            }
+
+        @Test
+        fun `defaultReviewers - should return null when the default reviewers cannot be loaded`(): Unit =
+            runBlocking {
+                // GIVEN
+                val client = mockk<BitbucketPullRequestClient>()
+                coEvery { client.listEffectiveDefaultReviewers(any(), any(), any()) } returns null
+                val service = DiffyOpenPullRequestService(storeWithToken("token"), client)
+
+                // WHEN
+                val result = service.defaultReviewers(projectBasePath = basePath, organizationUrl = organizationUrl)
+
+                // THEN
+                result.shouldBeNull()
+            }
+
+        @Test
+        fun `defaultReviewers - should return null without a stored token`(): Unit =
+            runBlocking {
+                // GIVEN
+                val client = mockk<BitbucketPullRequestClient>()
+                val service = DiffyOpenPullRequestService(storeWithToken(null), client)
+
+                // WHEN
+                val result = service.defaultReviewers(projectBasePath = basePath, organizationUrl = organizationUrl)
+
+                // THEN
+                result.shouldBeNull()
+                coVerify(exactly = 0) { client.listEffectiveDefaultReviewers(any(), any(), any()) }
+            }
+
+        @Test
+        fun `defaultReviewers - should return null when the client throws`(): Unit =
+            runBlocking {
+                // GIVEN
+                val client = mockk<BitbucketPullRequestClient>()
+                coEvery {
+                    client.listEffectiveDefaultReviewers(any(), any(), any())
+                } throws IllegalStateException("boom")
+                val service = DiffyOpenPullRequestService(storeWithToken("token"), client)
+
+                // WHEN
+                val result = service.defaultReviewers(projectBasePath = basePath, organizationUrl = organizationUrl)
+
+                // THEN
+                result.shouldBeNull()
             }
 
         private fun clientWithReviewers(vararg reviewers: PullRequestReviewer): BitbucketPullRequestClient {
@@ -2466,6 +2540,77 @@ class DiffyOpenPullRequestServiceTest {
 
                 // THEN
                 result shouldBe created
+            }
+
+        @Test
+        fun `createPullRequest - should return the open pull request as created when the create timed out`(): Unit =
+            runBlocking {
+                // GIVEN
+                val client = mockk<BitbucketPullRequestClient>()
+                val request = newRequest()
+                val found = pullRequest(id = 7, state = PullRequestState.Open, updatedOn = "2026-09-30T12:00:00Z")
+                coEvery { client.createPullRequest("my-workspace", "examplerepo", request, "token") } returns
+                    CreatePullRequestResult.Failed(isTimeout = true)
+                coEvery {
+                    client.findOpenPullRequest("my-workspace", "examplerepo", "feature/x", "main", "token")
+                } returns ExistingPullRequestLookupResult.Found(summary = found)
+                val service = DiffyOpenPullRequestService(storeWithToken("token"), client)
+
+                // WHEN
+                val result = service.createPullRequest(
+                    projectBasePath = basePath,
+                    organizationUrl = organizationUrl,
+                    request = request
+                )
+
+                // THEN
+                result shouldBe CreatePullRequestResult.Created(summary = found)
+            }
+
+        @Test
+        fun `createPullRequest - should keep the timeout failure when no open pull request is found`(): Unit =
+            runBlocking {
+                // GIVEN
+                val client = mockk<BitbucketPullRequestClient>()
+                val request = newRequest()
+                val timeout = CreatePullRequestResult.Failed(isTimeout = true)
+                coEvery { client.createPullRequest("my-workspace", "examplerepo", request, "token") } returns timeout
+                coEvery {
+                    client.findOpenPullRequest("my-workspace", "examplerepo", "feature/x", "main", "token")
+                } returns ExistingPullRequestLookupResult.None
+                val service = DiffyOpenPullRequestService(storeWithToken("token"), client)
+
+                // WHEN
+                val result = service.createPullRequest(
+                    projectBasePath = basePath,
+                    organizationUrl = organizationUrl,
+                    request = request
+                )
+
+                // THEN
+                result shouldBe timeout
+            }
+
+        @Test
+        fun `createPullRequest - should not look up an open pull request after a non-timeout failure`(): Unit =
+            runBlocking {
+                // GIVEN
+                val client = mockk<BitbucketPullRequestClient>()
+                val request = newRequest()
+                val failed = CreatePullRequestResult.Failed(message = "There are no changes to be pulled")
+                coEvery { client.createPullRequest("my-workspace", "examplerepo", request, "token") } returns failed
+                val service = DiffyOpenPullRequestService(storeWithToken("token"), client)
+
+                // WHEN
+                val result = service.createPullRequest(
+                    projectBasePath = basePath,
+                    organizationUrl = organizationUrl,
+                    request = request
+                )
+
+                // THEN
+                result shouldBe failed
+                coVerify(exactly = 0) { client.findOpenPullRequest(any(), any(), any(), any(), any()) }
             }
 
         private fun newRequest(): NewPullRequest {

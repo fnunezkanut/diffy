@@ -1,7 +1,3 @@
-@file:OptIn(
-    androidx.compose.foundation.ExperimentalFoundationApi::class,
-    org.jetbrains.jewel.foundation.ExperimentalJewelApi::class
-)
 @file:Suppress("ktlint:standard:function-naming")
 
 package com.github.fnunezkanut.bbcloud.ui.gitview
@@ -15,12 +11,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -30,9 +26,7 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
@@ -55,11 +49,25 @@ private val COMMIT_MESSAGE_MIN_HEIGHT = 40.dp
 @Composable
 internal fun GitViewCommitPanel(viewModel: GitViewViewModel) {
     val state = viewModel.state.value
-    var value by remember { mutableStateOf(TextFieldValue(state.commitMessage)) }
-    LaunchedEffect(state.commitMessage) {
-        if (state.commitMessage != value.text) {
-            value = TextFieldValue(text = state.commitMessage, selection = TextRange(state.commitMessage.length))
+    val field = remember { TextFieldState(initialText = state.commitMessage) }
+    val sync = remember { CommitMessageFieldSync(initial = state.commitMessage) }
+    LaunchedEffect(field) {
+        snapshotFlow { field.text.toString() }.collect { text ->
+            val message = sync.fromField(text = text)
+            if (message != null) {
+                viewModel.setCommitMessage(message = message)
+            }
         }
+    }
+    LaunchedEffect(state.commitMessage) {
+        val incoming = sync.fromState(message = state.commitMessage)
+        if (incoming != null) {
+            field.setTextAndPlaceCursorAtEnd(incoming)
+        }
+    }
+    val onCommit: () -> Unit = {
+        flushCommitMessage(field = field, sync = sync, viewModel = viewModel)
+        viewModel.commit()
     }
     Column(
         modifier = Modifier.fillMaxSize().background(color = panelBackground()).padding(horizontal = 8.dp, vertical = 6.dp),
@@ -67,26 +75,41 @@ internal fun GitViewCommitPanel(viewModel: GitViewViewModel) {
     ) {
         AuthorRow(label = commitAuthorLabel(author = state.commitAuthor), known = state.commitAuthor != null)
         TextArea(
-            value = value,
-            onValueChange = { updated ->
-                value = updated
-                viewModel.setCommitMessage(message = updated.text)
-            },
+            state = field,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(weight = 1f)
                 .heightIn(min = COMMIT_MESSAGE_MIN_HEIGHT)
-                .onPreviewKeyEvent { event -> commitShortcut(event = event, viewModel = viewModel) },
+                .onPreviewKeyEvent { event ->
+                    commitShortcut(event = event, field = field, sync = sync, viewModel = viewModel)
+                },
             enabled = !state.commitInProgress,
             placeholder = { Text(text = DiffyBundle.message("gitView.commit.message.placeholder")) }
         )
-        BottomRow(viewModel = viewModel)
+        BottomRow(viewModel = viewModel, onCommit = onCommit)
     }
 }
 
-private fun commitShortcut(event: androidx.compose.ui.input.key.KeyEvent, viewModel: GitViewViewModel): Boolean {
+/**
+ * Sends the field's latest text to the view model before a commit. `snapshotFlow` emits asynchronously, so without
+ * this a Cmd/Ctrl+Enter or Commit button press in the same frame as the last keystroke would commit a stale message.
+ */
+private fun flushCommitMessage(field: TextFieldState, sync: CommitMessageFieldSync, viewModel: GitViewViewModel) {
+    val message = sync.fromField(text = field.text.toString())
+    if (message != null) {
+        viewModel.setCommitMessage(message = message)
+    }
+}
+
+private fun commitShortcut(
+    event: androidx.compose.ui.input.key.KeyEvent,
+    field: TextFieldState,
+    sync: CommitMessageFieldSync,
+    viewModel: GitViewViewModel
+): Boolean {
     val isCommitKey = event.type == KeyEventType.KeyDown && event.key == Key.Enter && (event.isMetaPressed || event.isCtrlPressed)
     if (isCommitKey) {
+        flushCommitMessage(field = field, sync = sync, viewModel = viewModel)
         viewModel.commit()
     }
     return isCommitKey
@@ -105,7 +128,7 @@ private fun AuthorRow(label: String?, known: Boolean) {
 }
 
 @Composable
-private fun BottomRow(viewModel: GitViewViewModel) {
+private fun BottomRow(viewModel: GitViewViewModel, onCommit: () -> Unit) {
     val state = viewModel.state.value
     val target = pushTarget(state = state)
     val pushAllowed = pushAllowed(state = state)
@@ -148,7 +171,7 @@ private fun BottomRow(viewModel: GitViewViewModel) {
         if (state.commitInProgress) {
             CircularProgressIndicator()
         }
-        DefaultButton(onClick = viewModel::commit, enabled = blocker == null) {
+        DefaultButton(onClick = onCommit, enabled = blocker == null) {
             Text(text = DiffyBundle.message("gitView.commit.button"))
         }
     }

@@ -225,7 +225,8 @@ class DetachWorktreeDecisionTest {
             checkoutInProgress: Boolean = false,
             deletionInProgress: Boolean = false,
             pushInProgress: Boolean = false,
-            pruneInProgress: Boolean = false
+            pruneInProgress: Boolean = false,
+            renameInProgress: Boolean = false
         ): GitViewUiState {
             return GitViewUiState(
                 repository = GitViewRepository(root = Path.of("/repo")),
@@ -236,6 +237,7 @@ class DetachWorktreeDecisionTest {
                 branchDeletionInProgress = deletionInProgress,
                 pushInProgress = pushInProgress,
                 pruneInProgress = pruneInProgress,
+                branchRenameInProgress = renameInProgress,
                 branchWorktreeStates = mapOf(
                     "feat" to BranchWorktreeState.LockedByOtherWorktree(worktrees = listOf(linkedWorktree))
                 ),
@@ -272,6 +274,7 @@ class DetachWorktreeDecisionTest {
                 worktreeDetachEnabled(ref = ref(name = "feat"), state = state(deletionInProgress = true)) shouldBe false
                 worktreeDetachEnabled(ref = ref(name = "feat"), state = state(pushInProgress = true)) shouldBe false
                 worktreeDetachEnabled(ref = ref(name = "feat"), state = state(pruneInProgress = true)) shouldBe false
+                worktreeDetachEnabled(ref = ref(name = "feat"), state = state(renameInProgress = true)) shouldBe false
             }
         }
 

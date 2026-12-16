@@ -22,7 +22,11 @@ data class NewPullRequestBranchData(val branches: RepositoryBranches, val mainBr
 sealed interface CreatePullRequestResult {
     data class Created(val summary: PullRequestSummary) : CreatePullRequestResult
 
-    data class Failed(val message: String? = null, val cause: Throwable? = null) : CreatePullRequestResult
+    /**
+     * [message] is Bitbucket's error message, when it sent one. [isTimeout] is true when Bitbucket did not answer in
+     * time; the pull request may then still have been created on the server.
+     */
+    data class Failed(val message: String? = null, val cause: Throwable? = null, val isTimeout: Boolean = false) : CreatePullRequestResult
 }
 
 /** The outcome of looking up an OPEN pull request for a given source and destination branch pair. */

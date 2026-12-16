@@ -13,6 +13,9 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
 import kotlin.time.Instant
 
 @Tag("unit")
@@ -439,6 +442,66 @@ class OkHttpBitbucketPullRequestClientTest {
         }
 
     @Test
+    fun `createPullRequest - waits longer than the shared read timeout`(): Unit =
+        runBlocking {
+            // GIVEN
+            var readTimeoutMillis = 0
+            val client = OkHttpBitbucketPullRequestClient(
+                OkHttpClient.Builder()
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .addInterceptor(
+                        Interceptor { chain ->
+                            readTimeoutMillis = chain.readTimeoutMillis()
+                            jsonResponse(request = chain.request(), code = 201, body = pageCreatedJson(id = 99))
+                        }
+                    )
+                    .build()
+            )
+
+            // WHEN
+            client.createPullRequest(workspace = "workspace", repoSlug = "repo", request = newPullRequest(), apiToken = "secret")
+
+            // THEN
+            readTimeoutMillis shouldBe TimeUnit.SECONDS.toMillis(OkHttpBitbucketPullRequestClient.CREATE_READ_TIMEOUT_SECONDS).toInt()
+        }
+
+    @Test
+    fun `createPullRequest - returns a timeout failure when Bitbucket does not answer in time`(): Unit =
+        runBlocking {
+            // GIVEN
+            val timeout = SocketTimeoutException("timeout")
+            val client = OkHttpBitbucketPullRequestClient(
+                OkHttpClient.Builder()
+                    .addInterceptor(Interceptor { throw timeout })
+                    .build()
+            )
+
+            // WHEN
+            val result = client.createPullRequest(workspace = "workspace", repoSlug = "repo", request = newPullRequest(), apiToken = "secret")
+
+            // THEN
+            result shouldBe CreatePullRequestResult.Failed(cause = timeout, isTimeout = true)
+        }
+
+    @Test
+    fun `createPullRequest - returns a non-timeout failure for other IO errors`(): Unit =
+        runBlocking {
+            // GIVEN
+            val failure = IOException("connection reset")
+            val client = OkHttpBitbucketPullRequestClient(
+                OkHttpClient.Builder()
+                    .addInterceptor(Interceptor { throw failure })
+                    .build()
+            )
+
+            // WHEN
+            val result = client.createPullRequest(workspace = "workspace", repoSlug = "repo", request = newPullRequest(), apiToken = "secret")
+
+            // THEN
+            result shouldBe CreatePullRequestResult.Failed(cause = failure, isTimeout = false)
+        }
+
+    @Test
     fun `findOpenPullRequest - returns None for an empty values page`(): Unit =
         runBlocking {
             // GIVEN
@@ -731,6 +794,28 @@ class OkHttpBitbucketPullRequestClientTest {
               ]$nextField
             }
             """.trimIndent()
+    }
+
+    private fun newPullRequest(): NewPullRequest {
+        return NewPullRequest(
+            title = "a title",
+            description = "",
+            sourceBranch = "feature/x",
+            destinationBranch = "main",
+            reviewerUuids = emptyList(),
+            closeSourceBranch = true,
+            isDraft = false
+        )
+    }
+
+    private fun jsonResponse(request: Request, code: Int, body: String): Response {
+        return Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message("OK")
+            .body(body.toResponseBody("application/json".toMediaType()))
+            .build()
     }
 
     private fun capturingClient(requests: MutableList<Request>): OkHttpClient {

@@ -41,6 +41,21 @@ data class GitPushRefStatus(val localBranch: String, val accepted: Boolean, val 
 /** The outcome of [GitViewDataSource.pushBranches]. */
 data class GitPushOutcome(val refs: List<GitPushRefStatus>, val trackingFailures: List<String>, val tagsPushed: Boolean?)
 
+/** How far [GitViewDataSource.renameRemoteBranch] got. Failures carry git's error line. */
+sealed interface RemoteRenameOutcome {
+    /** The new remote branch exists, the old one is gone, and the local branch tracks the new one. */
+    data object Renamed : RemoteRenameOutcome
+
+    /** Nothing changed on the remote: the fetch or the copy failed (for example the new name already exists there). */
+    data class NotCopied(val reason: String) : RemoteRenameOutcome
+
+    /** The new remote branch was created, but the old one was kept (it moved on the remote, or deleting it was refused). */
+    data class OldKept(val reason: String) : RemoteRenameOutcome
+
+    /** The remote was renamed, but the local upstream could not be changed. */
+    data class UpstreamNotSet(val reason: String) : RemoteRenameOutcome
+}
+
 /** The successful outcome of [GitViewDataSource.pull]: whether git reported that the branch was already up to date. */
 data class GitPullOutcome(val upToDate: Boolean)
 
@@ -181,10 +196,24 @@ interface GitViewDataSource {
     suspend fun deleteRemoteBranch(remote: String, branch: String): GitViewResult<Unit>
 
     /**
+     * Renames [oldBranch] to [newBranch] on [remote], then points [localBranch] at the new remote-tracking branch.
+     * Fetches the old branch, copies its remote commit with an empty lease, deletes the old branch with a lease on
+     * that commit, and sets the upstream. Never forces and never pushes local commits; a pre-push hook may reject the
+     * copy. The result says how far the sequence got: [RemoteRenameOutcome.NotCopied],
+     * [RemoteRenameOutcome.OldKept], [RemoteRenameOutcome.UpstreamNotSet] or [RemoteRenameOutcome.Renamed].
+     */
+    suspend fun renameRemoteBranch(remote: String, oldBranch: String, newBranch: String, localBranch: String): GitViewResult<RemoteRenameOutcome>
+
+    /**
      * Creates local branch [name] at [startPoint]. With [checkout] true runs `git checkout -b`; otherwise `git branch`.
      * Blank/option-like names or start points, and names that are not valid refs, fail without running git.
      */
     suspend fun createBranch(name: String, startPoint: String, checkout: Boolean): GitViewResult<Unit>
+
+    /**
+     * `git branch -m <old> <new>`. Never uses `-M`. Invalid or option-like names fail without running git.
+     */
+    suspend fun renameBranch(oldName: String, newName: String): GitViewResult<Unit>
 
     /**
      * Creates the lightweight local tag [name] at [commitHash]. Never forces, moves an existing tag, or changes the

@@ -492,6 +492,108 @@ class GitCliGitViewDataSource(
         }
     }
 
+    override suspend fun renameRemoteBranch(remote: String, oldBranch: String, newBranch: String, localBranch: String): GitViewResult<RemoteRenameOutcome> {
+        if (!isValidRefArgument(value = remote) ||
+            !isValidRefArgument(value = oldBranch) ||
+            !isValidBranchName(name = newBranch) ||
+            !isValidRefArgument(value = localBranch)
+        ) {
+            LOG.debug("Refusing to rename a remote branch with invalid names")
+            return GitViewResult.Failure(message = "Invalid remote branch name")
+        }
+        val pushUrls = loadRemotePushUrls()
+        val pushUrl = (pushUrls as? GitViewResult.Success)?.value?.get(remote)
+        val fetchUrls = loadRemoteUrls()
+        val fetchUrl = (fetchUrls as? GitViewResult.Success)?.value?.get(remote)?.firstOrNull()
+        return withContext(ioDispatcher) {
+            val fetchResult = writeRunner.run(
+                project = project,
+                workingDir = root,
+                command = GitCommand.FETCH,
+                parameters = fetchRemoteBranchArguments(remote = remote, branch = oldBranch),
+                remoteUrl = fetchUrl
+            )
+            LOG.debug("Visual Git rename remote fetch succeeded=${fetchResult.success}")
+            if (!fetchResult.success) {
+                return@withContext GitViewResult.Success(
+                    value = RemoteRenameOutcome.NotCopied(
+                        reason = deletionFailureMessage(combinedOutput = fetchResult.combinedOutput)
+                    )
+                )
+            }
+            val trackingRef = remoteTrackingRef(remote = remote, branch = oldBranch)
+            val commitResult = read(arguments = listOf("rev-parse", "--verify", trackingRef)) { output ->
+                output.stdoutText.trim()
+            }
+            if (commitResult is GitViewResult.Failure) {
+                LOG.debug("Visual Git rename remote commit lookup succeeded=false")
+                return@withContext GitViewResult.Success(value = RemoteRenameOutcome.NotCopied(reason = commitResult.message))
+            }
+            val commitHash = (commitResult as GitViewResult.Success).value
+            LOG.debug("Visual Git rename remote commit lookup succeeded=true")
+            currentCoroutineContext().ensureActive()
+            val copyResult = writeRunner.run(
+                project = project,
+                workingDir = root,
+                command = GitCommand.PUSH,
+                parameters = copyRemoteBranchArguments(remote = remote, commitHash = commitHash, newBranch = newBranch),
+                remoteUrl = pushUrl
+            )
+            val copyStatuses = GitPushPorcelainParser.parse(combinedOutput = copyResult.combinedOutput)
+            val copyAccepted = copyStatuses.singleOrNull()?.accepted == true
+            LOG.debug("Visual Git rename remote copy succeeded=$copyAccepted")
+            if (!copyAccepted) {
+                val reason = copyStatuses.singleOrNull()?.summary?.takeIf { summary -> summary.isNotBlank() }
+                    ?: GitCommandOutput.lastOutputLine(combinedOutput = copyResult.combinedOutput).orEmpty()
+                return@withContext GitViewResult.Success(value = RemoteRenameOutcome.NotCopied(reason = reason))
+            }
+            currentCoroutineContext().ensureActive()
+            val deleteResult = writeRunner.run(
+                project = project,
+                workingDir = root,
+                command = GitCommand.PUSH,
+                parameters = deleteRemoteBranchWithLeaseArguments(
+                    remote = remote,
+                    branch = oldBranch,
+                    commitHash = commitHash
+                ),
+                remoteUrl = pushUrl
+            )
+            val deleteStatuses = GitPushPorcelainParser.parse(combinedOutput = deleteResult.combinedOutput)
+            val deleteAccepted = deleteStatuses.singleOrNull()?.accepted == true
+            LOG.debug("Visual Git rename remote delete succeeded=$deleteAccepted")
+            if (!deleteAccepted) {
+                if (remoteBranchIsGone(remote = remote, branch = oldBranch, remoteUrl = pushUrl)) {
+                    LOG.debug("Visual Git rename remote old branch was already gone")
+                    removeRemoteTrackingRef(remote = remote, branch = oldBranch)
+                } else {
+                    val reason = deleteStatuses.singleOrNull()?.summary?.takeIf { summary -> summary.isNotBlank() }
+                        ?: GitCommandOutput.lastOutputLine(combinedOutput = deleteResult.combinedOutput).orEmpty()
+                    return@withContext GitViewResult.Success(value = RemoteRenameOutcome.OldKept(reason = reason))
+                }
+            }
+            val upstreamResult = writeRunner.run(
+                project = project,
+                workingDir = root,
+                command = GitCommand.BRANCH,
+                parameters = setUpstreamToArguments(
+                    remote = remote,
+                    remoteBranch = newBranch,
+                    localBranch = localBranch
+                )
+            )
+            LOG.debug("Visual Git rename remote upstream succeeded=${upstreamResult.success}")
+            if (!upstreamResult.success) {
+                return@withContext GitViewResult.Success(
+                    value = RemoteRenameOutcome.UpstreamNotSet(
+                        reason = deletionFailureMessage(combinedOutput = upstreamResult.combinedOutput)
+                    )
+                )
+            }
+            GitViewResult.Success(value = RemoteRenameOutcome.Renamed)
+        }
+    }
+
     override suspend fun createBranch(name: String, startPoint: String, checkout: Boolean): GitViewResult<Unit> {
         if (!isValidBranchName(name = name)) {
             LOG.debug("Refusing to create a branch with an invalid name")
@@ -513,6 +615,27 @@ class GitCliGitViewDataSource(
                 GitViewResult.Success(value = Unit)
             } else {
                 LOG.debug("git branch create failed: checkout=$checkout")
+                GitViewResult.Failure(message = deletionFailureMessage(combinedOutput = result.combinedOutput))
+            }
+        }
+    }
+
+    override suspend fun renameBranch(oldName: String, newName: String): GitViewResult<Unit> {
+        if (!isValidRefArgument(value = oldName) || !isValidBranchName(name = newName)) {
+            LOG.debug("Refusing to rename a branch with an invalid name")
+            return GitViewResult.Failure(message = "Invalid branch name")
+        }
+        return withContext(ioDispatcher) {
+            val result = writeRunner.run(
+                project = project,
+                workingDir = root,
+                command = GitCommand.BRANCH,
+                parameters = renameBranchArguments(oldName = oldName, newName = newName)
+            )
+            LOG.debug("git branch rename succeeded=${result.success}")
+            if (result.success) {
+                GitViewResult.Success(value = Unit)
+            } else {
                 GitViewResult.Failure(message = deletionFailureMessage(combinedOutput = result.combinedOutput))
             }
         }
@@ -877,6 +1000,52 @@ class GitCliGitViewDataSource(
         /** The `git branch` arguments that delete [name]: `-d` refuses an unmerged branch, `-D` (when [force]) does not. */
         internal fun deleteBranchArguments(name: String, force: Boolean): List<String> {
             return listOf(if (force) "-D" else "-d", name)
+        }
+
+        /** The `git branch -m` arguments that rename [oldName] to [newName]; never uses `-M`. */
+        internal fun renameBranchArguments(oldName: String, newName: String): List<String> {
+            return listOf("-m", oldName, newName)
+        }
+
+        /** The `git fetch` arguments that update the remote-tracking ref of [branch] on [remote]. */
+        internal fun fetchRemoteBranchArguments(remote: String, branch: String): List<String> {
+            return listOf("--no-tags", remote, "refs/heads/$branch")
+        }
+
+        /** The remote-tracking ref of [branch] on [remote]. */
+        internal fun remoteTrackingRef(remote: String, branch: String): String {
+            return "refs/remotes/$remote/$branch"
+        }
+
+        /**
+         * The `git push` arguments that copy [commitHash] to [newBranch] on [remote]. The empty lease requires the
+         * target not to exist; a non-empty lease would mean a force push.
+         */
+        internal fun copyRemoteBranchArguments(remote: String, commitHash: String, newBranch: String): List<String> {
+            return listOf(
+                "--porcelain",
+                "--force-with-lease=refs/heads/$newBranch:",
+                remote,
+                "$commitHash:refs/heads/$newBranch"
+            )
+        }
+
+        /**
+         * The `git push` arguments that delete [branch] on [remote] only when it still points at [commitHash].
+         */
+        internal fun deleteRemoteBranchWithLeaseArguments(remote: String, branch: String, commitHash: String): List<String> {
+            return listOf(
+                "--porcelain",
+                "--force-with-lease=refs/heads/$branch:$commitHash",
+                remote,
+                "--delete",
+                "refs/heads/$branch"
+            )
+        }
+
+        /** The local `git branch` arguments that point [localBranch] at [remoteBranch] on [remote]. */
+        internal fun setUpstreamToArguments(remote: String, remoteBranch: String, localBranch: String): List<String> {
+            return listOf("--set-upstream-to=$remote/$remoteBranch", localBranch)
         }
 
         /** The `git push` arguments that delete [branch] on [remote]. */
