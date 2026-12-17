@@ -1011,6 +1011,23 @@ class GitViewViewModelTest {
         }
 
         @Test
+        fun `showCommitView - should open the commit view and clear the highlighted commit`() {
+            // GIVEN
+            val model = viewModel(dataSource = FakeGitViewDataSource(allCommits = chain(count = 2), statusEntries = listOf(testEntry("a.txt"))))
+            model.refresh()
+            model.highlightCommit(hash = "c1")
+
+            // WHEN
+            model.showCommitView()
+
+            // THEN
+            assertSoftly(model.state.value) {
+                workingTreeSelected shouldBe true
+                highlightedCommitHash.shouldBeNull()
+            }
+        }
+
+        @Test
         fun `highlightCommit - should deselect the Uncommitted changes row and keep the commit message draft`() {
             // GIVEN
             val model = viewModel(dataSource = FakeGitViewDataSource(allCommits = chain(count = 2), statusEntries = listOf(testEntry("a.txt"))))

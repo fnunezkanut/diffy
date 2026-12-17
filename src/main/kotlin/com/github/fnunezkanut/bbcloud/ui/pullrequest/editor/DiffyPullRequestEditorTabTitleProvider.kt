@@ -1,6 +1,7 @@
 package com.github.fnunezkanut.bbcloud.ui.pullrequest.editor
 
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardVirtualFile
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.create.DiffyNewPullRequestVirtualFile
 import com.intellij.openapi.fileEditor.impl.EditorTabTitleProvider
 import com.intellij.openapi.project.DumbAware
@@ -16,6 +17,9 @@ class DiffyPullRequestEditorTabTitleProvider :
     }
 
     override fun getEditorTabTooltipHtml(project: Project, virtualFile: VirtualFile): HtmlChunk? {
+        if (virtualFile is DiffyPullRequestBoardVirtualFile) {
+            return null
+        }
         if (virtualFile is DiffyNewPullRequestVirtualFile) {
             return HtmlChunk.text(DiffyBundle.message("newPr.tab.tooltip", virtualFile.context.repositorySlug))
         }

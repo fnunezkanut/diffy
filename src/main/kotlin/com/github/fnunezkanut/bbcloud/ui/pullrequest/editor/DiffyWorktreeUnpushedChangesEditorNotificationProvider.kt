@@ -4,6 +4,7 @@ import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestPathMatcher
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeProject
 import com.github.fnunezkanut.bbcloud.review.WorktreeTodoBannerViewModel
+import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardVirtualFile
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.create.DiffyNewPullRequestVirtualFile
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpVirtualFile
 import com.intellij.diff.editor.DiffViewerVirtualFile
@@ -29,7 +30,11 @@ class DiffyWorktreeUnpushedChangesEditorNotificationProvider :
     private val bars = WeakHashMap<FileEditor, WorktreeUnpushedChangesBarPanel>()
 
     override fun collectNotificationData(project: Project, file: VirtualFile): Function<in FileEditor, out JComponent?>? {
-        if (file is DiffyNewPullRequestVirtualFile || file is DiffyWorktreesHelpVirtualFile) {
+        if (
+            file is DiffyNewPullRequestVirtualFile ||
+            file is DiffyWorktreesHelpVirtualFile ||
+            file is DiffyPullRequestBoardVirtualFile
+        ) {
             LOG.debug("Orange bar skipped: the file is not a work tree file")
             return null
         }

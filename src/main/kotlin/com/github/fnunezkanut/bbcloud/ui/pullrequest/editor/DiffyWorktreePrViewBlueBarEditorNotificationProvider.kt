@@ -3,6 +3,7 @@ package com.github.fnunezkanut.bbcloud.ui.pullrequest.editor
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeProject
 import com.github.fnunezkanut.bbcloud.review.WorktreeTodoBannerViewModel
+import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardVirtualFile
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.create.DiffyNewPullRequestVirtualFile
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpVirtualFile
 import com.intellij.diff.editor.DiffViewerVirtualFile
@@ -29,8 +30,8 @@ class DiffyWorktreePrViewBlueBarEditorNotificationProvider :
     override fun collectNotificationData(project: Project, file: VirtualFile): Function<in FileEditor, out JComponent?>? {
         // The create-pull-request form (new.pr) is not a worktree review tab, so never attach the worktree blue bar
         // above it even when the project itself is a plugin-managed worktree.
-        if (file is DiffyNewPullRequestVirtualFile) {
-            LOG.debug("Blue bar skipped: the file is the new pull request form")
+        if (file is DiffyNewPullRequestVirtualFile || file is DiffyPullRequestBoardVirtualFile) {
+            LOG.debug("Blue bar skipped: the file is the new pull request form or PR Kanban board")
             return null
         }
         // The Work Trees help page is documentation, not a pull request, so it never gets the worktree blue bar.

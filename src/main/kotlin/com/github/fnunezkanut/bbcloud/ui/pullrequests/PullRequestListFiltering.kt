@@ -98,7 +98,7 @@ object PullRequestListFiltering {
      * when the author uuid is known and matches. A row with a null author uuid is not mine, so the Created-by-me
      * scope hides it.
      */
-    private fun isMine(entry: PullRequestListEntry, currentUserUuid: String?): Boolean {
+    internal fun isMine(entry: PullRequestListEntry, currentUserUuid: String?): Boolean {
         if (entry.source == PullRequestListingSource.WorkspaceAuthored) {
             return true
         }

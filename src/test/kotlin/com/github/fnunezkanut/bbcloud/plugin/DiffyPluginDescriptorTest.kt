@@ -1,6 +1,7 @@
 package com.github.fnunezkanut.bbcloud.plugin
 
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
 import io.kotest.assertions.assertSoftly
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainAll
@@ -58,6 +59,7 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.ui.diff.DiffyPullRequestDiffCommentService",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.DiffyPullRequestEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.create.DiffyNewPullRequestEditorOpener",
+                "com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyNotificationsHelpEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffEditorOpener",
@@ -105,6 +107,7 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.ui.diff.DiffyPullRequestDiffCommentService",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.DiffyPullRequestEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.create.DiffyNewPullRequestEditorOpener",
+                "com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyNotificationsHelpEditorOpener",
                 "com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffEditorOpener",
@@ -157,6 +160,7 @@ class DiffyPluginDescriptorTest {
             fileEditorProviders.map { it.getAttribute("implementationClass") } shouldContainExactly listOf(
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.DiffyPullRequestFileEditorProvider",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.create.DiffyNewPullRequestFileEditorProvider",
+                "com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardFileEditorProvider",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpFileEditorProvider",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyNotificationsHelpFileEditorProvider",
                 "com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffFileEditorProvider",
@@ -344,18 +348,93 @@ class DiffyPluginDescriptorTest {
     }
 
     @Test
-    fun `bundle - should label the Visual Git and PR Overview actions`() {
+    fun `plugin xml - should register PR Kanban after PR Overview in the main toolbar`() {
+        // GIVEN
+        val descriptor = pluginDescriptor()
+
+        // WHEN
+        val actions = descriptor.getElementsByTagName("actions").item(0) as Element
+        val action = elements(actions, "action")
+            .single { it.getAttribute("id") == "Diffy.PullRequestBoard.Open" }
+        val group = elements(action, "add-to-group").single()
+        val ids = elements(actions, "action").map { it.getAttribute("id") }
+
+        // THEN the action is directly after PR Overview and uses the green/purple Kanban icon
+        assertSoftly {
+            action.getAttribute("class") shouldBe
+                "com.github.fnunezkanut.bbcloud.ui.pullrequest.board.OpenPullRequestBoardAction"
+            action.getAttribute("icon") shouldBe "/icons/prKanban.svg"
+            group.getAttribute("group-id") shouldBe "MainToolbarRight"
+            group.getAttribute("anchor") shouldBe "after"
+            group.getAttribute("relative-to-action") shouldBe "Diffy.PullRequest.OpenOverview"
+            ids.indexOf("Diffy.PullRequest.OpenOverview") shouldBeLessThan
+                ids.indexOf("Diffy.PullRequestBoard.Open")
+        }
+    }
+
+    @Test
+    fun `plugin xml - should register the PR Kanban editor`() {
+        // GIVEN
+        val descriptor = pluginDescriptor()
+
+        // WHEN
+        val extensions = descriptor.getElementsByTagName("extensions").item(0) as Element
+        val services = serviceRegistrations(descriptor).map { it.implementation }
+        val providers = elements(extensions, "fileEditorProvider")
+            .map { it.getAttribute("implementationClass") }
+        val fileType = elements(extensions, "fileType")
+            .single { it.getAttribute("name") == "Bitbucket Cloud PR Kanban" }
+
+        // THEN opener, provider and file type are all registered
+        assertSoftly {
+            services shouldContain
+                "com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardEditorOpener"
+            providers shouldContain
+                "com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardFileEditorProvider"
+            fileType.getAttribute("implementationClass") shouldBe
+                "com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardFileType"
+            fileType.getAttribute("fieldName") shouldBe "INSTANCE"
+        }
+    }
+
+    @Test
+    fun `bundle - should label the Visual Git PR Overview and PR Kanban actions`() {
         // GIVEN
         val keys = listOf(
             "action.Diffy.GitView.Open.text",
-            "action.Diffy.PullRequest.OpenOverview.text"
+            "action.Diffy.PullRequest.OpenOverview.text",
+            "action.Diffy.PullRequestBoard.Open.text"
         )
 
         // WHEN
         val texts = keys.map { key -> DiffyBundle.message(key) }
 
         // THEN
-        texts shouldBe listOf("Visual Git", "PR Overview")
+        texts shouldBe listOf("Visual Git", "PR Overview", "PR Kanban")
+    }
+
+    @Test
+    fun `resources - should ship the PR Kanban glyph with both plugin colors`() {
+        // GIVEN both icon sizes
+        val paths = listOf(
+            "/icons/prKanban.svg",
+            "/icons/prKanban@20x20.svg"
+        )
+
+        // WHEN the resources are read
+        val svgs = paths.map { path ->
+            checkNotNull(DiffyPluginIcons::class.java.getResourceAsStream(path)) {
+                "$path is not on the test classpath"
+            }.use { stream -> stream.readBytes().decodeToString() }
+        }
+
+        // THEN each glyph uses the green and purple plugin colors
+        svgs.forEach { svg ->
+            assertSoftly {
+                svg.contains("#59A869") shouldBe true
+                svg.contains("#8E44AD") shouldBe true
+            }
+        }
     }
 
     @Test

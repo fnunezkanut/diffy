@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -21,6 +23,8 @@ import com.github.fnunezkanut.bbcloud.bitbucket.DiffyWatchedProjectsPullRequestS
 import com.github.fnunezkanut.bbcloud.bitbucket.DiffyWorkspaceRepositoryService
 import com.github.fnunezkanut.bbcloud.bitbucket.OkHttpBitbucketPullRequestClient
 import com.github.fnunezkanut.bbcloud.bitbucket.OkHttpBitbucketRepositoryClient
+import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestAction
+import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestActionResult
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestState
 import com.github.fnunezkanut.bbcloud.bitbucket.ReviewingPullRequest
 import com.github.fnunezkanut.bbcloud.bitbucket.WatchedPullRequestListResult
@@ -50,11 +54,16 @@ import com.github.fnunezkanut.bbcloud.project.WorktreePruneSummary
 import com.github.fnunezkanut.bbcloud.review.DiffyKnownUsersCache
 import com.github.fnunezkanut.bbcloud.ui.components.NotConfiguredContent
 import com.github.fnunezkanut.bbcloud.ui.main.DiffyCurrentProjectCoordinator
+import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.BoardMoveDecision
+import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.BoardMoveResult
+import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardEditorOpener
+import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.boardMoveDecision
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpEditorOpener
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestExcludeCheckboxes
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestListEntry
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestListingSource
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestsListingBody
+import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestsUiState
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestsViewModel
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.mentionPeopleByWorkspace
 import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeOpener
@@ -164,6 +173,10 @@ class DiffyOtherProjectsPanel(
             }
         }
     )
+
+    /** Live board-facing state of the shared listing. */
+    val overviewListingState: State<PullRequestsUiState> = overviewPullRequestsViewModel.state
+
     private val watchedProjectsViewModel = WatchedProjectsViewModel(
         coroutineScope = coroutineScope,
         dataSource = ConfigurationWatchedProjectsDataSource(configurationService = configurationService),
@@ -224,9 +237,16 @@ class DiffyOtherProjectsPanel(
         onCreatePullRequestRequested = { currentProjectCoordinator.openNewPullRequestEditor() }
     )
 
+    /** Live workspace header state used by the board header. */
+    val overviewHeaderState: State<WorkspaceHeaderState> = workspaceHeaderViewModel.state
+
     /** The two cards of each Workspace scope tab root, driven by Compose state instead of a Swing CardLayout. */
     private val overviewCard: MutableState<ViewCard> = mutableStateOf(ViewCard.Content)
     private val watchedProjectsCard: MutableState<ViewCard> = mutableStateOf(ViewCard.Content)
+
+    /** True when the Pull Requests tab shows its not-configured card; the board follows the same source. */
+    val isOverviewNotConfigured: State<Boolean> =
+        derivedStateOf { overviewCard.value == ViewCard.NotConfigured }
 
     /** The shared open flow. It also guards against duplicate opens of the same worktree path. */
     private val worktreeOpener = PullRequestWorktreeOpener.getInstance()
@@ -273,6 +293,9 @@ class DiffyOtherProjectsPanel(
                     viewModel = overviewPullRequestsViewModel,
                     isProjectScopeOffered = overviewPullRequestsViewModel.state.value.isProjectScopeOffered
                 )
+            },
+            onOpenBoardRequested = {
+                DiffyPullRequestBoardEditorOpener.getInstance(project).open()
             },
             content = {
                 PullRequestsListingBody(
@@ -371,6 +394,68 @@ class DiffyOtherProjectsPanel(
     fun showOverviewListing() {
         overviewCard.value = ViewCard.Content
         overviewPullRequestsViewModel.showListingCard()
+    }
+
+    /** Opens a board card through the same merged-entry routing as the Pull Requests tab. */
+    fun openTitleFromBoard(pullRequest: ReviewingPullRequest) {
+        overviewPullRequestsViewModel.onOpenTitle(pullRequest = pullRequest)
+    }
+
+    /** Opens a board card's repository through the shared merged-entry routing. */
+    fun openRepositoryFromBoard(pullRequest: ReviewingPullRequest) {
+        overviewPullRequestsViewModel.onOpenRepository(pullRequest = pullRequest)
+    }
+
+    /** Opens the same Create Pull Request editor as the workspace header. */
+    fun createPullRequestFromBoard() {
+        workspaceHeaderViewModel.onCreatePullRequestClicked()
+    }
+
+    /** Resolves an avatar from the shared listing's avatar cache. */
+    fun avatarIconFor(url: String?, fallback: javax.swing.Icon): javax.swing.Icon {
+        return overviewPullRequestsViewModel.avatarIconFor(url = url, fallback = fallback)
+    }
+
+    /**
+     * Reads the fresh details of [pullRequest], then performs the board's Mark as ready / Mark as draft action. The
+     * details read prevents the full-resource update from overwriting a newer title. Runs on the view model's IO
+     * dispatcher.
+     */
+    suspend fun changeDraftStateFromBoard(pullRequest: ReviewingPullRequest, action: PullRequestAction): BoardMoveResult {
+        val organizationUrl = configurationService.organizationUrlOrNull()
+        if (organizationUrl == null) {
+            LOG.info("Cannot change pull request #${pullRequest.summary.id} to $action: no organization URL")
+            return BoardMoveResult.Failed(message = null)
+        }
+        val details = openPullRequestService.pullRequestDetailsFor(
+            workspace = pullRequest.workspace,
+            repoSlug = pullRequest.repoSlug,
+            organizationUrl = organizationUrl,
+            pullRequestId = pullRequest.summary.id
+        )
+        return when (val decision = boardMoveDecision(details = details, action = action)) {
+            BoardMoveDecision.Failed -> {
+                LOG.info("Cannot change pull request #${pullRequest.summary.id} to $action: details unavailable")
+                BoardMoveResult.Failed(message = null)
+            }
+            BoardMoveDecision.NoLongerApplicable -> {
+                LOG.info("Pull request #${pullRequest.summary.id} no longer needs $action")
+                BoardMoveResult.NoLongerApplicable
+            }
+            is BoardMoveDecision.Proceed -> {
+                when (
+                    val result = openPullRequestService.performActionFor(
+                        workspace = pullRequest.workspace,
+                        repoSlug = pullRequest.repoSlug,
+                        pullRequest = decision.summary,
+                        action = action
+                    )
+                ) {
+                    PullRequestActionResult.Success -> BoardMoveResult.Success
+                    is PullRequestActionResult.Failed -> BoardMoveResult.Failed(message = result.message)
+                }
+            }
+        }
     }
 
     /**
@@ -1321,6 +1406,7 @@ private fun WorkspaceRootContent(
     headerState: WorkspaceHeaderState?,
     onRefreshRequested: () -> Unit,
     onGoToSettings: () -> Unit,
+    onOpenBoardRequested: (() -> Unit)? = null,
     excludeContent: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
@@ -1332,7 +1418,8 @@ private fun WorkspaceRootContent(
                     WorkspaceHeader(
                         state = headerState,
                         onRefreshRequested = onRefreshRequested,
-                        excludeContent = excludeContent ?: {}
+                        excludeContent = excludeContent ?: {},
+                        onOpenBoardRequested = onOpenBoardRequested
                     )
                 }
                 Box(modifier = Modifier.weight(1f)) {

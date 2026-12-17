@@ -30,4 +30,8 @@ class DiffyToolWindowFactory : ToolWindowFactory {
             panel.disposePanel()
         }
     }
+
+    companion object {
+        const val TOOL_WINDOW_ID = "Diffy - Bitbucket PR Review"
+    }
 }

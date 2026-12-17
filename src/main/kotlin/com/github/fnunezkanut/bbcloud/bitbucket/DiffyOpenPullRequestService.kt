@@ -1083,7 +1083,25 @@ class DiffyOpenPullRequestService(
             projectBasePath = projectBasePath,
             organizationUrl = organizationUrl
         ) ?: return PullRequestActionResult.Failed()
+        return performActionOn(target = target, pullRequest = pullRequest, action = action)
+    }
 
+    /**
+     * Runs [action] on a pull request named by [workspace] and [repoSlug], without a project base path (the PR Kanban
+     * board). The action uses the fresh summary read by the caller.
+     */
+    suspend fun performActionFor(workspace: String, repoSlug: String, pullRequest: PullRequestSummary, action: PullRequestAction): PullRequestActionResult {
+        val apiToken = accessTokenProvider.bearerTokenOrNull()
+        if (apiToken == null) {
+            LOG.info("Cannot perform $action on pull request #${pullRequest.id} in $workspace/$repoSlug: no Bitbucket credentials")
+            return PullRequestActionResult.Failed()
+        }
+        val target = RepositoryTarget(workspace = workspace, repoSlug = repoSlug, apiToken = apiToken)
+        return performActionOn(target = target, pullRequest = pullRequest, action = action)
+    }
+
+    /** Sends one action and mirrors a successful result into the cache. */
+    private suspend fun performActionOn(target: RepositoryTarget, pullRequest: PullRequestSummary, action: PullRequestAction): PullRequestActionResult {
         LOG.debug("Performing $action on pull request #${pullRequest.id} in ${target.workspace}/${target.repoSlug}")
         val result = pullRequestClient.performAction(
             workspace = target.workspace,

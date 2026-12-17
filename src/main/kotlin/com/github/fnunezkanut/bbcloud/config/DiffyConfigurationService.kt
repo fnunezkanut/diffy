@@ -273,6 +273,20 @@ class DiffyConfigurationService(
         return settings.pullRequestsListFilter()
     }
 
+    /** Reads the PR Kanban board's own persisted filter, independent of the Pull Requests tab. */
+    fun pullRequestBoardFilter(): PullRequestListFilter {
+        return settings.pullRequestBoardFilter()
+    }
+
+    /** Persists the PR Kanban board's own filter without touching the Pull Requests tab filter. */
+    fun savePullRequestBoardFilter(filter: PullRequestListFilter) {
+        settings.savePullRequestBoardFilter(filter = filter)
+        thisLogger().info(
+            "PR Kanban filter changed: userScope=${filter.userScope}, " +
+                "projectScope=${filter.projectScope}, approvedByMe=${filter.excludeApprovedByMe}"
+        )
+    }
+
     /** Persists the Exclude: checkbox states and dropdown selections of the Pull Requests. */
     fun savePullRequestsListFilter(filter: PullRequestListFilter) {
         settings.savePullRequestsListFilter(filter = filter)

@@ -75,6 +75,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.jewel.bridge.compose
@@ -635,6 +636,13 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         LOG.debug("Created the Visual Git layout")
         viewModel.refresh()
         viewModel.fetchOnOpen()
+        val openRequests = DiffyGitViewEditorOpener.getInstance(project)
+        if (openRequests.consumeCommitViewRequest()) {
+            showCommitView()
+        }
+        if (openRequests.consumePushRequest()) {
+            openPush()
+        }
     }
 
     private fun bottomCardFor(state: GitViewUiState): String? {
@@ -658,6 +666,23 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
 
     fun reload() {
         viewModel.refresh()
+    }
+
+    /** Shows the commit view for a request from outside Visual Git, such as the orange bar of a pull request work tree. */
+    fun showCommitView() {
+        viewModel.showCommitView()
+    }
+
+    /**
+     * Opens the native Push dialog for a request from outside Visual Git. The first refresh loads the refs, so the
+     * dialog opens once [GitViewUiState.loading] is false; a failed refresh also clears it, and the dialog then
+     * reports that no remote is available.
+     */
+    fun openPush() {
+        coroutineScope.launch(Dispatchers.EDT) {
+            snapshotFlow { !viewModel.state.value.loading }.first { loaded -> loaded }
+            openPushDialog()
+        }
     }
 
     /** Starts the coalesced background fetch for an open/focus event. */

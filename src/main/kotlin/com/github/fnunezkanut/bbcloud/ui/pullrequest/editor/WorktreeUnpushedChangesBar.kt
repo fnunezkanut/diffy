@@ -40,18 +40,14 @@ private val SEGMENT_GAP = 6.dp
  * @param state the shared local branch state.
  * @param relativePath the normalized project-relative path of the file the bar belongs to.
  * @param isPullRequestOpen whether the pull request is proven open.
- * @param showCommit whether the Commit link may be offered (the platform action exists).
- * @param showPush whether the Push link may be offered (the platform action exists).
- * @param onCommit opens the commit view.
- * @param onPush opens the push dialog.
+ * @param onCommit opens Diffy's Visual Git commit view.
+ * @param onPush opens Diffy's Visual Git push dialog.
  */
 @Composable
 internal fun WorktreeUnpushedChangesBar(
     state: LocalBranchState?,
     relativePath: String?,
     isPullRequestOpen: Boolean,
-    showCommit: Boolean,
-    showPush: Boolean,
     onCommit: () -> Unit,
     onPush: () -> Unit,
     modifier: Modifier = Modifier
@@ -88,10 +84,10 @@ internal fun WorktreeUnpushedChangesBar(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                if (hasUncommitted && showCommit) {
+                if (hasUncommitted) {
                     LinkWithTooltip(text = DiffyBundle.message("worktree.unpushedBar.commit"), onClick = onCommit)
                 }
-                if (state.commitsAheadOfRemote > 0 && showPush) {
+                if (state.commitsAheadOfRemote > 0) {
                     LinkWithTooltip(text = DiffyBundle.message("worktree.unpushedBar.push"), onClick = onPush)
                 }
             }

@@ -13,8 +13,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyOutlinedActionButton
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.RoundedBadge
 import com.github.fnunezkanut.bbcloud.ui.components.actionButtonHoverBackground
+import com.github.fnunezkanut.bbcloud.ui.main.ActionButtonOutlines
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.diagnostic.logger
 import org.jetbrains.jewel.ui.component.Icon
@@ -37,7 +41,8 @@ internal fun WorkspaceHeader(
     state: WorkspaceHeaderState,
     onRefreshRequested: () -> Unit,
     modifier: Modifier = Modifier,
-    excludeContent: @Composable RowScope.() -> Unit = {}
+    excludeContent: @Composable RowScope.() -> Unit = {},
+    onOpenBoardRequested: (() -> Unit)? = null
 ) {
     Row(
         modifier = modifier.fillMaxWidth().padding(bottom = 4.dp),
@@ -65,6 +70,22 @@ internal fun WorkspaceHeader(
         }
         excludeContent()
         Spacer(modifier = Modifier.weight(1f))
+        if (onOpenBoardRequested != null) {
+            DiffyTooltip(
+                tooltip = { Text(text = DiffyBundle.message("board.open.tooltip")) }
+            ) {
+                DiffyOutlinedActionButton(
+                    text = DiffyBundle.message("board.open"),
+                    icon = DiffyPluginIcons.prKanban,
+                    outlineColor = ActionButtonOutlines.purple(),
+                    enabled = true,
+                    onClick = {
+                        LOG.info("User clicked PR Kanban in the Pull Requests tab header")
+                        onOpenBoardRequested()
+                    }
+                )
+            }
+        }
         if (state.isRefreshVisible) {
             OutlinedButton(onClick = onRefreshRequested, enabled = state.isRefreshEnabled) {
                 Row(

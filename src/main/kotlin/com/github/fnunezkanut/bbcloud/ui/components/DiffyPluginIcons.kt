@@ -13,6 +13,10 @@ internal object DiffyPluginIcons {
     val prIcon: Icon
         get() = IconLoader.getIcon("/icons/prToolWindow.svg", DiffyPluginIcons::class.java)
 
+    /** The PR Kanban glyph: green outer board columns and a purple middle column. */
+    val prKanbanIcon: Icon
+        get() = IconLoader.getIcon("/icons/prKanban.svg", DiffyPluginIcons::class.java)
+
     /**
      * The Visual Git glyph: a commit graph with a green trunk (two commit rings joined by a straight line) and a purple
      * branch that curves from its own commit ring down to the lower trunk ring. It has no arrow. The rings have the same
@@ -100,6 +104,13 @@ internal object DiffyPluginIcons {
     val pr: IntelliJIconKey = IntelliJIconKey(
         oldUiPath = "icons/prToolWindow.svg",
         newUiPath = "icons/expui/toolwindow/prToolWindow.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /** The PR Kanban glyph for Compose buttons (the Pull Requests tab header button). */
+    val prKanban: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/prKanban.svg",
+        newUiPath = "icons/prKanban.svg",
         iconClass = DiffyPluginIcons::class.java
     )
 

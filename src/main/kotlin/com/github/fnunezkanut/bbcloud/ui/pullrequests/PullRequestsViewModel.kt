@@ -8,7 +8,6 @@ import com.github.fnunezkanut.bbcloud.settings.PullRequestListFilter
 import com.github.fnunezkanut.bbcloud.settings.PullRequestProjectScope
 import com.github.fnunezkanut.bbcloud.settings.PullRequestUserScope
 import com.github.fnunezkanut.bbcloud.ui.main.AuthorAvatarCache
-import com.github.fnunezkanut.bbcloud.ui.otherprojects.buildWorkspacePullRequestRow
 import com.intellij.openapi.diagnostic.logger
 import kotlinx.coroutines.CoroutineScope
 
@@ -54,8 +53,8 @@ class PullRequestsViewModel(
 
     private val avatarCache = AuthorAvatarCache(avatarSize = LISTING_AUTHOR_AVATAR_SIZE_DP)
 
-    /** The visible entries, keyed for action routing; rebuilt by [recompute]. */
-    private var visibleEntriesByKey: Map<PullRequestListKey, PullRequestListEntry> = emptyMap()
+    /** Every merged entry, keyed for action routing; rebuilt by [recompute]. Includes rows the tab filter hides. */
+    private var mergedEntriesByKey: Map<PullRequestListKey, PullRequestListEntry> = emptyMap()
 
     /** Sets every source back to Idle, so the card derivation shows Hidden, and forgets the current project. */
     fun showHidden() {
@@ -215,7 +214,7 @@ class PullRequestsViewModel(
             repoSlug = pullRequest.repoSlug.lowercase(),
             id = pullRequest.summary.id
         )
-        return visibleEntriesByKey[key]
+        return mergedEntriesByKey[key]
     }
 
     private fun updateFilter(filter: PullRequestListFilter) {
@@ -226,70 +225,49 @@ class PullRequestsViewModel(
 
     private fun recompute() {
         val filter = state.value.filter
-        val isCurrentUserKnown = !currentUserUuid.isNullOrBlank()
-        // While the current project is pending, a saved In current project choice behaves as In any project. When the
-        // project is unavailable, that choice keeps nothing (a null repository matches no row).
-        val currentRepository = (currentProject as? CurrentProjectRepositoryState.Found)?.repository
-        val effectiveProjectScopeFilter = if (currentProject == CurrentProjectRepositoryState.Pending) {
-            filter.copy(projectScope = PullRequestProjectScope.AnyProject)
-        } else {
-            filter
-        }
-        val isCurrentProjectFilterUnavailable = currentProject == CurrentProjectRepositoryState.Unavailable &&
-            effectiveProjectScopeFilter.projectScope == PullRequestProjectScope.CurrentProject
         val entriesBySource = sources
             .mapNotNull { (source, sourceState) ->
                 (sourceState as? PullRequestSourceState.Loaded)?.let { loaded -> source to loaded.entries }
             }
             .toMap()
         val merged = PullRequestListMerger.merge(entriesBySource = entriesBySource, openFirst = true)
-        val visibleEntries = PullRequestListFiltering.apply(
-            entries = merged,
-            filter = effectiveProjectScopeFilter,
+        mergedEntriesByKey = merged.associateBy { entry -> entry.key }
+        val listing = filterPullRequestListing(
+            merged = merged,
+            sources = sources,
+            filter = filter,
             currentUserUuid = currentUserUuid,
-            currentProjectRepository = currentRepository
+            currentProject = currentProject
         )
-        visibleEntriesByKey = visibleEntries.associateBy { entry -> entry.key }
         val resolvedOrganizationUrl = organizationUrl()
-        val rows = visibleEntries.map { entry ->
-            buildWorkspacePullRequestRow(
-                pullRequest = entry.pullRequest,
+        val rows = listing.entries.map { entry ->
+            entry.toWorkspaceRow(
                 organizationUrl = resolvedOrganizationUrl,
-                authorAvatarUrl = entry.pullRequest.summary.authorAvatarUrl,
-                repoAvatarUrl = entry.repoAvatarUrl,
-                isApprovedByMe = PullRequestListFiltering.isApprovedBy(
-                    summary = entry.pullRequest.summary,
-                    userUuid = currentUserUuid
-                )
+                currentUserUuid = currentUserUuid
             )
         }
-        val totalCount = merged.size
-        val card = derivePullRequestsCard(
-            sources = sources,
-            totalCount = totalCount,
-            visibleCount = rows.size,
-            isCurrentProjectFilterUnavailable = isCurrentProjectFilterUnavailable
-        )
-        val anyLoaded = sources.values.any { sourceState -> sourceState is PullRequestSourceState.Loaded }
-        val isUserFilterUnavailable = filter.excludeApprovedByMe && !isCurrentUserKnown && anyLoaded
         // The pill tracks the visible open rows (after filters), so toggling an Exclude checkbox updates it (decision 4c).
-        val visibleOpenCount = visibleEntries.count { entry -> entry.pullRequest.summary.state == PullRequestState.Open }
+        val visibleOpenCount = listing.entries.count { entry -> entry.pullRequest.summary.state == PullRequestState.Open }
         state.value = state.value.copy(
-            card = card,
+            card = listing.card,
             rows = rows,
-            totalCount = totalCount,
+            totalCount = merged.size,
             isAnySourceLoading = sources.values.any { sourceState -> sourceState is PullRequestSourceState.Loading },
             failedSources = sources.filterValues { sourceState -> sourceState is PullRequestSourceState.Failed }.keys,
             truncatedSources = sources
                 .filterValues { sourceState -> sourceState is PullRequestSourceState.Loaded && sourceState.isTruncated }
                 .keys,
             loadedSources = sources.filterValues { sourceState -> sourceState is PullRequestSourceState.Loaded }.keys,
-            isUserFilterUnavailable = isUserFilterUnavailable,
+            isUserFilterUnavailable = listing.isUserFilterUnavailable,
             isProjectScopeOffered = currentProject != CurrentProjectRepositoryState.Pending,
-            isCurrentProjectUnavailable = currentProject == CurrentProjectRepositoryState.Unavailable
+            isCurrentProjectUnavailable = currentProject == CurrentProjectRepositoryState.Unavailable,
+            mergedEntries = merged,
+            sourceStates = sources.toMap(),
+            currentUserUuid = currentUserUuid,
+            currentProject = currentProject
         )
-        LOG.debug("$logName: merged $totalCount rows, ${rows.size} visible after filters")
-        onCountsChanged(visibleOpenCount, card)
+        LOG.debug("$logName: merged ${merged.size} rows, ${rows.size} visible after filters")
+        onCountsChanged(visibleOpenCount, listing.card)
     }
 
     private fun bumpAvatarRevision() {

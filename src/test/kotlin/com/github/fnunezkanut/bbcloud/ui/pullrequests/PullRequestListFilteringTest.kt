@@ -500,6 +500,66 @@ class PullRequestListFilteringTest {
     }
 
     @Nested
+    inner class IsMine {
+        @Test
+        fun `isMine - should always keep WorkspaceAuthored rows even without a current user uuid`() {
+            // GIVEN a row from the current user's authored listing
+            val entry = listEntry(
+                id = 1,
+                source = PullRequestListingSource.WorkspaceAuthored,
+                authorUuid = null
+            )
+
+            // WHEN ownership is evaluated without a current user uuid
+            val mine = PullRequestListFiltering.isMine(entry = entry, currentUserUuid = null)
+
+            // THEN the endpoint key makes it mine by construction
+            mine shouldBe true
+        }
+
+        @Test
+        fun `isMine - should match the author uuid across brace and case differences`() {
+            // GIVEN a project row authored by the current user with different formatting
+            val entry = listEntry(
+                id = 1,
+                source = PullRequestListingSource.ProjectOpen,
+                authorUuid = "5B10AC8D"
+            )
+
+            // WHEN ownership is evaluated
+            val mine = PullRequestListFiltering.isMine(entry = entry, currentUserUuid = CURRENT_USER)
+
+            // THEN the account-uuid comparison matches
+            mine shouldBe true
+        }
+
+        @Test
+        fun `isMine - should be false without a current user uuid or for another author`() {
+            // GIVEN one row whose author uuid is unknown and one authored by someone else
+            val unknownAuthor = listEntry(
+                id = 1,
+                source = PullRequestListingSource.ProjectOpen,
+                authorUuid = null
+            )
+            val otherAuthor = listEntry(
+                id = 2,
+                source = PullRequestListingSource.ProjectOpen,
+                authorUuid = "{other}"
+            )
+
+            // WHEN ownership is evaluated
+            val nullUuid = PullRequestListFiltering.isMine(entry = unknownAuthor, currentUserUuid = null)
+            val other = PullRequestListFiltering.isMine(entry = otherAuthor, currentUserUuid = CURRENT_USER)
+
+            // THEN neither can be attributed to the current user
+            assertSoftly {
+                nullUuid shouldBe false
+                other shouldBe false
+            }
+        }
+    }
+
+    @Nested
     inner class ProjectScope {
         private val current = PullRequestRepositoryKey.of(workspace = "acme", repoSlug = "current")
 

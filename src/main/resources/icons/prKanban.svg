@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none">
+  <!-- Diffy PR Kanban glyph: three board columns of cards; green #59A869 outer columns, purple #8E44AD middle column (plugin icon colors) -->
+  <g fill="#59A869">
+    <rect x="1" y="2" width="4" height="3" rx="1"/>
+    <rect x="1" y="6.5" width="4" height="3" rx="1"/>
+    <rect x="1" y="11" width="4" height="3" rx="1"/>
+    <rect x="11" y="2" width="4" height="3" rx="1"/>
+  </g>
+  <g fill="#8E44AD">
+    <rect x="6" y="2" width="4" height="3" rx="1"/>
+    <rect x="6" y="6.5" width="4" height="3" rx="1"/>
+  </g>
+</svg>

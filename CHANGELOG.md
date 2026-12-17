@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## *1.23.0* - 2026-12-17
+* Added: PR Kanban board, a `kanban.pr` tab opened from the PR Kanban button in the main toolbar or the Pull Requests tab. It shows the same pull requests in four columns: Draft, Pending Review (with an Approved badge), Requires Changes and Resolved (merged or declined in the last 7 days). Drag a draft to Pending Review to mark it ready, or a card from Pending Review or Requires Changes to Draft to convert it to a draft. The board has its own persisted filters, and narrow editors hide Resolved, then Draft
+* Changed: the Commit and Push links of the orange unpushed changes bar open Visual Git's commit view and push dialog instead of the IDE ones
+
 ## *1.22.0* - 2026-12-16
 * Added: Visual Git's local branch menu now has Rename Branch, with live validation, optional remote branch renaming, and a warning when open pull requests use that remote branch as their source. It is hidden for main/master, rejects those names, and is unavailable during merge, rebase, cherry-pick or revert, or for pull request work tree branches
 * Changed: the yellow "behind destination" bar keeps "Rebase currently in progress" after a work tree rebase until it is pushed and Bitbucket updates its commit count, instead of restoring the AI rebase link early
