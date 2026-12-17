@@ -20,6 +20,7 @@
             <li>✏️ <b>Modified File View and Diff View</b>: see existing comments, add line comments from the gutter or context menu, check added and removed line counts, and mark files as reviewed.</li>
             <li>📝 <b>Rendered Markdown diff</b>: changed Markdown files render side by side, so you review documentation the way readers will see it. The <b>Wrap Lines</b> button in the review bar removes horizontal scrolling and remembers your choice.</li>
             <li>⑂ <b>Visual Git</b>: open a <b><code>visual.git</code></b> tab from the Git menu or the <b>Diffy - Visual Git</b> tool window for any project with a git repository. The tool window and view has; visual graph, worktrees, local branches, remotes, tags and stashes; perform any git operation visually from your IDE.</li>
+            <li>🗂 <b>PR Kanban</b>: open a <b><code>kanban.pr</code></b> tab from the <b>PR Kanban</b> button in the main toolbar or in the Pull Requests tab. The same pull requests in four columns: Draft, Pending Review (an Approved badge when you approved), Requires Changes and Resolved (merged or declined in the last 7 days). Drag a draft to Pending Review to mark it ready for review, or drag a card from Pending Review or Requires Changes to Draft to convert it to a draft. The board has its own filters.</li>
             <li>🆚 <b>Diff this file against main</b>: on a feature branch, right-click a file in the editor or its tab to compare it with the main branch.</li>
             <li>🚀 <b>Create Pull Request</b>: set the title, description, source and destination branches, and reviewers (defaults included), choose whether to clean up the remote branch after merge, then open the new PR in a work tree window.</li>
             <li>🔔 <b>Notifications tab</b>: Bitbucket notifications captured by the <a href="https://github.com/fnunezkanut/diffy/tree/main/diffy-chrome-ext">Diffy Chrome extension</a> or <a href="https://github.com/fnunezkanut/diffy/tree/main/diffy-firefox-ext">Firefox extension</a>, newest first, with time, type, pull request, actor, and message.</li>
@@ -28,11 +29,8 @@
 
     <change-notes><![CDATA[
         <ul>
-         <li>Added: Visual Git's local branch menu now has Rename Branch, with live validation, optional remote branch renaming, and a warning when open pull requests use that remote branch as their source. It is hidden for main/master, rejects those names, and is unavailable during merge, rebase, cherry-pick or revert, or for pull request work tree branches</li>
-         <li>Changed: the yellow "behind destination" bar keeps "Rebase currently in progress" after a work tree rebase until it is pushed and Bitbucket updates its commit count, instead of restoring the AI rebase link early</li>
-         <li>Fixed: tooltips no longer cover the hovered control; one-line editor bar tooltips appear above or below the bar, and long tooltips wrap</li>
-         <li>Changed: Create pull request loads default reviewers without waiting for the full workspace member list, showing a spinner and disabling both create buttons until loading finishes. Failures offer Retry, and reviewers added while loading are kept</li>
-         <li>Fixed: pull request creation now waits up to 60 seconds. On timeout, Diffy checks whether Bitbucket created it and opens it if so; otherwise it reports that Bitbucket did not respond in time</li>
+         <li>Added: PR Kanban board, a <code>kanban.pr</code> tab opened from the PR Kanban button in the main toolbar or the Pull Requests tab. It shows the same pull requests in four columns: Draft, Pending Review (with an Approved badge), Requires Changes and Resolved (merged or declined in the last 7 days). Drag a draft to Pending Review to mark it ready, or a card from Pending Review or Requires Changes to Draft to convert it to a draft. The board has its own persisted filters, and narrow editors hide Resolved, then Draft</li>
+         <li>Changed: the Commit and Push links of the orange unpushed changes bar open Visual Git's commit view and push dialog instead of the IDE ones</li>
         </ul>
     ]]></change-notes>
 
@@ -112,6 +110,7 @@
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.diff.DiffyPullRequestDiffCommentService"/>
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.DiffyPullRequestEditorOpener"/>
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.pullrequest.create.DiffyNewPullRequestEditorOpener"/>
+        <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardEditorOpener"/>
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpEditorOpener"/>
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyNotificationsHelpEditorOpener"/>
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.markdowndiff.DiffyMarkdownDiffEditorOpener"/>
@@ -132,6 +131,8 @@
         <fileEditorProvider
                 implementationClass="com.github.fnunezkanut.bbcloud.ui.pullrequest.create.DiffyNewPullRequestFileEditorProvider"/>
         <fileEditorProvider
+                implementationClass="com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardFileEditorProvider"/>
+        <fileEditorProvider
                 implementationClass="com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpFileEditorProvider"/>
         <fileEditorProvider
                 implementationClass="com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyNotificationsHelpFileEditorProvider"/>
@@ -146,6 +147,9 @@
                   fieldName="INSTANCE"/>
         <fileType name="Bitbucket Cloud New PR"
                   implementationClass="com.github.fnunezkanut.bbcloud.ui.pullrequest.create.DiffyNewPullRequestFileType"
+                  fieldName="INSTANCE"/>
+        <fileType name="Bitbucket Cloud PR Kanban"
+                  implementationClass="com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardFileType"
                   fieldName="INSTANCE"/>
         <fileType name="Bitbucket Cloud Work Trees Help"
                   implementationClass="com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpFileType"
@@ -202,6 +206,12 @@
                 class="com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.OpenPullRequestOverviewAction"
                 icon="/icons/prToolWindow.svg">
             <add-to-group group-id="MainToolbarRight" anchor="before" relative-to-action="NewUiRunWidget"/>
+        </action>
+        <!-- "PR Kanban": main toolbar right section, directly after PR Overview (before Run/Debug); visible once a workspace is configured. -->
+        <action id="Diffy.PullRequestBoard.Open"
+                class="com.github.fnunezkanut.bbcloud.ui.pullrequest.board.OpenPullRequestBoardAction"
+                icon="/icons/prKanban.svg">
+            <add-to-group group-id="MainToolbarRight" anchor="after" relative-to-action="Diffy.PullRequest.OpenOverview"/>
         </action>
         <action id="Diffy.PullRequest.AddReviewComment"
                 class="com.github.fnunezkanut.bbcloud.ui.diff.PullRequestAddReviewCommentAction">

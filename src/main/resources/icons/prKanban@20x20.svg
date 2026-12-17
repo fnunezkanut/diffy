@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- Diffy PR Kanban glyph on the 20-unit New UI toolbar grid; green #59A869 outer columns, purple #8E44AD middle column. -->
+  <g fill="#59A869">
+    <rect x="1.5" y="2.5" width="5" height="3.75" rx="1.25"/>
+    <rect x="1.5" y="8.125" width="5" height="3.75" rx="1.25"/>
+    <rect x="1.5" y="13.75" width="5" height="3.75" rx="1.25"/>
+    <rect x="13.5" y="2.5" width="5" height="3.75" rx="1.25"/>
+  </g>
+  <g fill="#8E44AD">
+    <rect x="7.5" y="2.5" width="5" height="3.75" rx="1.25"/>
+    <rect x="7.5" y="8.125" width="5" height="3.75" rx="1.25"/>
+  </g>
+</svg>

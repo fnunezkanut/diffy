@@ -77,6 +77,15 @@ class DiffySettings : SimplePersistentStateComponent<DiffySettings.State>(State(
          */
         var pullRequestsProjectScope by string(PullRequestProjectScope.AnyProject.name)
 
+        /** Default false: when true, the PR Kanban board hides the PRs the current user has approved. */
+        var pullRequestBoardExcludeApprovedByMe by property(false)
+
+        /** The user scope dropdown of the PR Kanban board, as the [PullRequestUserScope] name. Default AssignedToMe. */
+        var pullRequestBoardUserScope by string(PullRequestUserScope.AssignedToMe.name)
+
+        /** The project scope dropdown of the PR Kanban board, as the [PullRequestProjectScope] name. Default AnyProject. */
+        var pullRequestBoardProjectScope by string(PullRequestProjectScope.AnyProject.name)
+
         /**
          * The divider position of the pull-request page split layout, as the fraction of the width given to the left
          * pane. It is a view preference shared by all pull-request tabs and survives IDE restarts. The option name is
@@ -419,6 +428,24 @@ class DiffySettings : SimplePersistentStateComponent<DiffySettings.State>(State(
         state.pullRequestsExcludeDrafts = filter.excludeDrafts
         state.pullRequestsAuthorScope = filter.userScope.name
         state.pullRequestsProjectScope = filter.projectScope.name
+    }
+
+    /** Reads the persisted PR Kanban board filters. The board always keeps resolved and draft pull requests. */
+    fun pullRequestBoardFilter(): PullRequestListFilter {
+        return PullRequestListFilter(
+            excludeResolved = false,
+            excludeApprovedByMe = state.pullRequestBoardExcludeApprovedByMe,
+            excludeDrafts = false,
+            userScope = parseUserScope(stored = state.pullRequestBoardUserScope),
+            projectScope = parseProjectScope(stored = state.pullRequestBoardProjectScope)
+        )
+    }
+
+    /** Persists only the PR Kanban board's own filter fields; the tool window filter is independent. */
+    fun savePullRequestBoardFilter(filter: PullRequestListFilter) {
+        state.pullRequestBoardExcludeApprovedByMe = filter.excludeApprovedByMe
+        state.pullRequestBoardUserScope = filter.userScope.name
+        state.pullRequestBoardProjectScope = filter.projectScope.name
     }
 
     companion object {

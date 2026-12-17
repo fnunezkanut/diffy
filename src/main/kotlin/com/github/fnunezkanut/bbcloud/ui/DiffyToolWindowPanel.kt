@@ -8,12 +8,15 @@ import com.github.fnunezkanut.bbcloud.bitbucket.DiffyProjectRepositoryLinkServic
 import com.github.fnunezkanut.bbcloud.bitbucket.DiffyWatchedProjectsPullRequestService
 import com.github.fnunezkanut.bbcloud.bitbucket.OkHttpBitbucketPullRequestClient
 import com.github.fnunezkanut.bbcloud.bitbucket.OkHttpBitbucketRepositoryClient
+import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestAction
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestSummary
+import com.github.fnunezkanut.bbcloud.bitbucket.ReviewingPullRequest
 import com.github.fnunezkanut.bbcloud.cache.DiffyPullRequestCache
 import com.github.fnunezkanut.bbcloud.cache.PullRequestCacheRefresh
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.settings.DiffySettings
 import com.github.fnunezkanut.bbcloud.settings.DiffyToolsConfigurable
+import com.github.fnunezkanut.bbcloud.toolwindow.DiffyToolWindowFactory
 import com.github.fnunezkanut.bbcloud.toolwindow.DiffyToolWindowTab
 import com.github.fnunezkanut.bbcloud.toolwindow.DiffyToolWindowTabResolver
 import com.github.fnunezkanut.bbcloud.toolwindow.DiffyToolWindowTabTitle
@@ -21,9 +24,15 @@ import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
 import com.github.fnunezkanut.bbcloud.ui.main.DiffyCurrentProjectCoordinator
 import com.github.fnunezkanut.bbcloud.ui.notifications.NotificationsPanel
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.DiffyOtherProjectsPanel
+import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.BoardMoveResult
+import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.PullRequestBoardActions
+import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.PullRequestBoardSource
+import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestsCard
 import com.github.fnunezkanut.bbcloud.ui.recentprojects.RecentProjectsPanel
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.LafManagerListener
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
@@ -32,6 +41,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindow
+import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.impl.content.ToolWindowContentUi
 import com.intellij.ui.content.Content
 import com.intellij.ui.content.ContentFactory
@@ -103,6 +113,18 @@ class DiffyToolWindowPanel(private val project: Project) {
     private var contentManager: ContentManager? = null
     private var isProgrammaticSelection = false
 
+    /** Shared by the tool window and the board fallback so the current-project coordinator binds only once. */
+    private var isCoordinatorBound = false
+
+    /** Parent for the fallback bind when the board opens before tool window content exists. */
+    private val boardFallbackDisposable: Disposable = Disposer.newDisposable("DiffyPullRequestBoardBinding").also { disposable ->
+        Disposer.register(project, disposable)
+    }
+
+    private val boardSource: PullRequestBoardSource by lazy {
+        createPullRequestBoardSource()
+    }
+
     /** The tab shown in the tool window; never [DiffyToolWindowTab.Settings], which only opens the settings page. */
     private var currentTab: DiffyToolWindowTab = DiffyToolWindowTab.PullRequests
     private var contentByTab: Map<DiffyToolWindowTab, Content> = emptyMap()
@@ -119,6 +141,11 @@ class DiffyToolWindowPanel(private val project: Project) {
     val recentProjectsComponent: JComponent = recentProjectsPanel.component
     val notificationsComponent: JComponent = notificationsPanel.component
     val settingsComponent: JComponent = settingsTabPlaceholder
+
+    /** The board's live bridge to the shared Pull Requests listing. One instance per project. */
+    fun pullRequestBoardSource(): PullRequestBoardSource {
+        return boardSource
+    }
 
     /** Builds the five non-closeable tabs, in header order. */
     fun createContents(): List<Content> {
@@ -298,9 +325,8 @@ class DiffyToolWindowPanel(private val project: Project) {
     /** Starts listening for tab selection and resolves the tab that opens with the tool window. */
     fun bind(contentManager: ContentManager, parentDisposable: Disposable) {
         this.contentManager = contentManager
-        currentProjectCoordinator.bind(project = project, coroutineScope = coroutineScope)
         notificationsPanel.start()
-        otherProjectsPanel.bind(parentDisposable = parentDisposable)
+        ensureCoordinatorBound(parentDisposable = parentDisposable)
         val listener = object : ContentManagerListener {
             override fun selectionChanged(event: ContentManagerEvent) {
                 if (isProgrammaticSelection) {
@@ -496,6 +522,160 @@ class DiffyToolWindowPanel(private val project: Project) {
     /** True when [tab] is still the content the platform shows, so a slow reload cannot apply to an abandoned tab. */
     private fun isSelected(tab: DiffyToolWindowTab): Boolean {
         return contentManager?.selectedContent == contentByTab[tab]
+    }
+
+    private fun ensureCoordinatorBound(parentDisposable: Disposable) {
+        if (isCoordinatorBound) {
+            return
+        }
+        currentProjectCoordinator.bind(project = project, coroutineScope = coroutineScope)
+        otherProjectsPanel.bind(parentDisposable = parentDisposable)
+        isCoordinatorBound = true
+        LOG.debug("PR Kanban bound the current project coordinator and shared listing panel")
+    }
+
+    /** Creates the tool window content silently when needed, then starts the shared listing if it never loaded. */
+    private fun ensureBoardLoaded() {
+        val application = ApplicationManager.getApplication()
+        if (application.isDispatchThread) {
+            ensureBoardLoadedOnEdt()
+        } else {
+            application.invokeLater { ensureBoardLoadedOnEdt() }
+        }
+    }
+
+    private fun ensureBoardLoadedOnEdt() {
+        if (contentManager != null) {
+            LOG.debug("PR Kanban board found existing tool window content")
+        } else {
+            val toolWindow = ToolWindowManager.getInstance(project)
+                .getToolWindow(DiffyToolWindowFactory.TOOL_WINDOW_ID)
+            if (toolWindow == null) {
+                LOG.debug("PR Kanban board could not find its tool window; binding the shared listing directly")
+                ensureCoordinatorBound(parentDisposable = boardFallbackDisposable)
+            } else {
+                // Reading contentManager makes the platform run the tool window factory without showing the stripe.
+                toolWindow.contentManager
+                if (contentManager == null) {
+                    LOG.debug("PR Kanban board content was not created by the platform; using the fallback bind")
+                    ensureCoordinatorBound(parentDisposable = boardFallbackDisposable)
+                } else {
+                    LOG.debug("PR Kanban board created tool window content without showing it")
+                }
+            }
+        }
+        loadBoardListingIfNeeded()
+    }
+
+    private fun loadBoardListingIfNeeded() {
+        if (otherProjectsPanel.overviewListingState.value.card != PullRequestsCard.Hidden) {
+            LOG.debug("PR Kanban board listing already has a card; no initial load needed")
+            return
+        }
+        coroutineScope.launch {
+            val configured = configurationService.isConfigured()
+            ApplicationManager.getApplication().invokeLater {
+                if (configured) {
+                    LOG.debug("PR Kanban board starts the shared listing's initial IfStale load")
+                    otherProjectsPanel.loadOverview(coroutineScope = coroutineScope)
+                } else {
+                    LOG.debug("PR Kanban board shows the not-configured card")
+                    otherProjectsPanel.showNotConfigured()
+                }
+            }
+        }
+    }
+
+    private fun createPullRequestBoardSource(): PullRequestBoardSource {
+        val boardActions = object : PullRequestBoardActions {
+            override fun openTitle(pullRequest: ReviewingPullRequest) {
+                otherProjectsPanel.openTitleFromBoard(pullRequest = pullRequest)
+            }
+
+            override fun openRepository(pullRequest: ReviewingPullRequest) {
+                otherProjectsPanel.openRepositoryFromBoard(pullRequest = pullRequest)
+            }
+
+            override fun refresh() {
+                refreshWorkspace()
+            }
+
+            override fun reloadAfterMove() {
+                ApplicationManager.getApplication().invokeLater {
+                    otherProjectsPanel.loadOverview(
+                        coroutineScope = coroutineScope,
+                        refresh = PullRequestCacheRefresh.IfStale
+                    )
+                }
+            }
+
+            override fun createPullRequest() {
+                otherProjectsPanel.createPullRequestFromBoard()
+            }
+
+            override fun goToSettings() {
+                openSettingsPage()
+            }
+
+            override suspend fun changeDraftState(pullRequest: ReviewingPullRequest, action: PullRequestAction): BoardMoveResult {
+                return otherProjectsPanel.changeDraftStateFromBoard(
+                    pullRequest = pullRequest,
+                    action = action
+                )
+            }
+
+            override fun notifyMoveFailed(pullRequest: ReviewingPullRequest, action: PullRequestAction, message: String?) {
+                notifyBoardMoveFailed(
+                    pullRequest = pullRequest,
+                    action = action,
+                    message = message
+                )
+            }
+        }
+        return object : PullRequestBoardSource {
+            override val listingState = otherProjectsPanel.overviewListingState
+            override val isNotConfigured = otherProjectsPanel.isOverviewNotConfigured
+            override val headerState = otherProjectsPanel.overviewHeaderState
+
+            override fun avatarIconFor(url: String?, fallback: Icon): Icon {
+                return otherProjectsPanel.avatarIconFor(url = url, fallback = fallback)
+            }
+
+            override fun ensureLoaded() {
+                ensureBoardLoaded()
+            }
+
+            override val actions: PullRequestBoardActions = boardActions
+        }
+    }
+
+    private fun notifyBoardMoveFailed(pullRequest: ReviewingPullRequest, action: PullRequestAction, message: String?) {
+        val contentKey = when (action) {
+            PullRequestAction.MarkAsReady -> {
+                "board.move.failed.markReady"
+            }
+            PullRequestAction.MarkAsDraft -> {
+                "board.move.failed.markDraft"
+            }
+            else -> {
+                LOG.warn("Unexpected PR Kanban move failure action: $action")
+                return
+            }
+        }
+        val baseContent = DiffyBundle.message(contentKey, "#${pullRequest.summary.id}")
+        val content = if (message.isNullOrBlank()) {
+            baseContent
+        } else {
+            DiffyBundle.message("board.move.failed.withReason", baseContent, message)
+        }
+        NotificationGroupManager.getInstance()
+            .getNotificationGroup("Diffy")
+            .createNotification(
+                DiffyBundle.message("board.move.failed.title"),
+                content,
+                NotificationType.WARNING
+            )
+            .notify(project)
     }
 
     private fun refreshWorkspace() {

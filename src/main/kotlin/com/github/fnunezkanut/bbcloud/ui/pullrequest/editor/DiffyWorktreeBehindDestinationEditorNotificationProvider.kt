@@ -4,6 +4,7 @@ import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeProject
 import com.github.fnunezkanut.bbcloud.review.WorktreeBehindDestinationBarViewModel
 import com.github.fnunezkanut.bbcloud.review.WorktreeTodoBannerViewModel
+import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardVirtualFile
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.create.DiffyNewPullRequestVirtualFile
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpVirtualFile
 import com.intellij.diff.editor.DiffViewerVirtualFile
@@ -33,8 +34,8 @@ class DiffyWorktreeBehindDestinationEditorNotificationProvider :
     private val bars = WeakHashMap<FileEditor, WorktreeBehindDestinationBarPanel>()
 
     override fun collectNotificationData(project: Project, file: VirtualFile): Function<in FileEditor, out JComponent?>? {
-        if (file is DiffyNewPullRequestVirtualFile) {
-            LOG.debug("Yellow bar skipped: the file is the new pull request form")
+        if (file is DiffyNewPullRequestVirtualFile || file is DiffyPullRequestBoardVirtualFile) {
+            LOG.debug("Yellow bar skipped: the file is the new pull request form or PR Kanban board")
             return null
         }
         if (file is DiffyWorktreesHelpVirtualFile) {

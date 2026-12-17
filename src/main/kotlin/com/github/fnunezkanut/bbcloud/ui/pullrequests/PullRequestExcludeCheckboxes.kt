@@ -71,7 +71,7 @@ internal fun RowScope.PullRequestExcludeCheckboxes(filter: PullRequestListFilter
  * therefore shows as In any project until then; the saved value itself is not changed.
  */
 @Composable
-private fun ProjectScopeComboBox(
+internal fun ProjectScopeComboBox(
     projectScope: PullRequestProjectScope,
     isProjectScopeOffered: Boolean,
     onProjectScopeChanged: (PullRequestProjectScope) -> Unit
@@ -99,7 +99,7 @@ private fun labelKeyOf(projectScope: PullRequestProjectScope): String {
 
 /** The user scope dropdown. Its items are Assigned to me, Created by me and Created by others, in [PullRequestUserScope] declaration order. */
 @Composable
-private fun UserScopeComboBox(userScope: PullRequestUserScope, onUserScopeChanged: (PullRequestUserScope) -> Unit) {
+internal fun UserScopeComboBox(userScope: PullRequestUserScope, onUserScopeChanged: (PullRequestUserScope) -> Unit) {
     val choices = PullRequestUserScope.entries.toList()
     val options = choices.map { choice -> DiffyBundle.message(labelKeyOf(userScope = choice)) }
     val selectedIndex = choices.indexOf(userScope).coerceAtLeast(0)

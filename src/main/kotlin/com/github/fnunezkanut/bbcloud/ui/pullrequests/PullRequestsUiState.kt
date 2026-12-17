@@ -43,7 +43,12 @@ data class PullRequestsUiState(
     val avatarRevision: Int = 0,
     // True once the current project lookup resolved (Found or Unavailable); gates the In current project option.
     val isProjectScopeOffered: Boolean = false,
-    val isCurrentProjectUnavailable: Boolean = false
+    val isCurrentProjectUnavailable: Boolean = false,
+    // Merged rows before any filter, open first.
+    val mergedEntries: List<PullRequestListEntry> = emptyList(),
+    val sourceStates: Map<PullRequestListingSource, PullRequestSourceState> = emptyMap(),
+    val currentUserUuid: String? = null,
+    val currentProject: CurrentProjectRepositoryState = CurrentProjectRepositoryState.Pending
 )
 
 /**

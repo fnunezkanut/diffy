@@ -94,6 +94,80 @@ class PullRequestsViewModelTest {
     }
 
     @Test
+    fun `onOpenTitle - should forward an entry that the tool window filter hides`() {
+        // GIVEN a resolved entry hidden by the default tool window filters
+        val opened = mutableListOf<PullRequestListEntry>()
+        val viewModel = projectViewModel(onOpenTitle = { entry -> opened.add(entry) })
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val generation = viewModel.beginRefresh()
+            val resolvedEntry = listEntry(
+                id = 9,
+                source = PullRequestListingSource.ProjectResolved,
+                state = PullRequestState.Merged
+            )
+            loadBothProjectSources(
+                viewModel = viewModel,
+                generation = generation,
+                openEntries = emptyList(),
+                resolvedEntries = listOf(resolvedEntry),
+                scope = scope
+            )
+            viewModel.state.value.rows.shouldBeEmpty()
+
+            // WHEN the board asks to open the hidden pull request by its summary
+            viewModel.onOpenTitle(pullRequest = resolvedEntry.pullRequest)
+
+            // THEN action routing still finds it in the unfiltered merged entries
+            opened.map { it.pullRequest.summary.id } shouldContainExactly listOf(9L)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `state - should expose merged entries, source states, current user and current project`() {
+        // GIVEN a loaded project listing and a resolved current repository
+        val viewModel = projectViewModel()
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val generation = viewModel.beginRefresh()
+            val openEntry = listEntry(id = 1, source = PullRequestListingSource.ProjectOpen)
+            val resolvedEntry = listEntry(
+                id = 9,
+                source = PullRequestListingSource.ProjectResolved,
+                state = PullRequestState.Merged
+            )
+            loadBothProjectSources(
+                viewModel = viewModel,
+                generation = generation,
+                openEntries = listOf(openEntry),
+                resolvedEntries = listOf(resolvedEntry),
+                scope = scope
+            )
+            val currentProject = CurrentProjectRepositoryState.Found(
+                repository = PullRequestRepositoryKey.of(workspace = "acme", repoSlug = "repo")
+            )
+
+            // WHEN the current project is resolved
+            viewModel.setCurrentProject(state = currentProject)
+
+            // THEN the board receives all listing inputs without applying the tool window filter
+            assertSoftly(viewModel.state.value) {
+                mergedEntries shouldContainExactly listOf(openEntry, resolvedEntry)
+                sourceStates.keys shouldContainExactlyInAnyOrder setOf(
+                    PullRequestListingSource.ProjectOpen,
+                    PullRequestListingSource.ProjectResolved
+                )
+                currentUserUuid shouldBe CURRENT_USER
+                viewModel.state.value.currentProject shouldBe currentProject
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `failSource - should keep the other source rows visible and list the failed source`() {
         // GIVEN a workspace view model where one source loaded and the other failed
         val viewModel = workspaceViewModel()

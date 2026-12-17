@@ -110,6 +110,20 @@ class DiffyGitViewFileEditor(private val project: Project, private val file: Dif
         pane?.reload()
     }
 
+    /** Shows the commit view of the current repository pane for a request from outside Visual Git. */
+    fun showCommitView() {
+        if (DiffyGitViewEditorOpener.getInstance(project).consumeCommitViewRequest()) {
+            pane?.showCommitView()
+        }
+    }
+
+    /** Opens the push dialog of the current repository pane for a request from outside Visual Git. */
+    fun openPush() {
+        if (DiffyGitViewEditorOpener.getInstance(project).consumePushRequest()) {
+            pane?.openPush()
+        }
+    }
+
     /** Fetches for an open action that targets this already-selected editor; suppresses a redundant selection callback. */
     fun fetchOnOpen() {
         skipNextSelectFetch = true

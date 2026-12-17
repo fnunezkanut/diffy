@@ -30,7 +30,14 @@ data class WorkspacePullRequestRow(
     val createdRelative: String,
     val commentCount: Int,
     /** Reviewer avatars for the listing card; empty on the detail info card and for merged or declined rows. */
-    val reviewerStack: ReviewerStack = ReviewerStack.EMPTY
+    val reviewerStack: ReviewerStack = ReviewerStack.EMPTY,
+    /** True when the current user authored the pull request; the board draws an accent bar. */
+    val isMine: Boolean = false,
+    /**
+     * False for a row only the workspace authored listing returned; that listing has no participants, so approvals and
+     * change requests are unknown.
+     */
+    val hasReviewerData: Boolean = true
 )
 
 internal fun buildWorkspacePullRequestRow(
@@ -38,7 +45,9 @@ internal fun buildWorkspacePullRequestRow(
     organizationUrl: String?,
     authorAvatarUrl: String?,
     repoAvatarUrl: String?,
-    isApprovedByMe: Boolean = false
+    isApprovedByMe: Boolean = false,
+    isMine: Boolean = false,
+    hasReviewerData: Boolean = true
 ): WorkspacePullRequestRow {
     val summary = pullRequest.summary
     val repositoryWebUrl = if (pullRequest.workspace.isBlank()) {
@@ -82,6 +91,8 @@ internal fun buildWorkspacePullRequestRow(
             buildReviewerStack(reviewers = summary.reviewers)
         } else {
             ReviewerStack.EMPTY
-        }
+        },
+        isMine = isMine,
+        hasReviewerData = hasReviewerData
     )
 }

@@ -310,6 +310,107 @@ class DiffySettingsTest {
     }
 
     @Test
+    fun `pullRequestBoardFilter - should default on a fresh state`() {
+        // GIVEN
+        val settings = DiffySettings()
+
+        // WHEN
+        val filter = settings.pullRequestBoardFilter()
+
+        // THEN drafts and resolved rows are always kept by the board
+        filter shouldBe PullRequestListFilter(
+            excludeResolved = false,
+            excludeApprovedByMe = false,
+            excludeDrafts = false,
+            userScope = PullRequestUserScope.AssignedToMe,
+            projectScope = PullRequestProjectScope.AnyProject
+        )
+    }
+
+    @Test
+    fun `savePullRequestBoardFilter - should round-trip its three values through XmlSerializer`() {
+        // GIVEN non-default board values, including exclude flags that the board never stores
+        val settings = DiffySettings()
+        val boardFilter = PullRequestListFilter(
+            excludeResolved = true,
+            excludeApprovedByMe = true,
+            excludeDrafts = true,
+            userScope = PullRequestUserScope.Others,
+            projectScope = PullRequestProjectScope.CurrentProject
+        )
+        settings.savePullRequestBoardFilter(filter = boardFilter)
+
+        // WHEN the state is serialized and reloaded
+        val serialized = XmlSerializer.serialize(settings.state)
+        val roundTripped = XmlSerializer.deserialize(serialized, DiffySettings.State::class.java)
+        val reloaded = DiffySettings()
+        reloaded.loadState(roundTripped)
+
+        // THEN only the board's three persisted fields are restored
+        reloaded.pullRequestBoardFilter() shouldBe boardFilter.copy(
+            excludeResolved = false,
+            excludeDrafts = false
+        )
+    }
+
+    @Test
+    fun `pullRequestBoardFilter - should fall back to defaults for unknown stored scope names`() {
+        // GIVEN unknown user and project scope names
+        val settings = DiffySettings()
+        settings.state.pullRequestBoardUserScope = "SomethingNew"
+        settings.state.pullRequestBoardProjectScope = "SomewhereElse"
+
+        // WHEN the board filter is read
+        val filter = settings.pullRequestBoardFilter()
+
+        // THEN both scopes fall back to their defaults
+        assertSoftly {
+            filter.userScope shouldBe PullRequestUserScope.AssignedToMe
+            filter.projectScope shouldBe PullRequestProjectScope.AnyProject
+        }
+    }
+
+    @Test
+    fun `board and Pull Requests filters - should persist independently`() {
+        // GIVEN distinct tool window and board filters
+        val settings = DiffySettings()
+        val pullRequestsFilter = PullRequestListFilter(
+            excludeResolved = false,
+            excludeApprovedByMe = true,
+            excludeDrafts = false,
+            userScope = PullRequestUserScope.Me,
+            projectScope = PullRequestProjectScope.CurrentProject
+        )
+        val boardFilter = PullRequestListFilter(
+            excludeResolved = true,
+            excludeApprovedByMe = false,
+            excludeDrafts = true,
+            userScope = PullRequestUserScope.Others,
+            projectScope = PullRequestProjectScope.AnyProject
+        )
+
+        // WHEN both are saved
+        settings.savePullRequestsListFilter(filter = pullRequestsFilter)
+        settings.savePullRequestBoardFilter(filter = boardFilter)
+
+        // THEN saving the board leaves the tool window filter alone
+        settings.pullRequestsListFilter() shouldBe pullRequestsFilter
+
+        // WHEN the tool window filter is saved again
+        val newPullRequestsFilter = pullRequestsFilter.copy(
+            userScope = PullRequestUserScope.AssignedToMe,
+            projectScope = PullRequestProjectScope.AnyProject
+        )
+        settings.savePullRequestsListFilter(filter = newPullRequestsFilter)
+
+        // THEN the board filter is still the one that was saved
+        settings.pullRequestBoardFilter() shouldBe boardFilter.copy(
+            excludeResolved = false,
+            excludeDrafts = false
+        )
+    }
+
+    @Test
     fun `lastSelectedTab - should default to Pull Requests`() {
         // GIVEN
         val settings = DiffySettings()

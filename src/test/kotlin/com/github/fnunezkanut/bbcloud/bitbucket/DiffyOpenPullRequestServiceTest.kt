@@ -2,6 +2,9 @@ package com.github.fnunezkanut.bbcloud.bitbucket
 
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.auth.DiffyAccessTokenProvider
+import com.github.fnunezkanut.bbcloud.cache.CachedPullRequest
+import com.github.fnunezkanut.bbcloud.cache.PullRequestCacheKey
+import com.github.fnunezkanut.bbcloud.cache.PullRequestCacheStore
 import com.github.fnunezkanut.bbcloud.review.DiffyUserDisplayNameCache
 import io.kotest.assertions.assertSoftly
 import io.kotest.assertions.throwables.shouldThrow
@@ -12,6 +15,7 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -1102,6 +1106,100 @@ class DiffyOpenPullRequestServiceTest {
                 )
 
                 // THEN
+                result.shouldBeInstanceOf<PullRequestActionResult.Failed>()
+                coVerify(exactly = 0) { client.performAction(any(), any(), any(), any(), any()) }
+            }
+
+        @Test
+        fun `performActionFor - should send the draft update to the named repository and patch the cache`(): Unit =
+            runBlocking {
+                // GIVEN a cached draft in a watched repository
+                val key = PullRequestCacheKey.of(
+                    workspace = "my-workspace",
+                    repoSlug = "watched-repo",
+                    prNum = summary.id
+                )
+                val cached = CachedPullRequest(
+                    key = key,
+                    workspace = "my-workspace",
+                    repoSlug = "watched-repo",
+                    lastFetchedAt = Instant.parse("2026-09-30T12:00:00Z"),
+                    author = null,
+                    title = "Cached title",
+                    state = PullRequestState.Open,
+                    isDraft = true,
+                    createdOn = Instant.parse("2026-09-30T12:00:00Z"),
+                    updatedOn = Instant.parse("2026-09-30T12:00:00Z"),
+                    closedOn = null,
+                    sourceBranch = "feature/draft",
+                    destinationBranch = "main",
+                    commentCount = 0,
+                    webUrl = "https://bitbucket.org/my-workspace/watched-repo/pull-requests/${summary.id}",
+                    reviewers = emptyList(),
+                    approverUuids = emptySet()
+                )
+                val cache = mockk<PullRequestCacheStore>()
+                every { cache.get(key = key) } returns cached
+                var patched: CachedPullRequest? = null
+                every { cache.patch(key = key, transform = any()) } answers {
+                    patched = secondArg<(CachedPullRequest) -> CachedPullRequest>()(cached)
+                }
+                val client = mockk<BitbucketPullRequestClient>()
+                coEvery {
+                    client.performAction(
+                        workspace = "my-workspace",
+                        repoSlug = "watched-repo",
+                        pullRequest = summary,
+                        action = PullRequestAction.MarkAsReady,
+                        apiToken = "token"
+                    )
+                } returns PullRequestActionResult.Success
+                val service = DiffyOpenPullRequestService(
+                    accessTokenProvider = storeWithToken("token"),
+                    pullRequestClient = client,
+                    pullRequestCache = cache
+                )
+
+                // WHEN the action is addressed directly by workspace and slug
+                val result = service.performActionFor(
+                    workspace = "my-workspace",
+                    repoSlug = "watched-repo",
+                    pullRequest = summary,
+                    action = PullRequestAction.MarkAsReady
+                )
+
+                // THEN the named repository is called and its cached entry is marked ready
+                assertSoftly {
+                    result shouldBe PullRequestActionResult.Success
+                    patched?.isDraft shouldBe false
+                }
+                coVerify(exactly = 1) {
+                    client.performAction(
+                        workspace = "my-workspace",
+                        repoSlug = "watched-repo",
+                        pullRequest = summary,
+                        action = PullRequestAction.MarkAsReady,
+                        apiToken = "token"
+                    )
+                }
+            }
+
+        @Test
+        fun `performActionFor - should fail without a token`(): Unit =
+            runBlocking {
+                // GIVEN no stored token
+                val client = mockk<BitbucketPullRequestClient>()
+                val service = DiffyOpenPullRequestService(storeWithToken(null), client)
+
+                // WHEN the board requests a draft change
+                val result = service.performActionFor(
+                    workspace = "my-workspace",
+                    repoSlug = "watched-repo",
+                    pullRequest = summary,
+                    action = PullRequestAction.MarkAsDraft
+                )
+
+                // THEN no request is made
                 result.shouldBeInstanceOf<PullRequestActionResult.Failed>()
                 coVerify(exactly = 0) { client.performAction(any(), any(), any(), any(), any()) }
             }

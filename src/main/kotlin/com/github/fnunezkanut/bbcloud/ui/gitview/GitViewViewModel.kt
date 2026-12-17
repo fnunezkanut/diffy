@@ -619,6 +619,12 @@ class GitViewViewModel(
         selectWorkingTreeRow()
     }
 
+    /** Shows the commit view for a request from outside Visual Git, such as the orange bar of a pull request work tree. */
+    fun showCommitView() {
+        LOG.info("User opened the Visual Git commit view from outside Visual Git")
+        selectWorkingTreeRow()
+    }
+
     private fun selectWorkingTreeRow() {
         state.value = state.value.copy(workingTreeSelected = true, highlightedCommitHash = null)
         clearCommitDetail()
