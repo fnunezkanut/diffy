@@ -29,7 +29,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
-import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.contextHelpForeground
 import com.github.fnunezkanut.bbcloud.ui.components.panelBackground
 import org.jetbrains.jewel.ui.component.Checkbox
@@ -43,8 +42,8 @@ import org.jetbrains.jewel.ui.icons.AllIconsKeys
 private val COMMIT_MESSAGE_MIN_HEIGHT = 40.dp
 
 /**
- * The commit panel under the pending files: the author line, a multi-line message, and a bottom row with
- * the push and amend checkboxes and the Commit button. It commits what is staged and has no Cancel button.
+ * The commit panel under the pending files: the author line, a multi-line message, and a bottom row with the push
+ * checkbox and the Commit button. It commits what is staged and has no Cancel button.
  */
 @Composable
 internal fun GitViewCommitPanel(viewModel: GitViewViewModel) {
@@ -139,29 +138,14 @@ private fun BottomRow(viewModel: GitViewViewModel, onCommit: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(space = 12.dp)
     ) {
         if (target != null) {
-            val push: @Composable () -> Unit = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space = 6.dp)) {
-                    Checkbox(
-                        checked = state.pushAfterCommit && pushAllowed,
-                        onCheckedChange = viewModel::setPushAfterCommit,
-                        enabled = pushAllowed && !state.commitInProgress
-                    )
-                    Text(text = DiffyBundle.message("gitView.commit.push", target.label))
-                }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space = 6.dp)) {
+                Checkbox(
+                    checked = state.pushAfterCommit && pushAllowed,
+                    onCheckedChange = viewModel::setPushAfterCommit,
+                    enabled = pushAllowed && !state.commitInProgress
+                )
+                Text(text = DiffyBundle.message("gitView.commit.push", target.label))
             }
-            if (pushAllowed) {
-                push()
-            } else {
-                DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("gitView.commit.push.amendPushed.tooltip")) }) { push() }
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space = 6.dp)) {
-            Checkbox(
-                checked = state.amendLastCommit,
-                onCheckedChange = viewModel::setAmendLastCommit,
-                enabled = amendAllowed(state = state) && !state.commitInProgress
-            )
-            Text(text = DiffyBundle.message("gitView.commit.amend"))
         }
         Spacer(modifier = Modifier.weight(weight = 1f))
         val hint = commitHint(blocker = blocker, stagedCount = stagedFileCount(state = state))

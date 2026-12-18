@@ -2,6 +2,9 @@ package com.github.fnunezkanut.bbcloud.review
 
 import com.github.fnunezkanut.bbcloud.bitbucket.ItemCount
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestState
+import com.github.fnunezkanut.bbcloud.git.MergeConflictCheckResult
+import com.github.fnunezkanut.bbcloud.git.SyncNowBlockReason
+import com.github.fnunezkanut.bbcloud.git.SyncNowOutcome
 import com.intellij.openapi.project.Project
 import git4idea.repo.GitRepository
 import io.kotest.assertions.assertSoftly
@@ -13,10 +16,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -65,6 +71,14 @@ class WorktreeBehindDestinationBarViewModelTest {
         val ancestorCalls = AtomicInteger()
         val ancestors = mutableSetOf<Pair<String, String>>()
         val rebasedStates = mutableListOf<BehindDestinationBarUiState>()
+        val mergeCheckCalls = AtomicInteger()
+        val mergeChecks = mutableListOf<Pair<String, String>>()
+        val syncCalls = AtomicInteger()
+        val notifiedSyncOutcomes = mutableListOf<Pair<BehindDestinationBarUiState, SyncNowOutcome>>()
+        var mergeability = MergeConflictCheckResult.Clean
+        var mergeCheckBlocker: (() -> Unit)? = null
+        var unsavedDocuments = false
+        var syncNowHandler: suspend () -> SyncNowOutcome = { SyncNowOutcome.Pushed(headRevision = "new-head") }
 
         val viewModel: WorktreeBehindDestinationBarViewModel = WorktreeBehindDestinationBarViewModel.forTesting(
             project = mockk<Project>(relaxed = true),
@@ -83,7 +97,20 @@ class WorktreeBehindDestinationBarViewModelTest {
                 },
                 currentRepository = { repository },
                 requestReload = { reloads.incrementAndGet() },
+                checkMergeConflicts = { ours, theirs ->
+                    mergeCheckCalls.incrementAndGet()
+                    mergeChecks.add(ours to theirs)
+                    mergeCheckBlocker?.invoke()
+                    mergeability
+                },
+                syncNow = { _ ->
+                    syncCalls.incrementAndGet()
+                    syncNowHandler()
+                },
+                notifySyncOutcome = { state, outcome -> notifiedSyncOutcomes.add(state to outcome) },
+                hasUnsavedDocuments = { unsavedDocuments },
                 gitDispatcher = Dispatchers.Unconfined,
+                edtDispatcher = Dispatchers.Unconfined,
                 awaitingBitbucketTimeout = AWAITING_TIMEOUT,
                 reloadDebounce = DEBOUNCE,
                 retryDelays = retryDelays
@@ -126,6 +153,13 @@ class WorktreeBehindDestinationBarViewModelTest {
     private fun awaitRebaseProgress(fixture: Fixture, expected: RebaseProgress) {
         val deadline = System.nanoTime() + AWAIT_NANOS
         while (fixture.viewModel.rebaseProgress.value != expected && System.nanoTime() < deadline) {
+            Thread.sleep(POLL_MILLIS)
+        }
+    }
+
+    private fun awaitSyncPhase(fixture: Fixture, expected: SyncNowPhase) {
+        val deadline = System.nanoTime() + AWAIT_NANOS
+        while (fixture.viewModel.syncPhase.value != expected && System.nanoTime() < deadline) {
             Thread.sleep(POLL_MILLIS)
         }
     }
@@ -826,6 +860,281 @@ class WorktreeBehindDestinationBarViewModelTest {
     }
 
     @Nested
+    inner class SyncNow {
+        @Test
+        fun `show - should check the merge once for the current head and destination`() {
+            // GIVEN
+            val fixture = Fixture()
+
+            // WHEN
+            fixture.showBehind()
+
+            // THEN
+            assertSoftly {
+                fixture.mergeCheckCalls.get() shouldBe 1
+                fixture.mergeChecks.single() shouldBe ("head" to "remote-destination")
+                fixture.viewModel.destinationMergeability.value shouldBe MergeConflictCheckResult.Clean
+            }
+        }
+
+        @Test
+        fun `onRepositoryChanged - should check the merge again only when head or the remote destination moved`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.showBehind()
+
+            // WHEN
+            fixture.observeTips(fixture.currentTips)
+            fixture.observeTips(fixture.currentTips.copy(sourceRemote = "new-source"))
+            val afterSourceMove = fixture.mergeCheckCalls.get()
+            fixture.observeTips(fixture.currentTips.copy(headRevision = "new-head"))
+            val afterHeadMove = fixture.mergeCheckCalls.get()
+            fixture.observeTips(
+                fixture.currentTips.copy(headRevision = "new-head", destinationRemote = "new-destination")
+            )
+
+            // THEN
+            assertSoftly {
+                afterSourceMove shouldBe 1
+                afterHeadMove shouldBe 2
+                fixture.mergeCheckCalls.get() shouldBe 3
+                fixture.mergeChecks.last() shouldBe ("new-head" to "new-destination")
+            }
+        }
+
+        @Test
+        fun `onRepositoryChanged - should not check the merge while no state is stored`() {
+            // GIVEN
+            val fixture = Fixture()
+
+            // WHEN
+            fixture.observeTips(fixture.currentTips)
+
+            // THEN
+            fixture.mergeCheckCalls.get() shouldBe 0
+        }
+
+        @Test
+        fun `destinationMergeability - should reset to unknown while a new check runs`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.showBehind()
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            fixture.mergeCheckBlocker = {
+                entered.countDown()
+                release.await(2, TimeUnit.SECONDS)
+            }
+
+            // WHEN
+            val thread = Thread { fixture.observeTips(fixture.currentTips.copy(headRevision = "new-head")) }
+            thread.start()
+            entered.await(2, TimeUnit.SECONDS) shouldBe true
+
+            // THEN
+            fixture.viewModel.destinationMergeability.value shouldBe MergeConflictCheckResult.Unknown
+            release.countDown()
+            thread.join(2_000)
+            fixture.viewModel.destinationMergeability.value shouldBe MergeConflictCheckResult.Clean
+        }
+
+        @Test
+        fun `onBannerChanged - should reset mergeability when the branches change`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.showBehind()
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            fixture.mergeCheckBlocker = {
+                entered.countDown()
+                release.await(2, TimeUnit.SECONDS)
+            }
+
+            // WHEN
+            val next = fixture.banner.copy(destinationBranch = "release")
+            val thread = Thread { fixture.changeBanner(next) }
+            thread.start()
+            entered.await(2, TimeUnit.SECONDS) shouldBe true
+
+            // THEN
+            fixture.viewModel.destinationMergeability.value shouldBe MergeConflictCheckResult.Unknown
+            release.countDown()
+            thread.join(2_000)
+            fixture.mergeChecks.last() shouldBe ("head" to "remote-destination")
+        }
+
+        @Test
+        fun `syncNow - should do nothing unless the merge is clean`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.mergeability = MergeConflictCheckResult.Conflicts
+            fixture.showBehind()
+
+            // WHEN
+            fixture.viewModel.syncNow()
+
+            // THEN
+            fixture.syncCalls.get() shouldBe 0
+            fixture.viewModel.syncPhase.value shouldBe SyncNowPhase.Idle
+        }
+
+        @Test
+        fun `syncNow - should do nothing while the red bar is visible`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.showBehind()
+            fixture.redBarVisible = true
+
+            // WHEN
+            fixture.viewModel.syncNow()
+
+            // THEN
+            fixture.syncCalls.get() shouldBe 0
+        }
+
+        @Test
+        fun `syncNow - should do nothing while a rebase is in progress`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.showBehind()
+            fixture.rebasing = true
+            fixture.viewModel.onRepositoryChanged(fixture.repository)
+
+            // WHEN
+            fixture.viewModel.syncNow()
+
+            // THEN
+            fixture.syncCalls.get() shouldBe 0
+            fixture.viewModel.rebaseProgress.value shouldBe RebaseProgress.Rebasing
+        }
+
+        @Test
+        fun `syncNow - should notify and stop with unsaved documents`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.showBehind()
+            fixture.unsavedDocuments = true
+
+            // WHEN
+            fixture.viewModel.syncNow()
+
+            // THEN
+            fixture.syncCalls.get() shouldBe 0
+            fixture.notifiedSyncOutcomes.single().second shouldBe
+                SyncNowOutcome.NotReady(SyncNowBlockReason.UnsavedDocuments)
+        }
+
+        @Test
+        fun `syncNow - should run once while a sync is running`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.showBehind()
+            fixture.syncNowHandler = {
+                delay(100)
+                SyncNowOutcome.Pushed(headRevision = "new-head")
+            }
+
+            // WHEN
+            fixture.viewModel.syncNow()
+            fixture.viewModel.syncNow()
+
+            // THEN
+            assertSoftly {
+                fixture.syncCalls.get() shouldBe 1
+                fixture.viewModel.syncPhase.value shouldBe SyncNowPhase.Running
+            }
+            awaitSyncPhase(fixture, SyncNowPhase.Synced)
+            fixture.viewModel.syncPhase.value shouldBe SyncNowPhase.Synced
+        }
+
+        @Test
+        fun `syncNow - should not keep the sync phase when another pull request is shown`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.showBehind()
+            fixture.syncNowHandler = {
+                delay(100)
+                SyncNowOutcome.Pushed(headRevision = "new-head")
+            }
+            fixture.viewModel.syncNow()
+
+            // WHEN
+            fixture.showBehind(pullRequestId = 10L)
+            awaitSyncPhase(fixture, SyncNowPhase.Idle)
+
+            // THEN
+            fixture.viewModel.syncPhase.value shouldBe SyncNowPhase.Idle
+        }
+
+        @Test
+        fun `syncNow - should set the phase to synced after a push and back to idle after the timeout`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.showBehind()
+
+            // WHEN
+            fixture.viewModel.syncNow()
+            awaitSyncPhase(fixture, SyncNowPhase.Synced)
+
+            // THEN
+            fixture.viewModel.syncPhase.value shouldBe SyncNowPhase.Synced
+            awaitSyncPhase(fixture, SyncNowPhase.Idle)
+            fixture.viewModel.syncPhase.value shouldBe SyncNowPhase.Idle
+        }
+
+        @Test
+        fun `syncNow - should set the phase back to idle after a failure and notify the outcome`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.showBehind()
+            val outcome = SyncNowOutcome.PushFailed(gitMessage = "remote: push rejected")
+            fixture.syncNowHandler = { outcome }
+
+            // WHEN
+            fixture.viewModel.syncNow()
+
+            // THEN
+            assertSoftly {
+                fixture.viewModel.syncPhase.value shouldBe SyncNowPhase.Idle
+                fixture.notifiedSyncOutcomes.single().second shouldBe outcome
+            }
+        }
+
+        @Test
+        fun `syncNow - should schedule a reload after a push`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.showBehind()
+
+            // WHEN
+            fixture.viewModel.syncNow()
+            awaitReloads(fixture, 1)
+
+            // THEN
+            fixture.reloads.get() shouldBe 1
+        }
+
+        @Test
+        fun `rebaseWithAi - should do nothing while a sync is running`() {
+            // GIVEN
+            val fixture = Fixture()
+            fixture.showBehind()
+            fixture.syncNowHandler = {
+                delay(100)
+                SyncNowOutcome.Pushed(headRevision = "new-head")
+            }
+            fixture.viewModel.syncNow()
+
+            // WHEN
+            fixture.viewModel.rebaseWithAi()
+
+            // THEN
+            fixture.rebasedStates.isEmpty() shouldBe true
+            awaitSyncPhase(fixture, SyncNowPhase.Synced)
+        }
+    }
+
+    @Nested
     inner class RebaseLinkVisibility {
         @Test
         fun `rebaseLinkModeOf - should map every combination of the inputs`() {
@@ -845,7 +1154,8 @@ class WorktreeBehindDestinationBarViewModelTest {
                 rebaseLinkModeOf(
                     isAirAvailable = air,
                     isRedBarVisible = red,
-                    rebaseProgress = progress
+                    rebaseProgress = progress,
+                    isSyncActive = false
                 )
             }
 
@@ -873,7 +1183,7 @@ class WorktreeBehindDestinationBarViewModelTest {
 
     private companion object {
         val DEBOUNCE = 100.milliseconds
-        val AWAITING_TIMEOUT = 200.milliseconds
+        val AWAITING_TIMEOUT = 2_000.milliseconds
         const val SETTLE_MILLIS = 400L
         const val POLL_MILLIS = 10L
         const val RETRY_SETTLE_MILLIS = 800L

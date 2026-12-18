@@ -11,8 +11,11 @@ import git4idea.config.GitExecutableManager
 import java.nio.file.Path
 import kotlin.time.TimeSource
 
-/** The outcome of a single git command: whether it succeeded, and its formatted combined output for logging. */
-data class GitCommandResult(val success: Boolean, val combinedOutput: String)
+/**
+ * The outcome of a single git command: whether it succeeded, its formatted combined output for logging, and its
+ * process [exitCode] (`-1` on a timeout, null when no process ran, for example when the handler threw).
+ */
+data class GitCommandResult(val success: Boolean, val combinedOutput: String, val exitCode: Int? = null)
 
 /**
  * Resolves the open IntelliJ [Project] whose base path matches a checkout root, so [DiffyWorktreeService] can run
@@ -114,7 +117,8 @@ class PlatformGitCommandRunner : GitCommandRunner {
                 commandLine = commandLine,
                 output = result.outputAsJoinedString,
                 errorOutput = result.errorOutputAsJoinedString
-            )
+            ),
+            exitCode = result.exitCode
         )
     }
 
@@ -138,7 +142,8 @@ class PlatformGitCommandRunner : GitCommandRunner {
                     commandLine = commandLine.commandLineString,
                     output = processOutput.stdout,
                     errorOutput = processOutput.stderr
-                )
+                ),
+                exitCode = exitCode
             )
         } catch (exception: Exception) {
             LOG.debug("Git process failed: ${commandLine.commandLineString}", exception)

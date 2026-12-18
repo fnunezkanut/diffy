@@ -18,26 +18,27 @@ They permit one to launch PR reviews with Diffy in IntelliJ straight from Bitbuc
 Helps you review Bitbucket Cloud pull requests without leaving your Jetbrains IDE (and its excellent tooling) with help of [Work Trees](docs/worktrees.md), inline comments and much more.
 
 
-* 🔐 **Secure sign-in**: connects to Bitbucket Cloud with OAuth, and the IDE stores your tokens.
-* ![plugin icon](docs/icon16.png) **Diffy - Bitbucket PR Review tool window**: triage pull requests from the bottom tool window strip instead of the browser.
-* 🌳 **PR Work Trees**: each PR opens in its own project window backed by a separate git [work tree](docs/worktrees.md), so a review never touches your main checkout or other PRs.
-* 🌿 **Branch Work Trees**: in Visual Git, right-click a local branch and choose **Attach to Work Tree** to check it out in its own linked [work tree](docs/worktrees.md) and open it in a new window.
-* 📋 **Pull Requests tab**: one list of PRs from the current repository, your own PRs across the workspace, and your watched projects, open PRs first. Filter by author, assignee, or project, or start a new PR.
-* 👀 **Watched Projects tab**: choose which repositories feed the Pull Requests tab. Search by slug, folder, PR number, or branch, and use the master checkbox to toggle every matching row. The Checkout Project button clones, over SSH, a workspace repository that is not in the Projects Directory yet and watches it.
-* 🕘 **Recent Projects tab**: your IDE recent projects and PR Work Tree projects in one list.
-* 🔖 **PR editor tab**: each PR opens as a **`<prNum>.pr`** tab with a blue header stripe that shows line-change stats and has buttons to refresh, show file changes, merge, approve, toggle draft, or decline.
-* 🕐 **Activity timeline**: commits, approvals, tasks, builds, and file and inline comment threads in time order. Add PR-level comments or reply in any thread.
-* 🤖 **Send this comment to Air**: a button on every comment box that copies the file location and the comment into the JetBrains Air chat input, ready to send. Requires the JetBrains Air plugin.
-* 🔍 **Review this PR with AI**: a purple button to the left of Explain this PR with AI on open PRs that starts a new Air chat with a code review prompt (bugs, security, performance, maintainability, testing; honors the target branch's codereview.md; includes the unresolved PR comments so they are not repeated) ending in a verdict. Press Enter to run it. Requires the JetBrains Air plugin.
-* ✨ **Explain this PR with AI**: a button next to Edit Description on open PRs that starts a new Air chat with a prompt asking the agent to explain the PR with Mermaid diagrams. Press Enter to run it. Requires the JetBrains Air plugin.
-* 📁 **PR Changes tool window**: lists every file in the diff. Open it with the stripe's **Show pull request file changes** button, then pick a file to view it in the editor or in a diff view.
-* ✏️ **Modified File View and Diff View**: see existing comments, add line comments from the gutter or context menu, check added and removed line counts, and mark files as reviewed.
-* 📝 **Rendered Markdown diff**: changed Markdown files render side by side, so you review documentation the way readers will see it. The **Wrap Lines** button in the review bar removes horizontal scrolling and remembers your choice.
-* ![Visual Git icon](src/main/resources/icons/gitView.svg) **Visual Git**: open a **`visual.git`** tab from the Git menu or the **Diffy - Visual Git** tool window for any project with a git repository. The tool window has the repository dropdown and the branches, remotes, tags and stashes; the tab shows the commit graph, pending files with staging, and a diff of the selected file. A lock marks branches checked out in another worktree, and the header shows whether the current branch is checked out elsewhere.
-* ![PR Kanban icon](src/main/resources/icons/prKanban.svg) **PR Kanban**: open a **`kanban.pr`** tab from the **PR Kanban** button in the main toolbar or in the Pull Requests tab. The same pull requests as the Pull Requests tab, in four columns: Draft, Pending Review (an Approved badge when you approved), Requires Changes and Resolved (merged or declined in the last 7 days). Drag a draft to Pending Review to mark it ready for review, or drag a card from Pending Review or Requires Changes to Draft to convert it to a draft. The board has its own filters. Narrow editors hide Resolved, then Draft.
-* 🆚 **Diff this file against main**: on a feature branch, right-click a file in the editor or its tab to compare it with the main branch.
-* 🚀 **Create Pull Request**: set the title, description, source and destination branches, and reviewers (defaults included), choose whether to clean up the remote branch after merge, then open the new PR in a work tree window.
-* 🔔 **Notifications tab**: Bitbucket notifications captured by the [Diffy Chrome extension](https://github.com/fnunezkanut/diffy/tree/main/diffy-chrome-ext) or [Firefox extension](https://github.com/fnunezkanut/diffy/tree/main/diffy-firefox-ext), newest first, with time, type, pull request, actor, and message.
+* 🔐 **Secure sign-in**: OAuth to Bitbucket Cloud, with tokens stored by the IDE.
+* ![plugin icon](docs/icon16.png) **Diffy - Bitbucket PR Review tool window**: triage pull requests from the IDE instead of the browser.
+* 🌳 **PR Work Trees**: each PR opens in its own window on a separate git [work tree](docs/worktrees.md), leaving your main checkout untouched.
+* 🌿 **Branch Work Trees**: in Visual Git, right-click a local branch and choose **Attach to Work Tree** to open it in its own [work tree](docs/worktrees.md) window.
+* 📋 **Pull Requests tab**: PRs from the current repository, your own PRs, and your watched projects in one list. Filter by author, assignee, or project, or start a new PR.
+* 👀 **Watched Projects tab**: choose which repositories feed the Pull Requests tab, or clone a workspace repository over SSH with **Checkout Project**.
+* 🕘 **Recent Projects tab**: IDE recent projects and PR Work Trees in one list.
+* 🔖 **PR editor tab**: each PR opens as a **`<prNum>.pr`** tab with line-change stats and buttons to merge, approve, toggle draft, or decline.
+* 🕐 **Activity timeline**: commits, approvals, tasks, builds, and comment threads in time order. Comment on the PR or reply in any thread.
+* 🤖 **Send this comment to Air**: copies a comment and its file location into the JetBrains Air chat. Requires the JetBrains Air plugin.
+* 🔍 **Review this PR with AI**: starts an Air chat with a code review prompt that honors the target branch's `codereview.md`, skips points already raised in unresolved comments, and ends in a verdict. Requires the JetBrains Air plugin.
+* ✨ **Explain this PR with AI**: starts an Air chat that explains the PR with Mermaid diagrams. Requires the JetBrains Air plugin.
+* 📁 **PR Changes tool window**: every file in the diff, opened in the editor or a diff view.
+* ✏️ **Modified File View and Diff View**: read and add line comments, see line counts, and mark files as reviewed.
+* 📝 **Rendered Markdown diff**: changed Markdown files render side by side, with optional line wrapping.
+* ![Visual Git icon](src/main/resources/icons/gitView.svg) **Visual Git**: a **`visual.git`** tab and tool window with the commit graph, branches, remotes, tags, stashes, work trees, and staging of pending files.
+* ![PR Kanban icon](src/main/resources/icons/prKanban.svg) **PR Kanban**: a **`kanban.pr`** board with Draft, Pending Review, Requires Changes, and Resolved columns. Drag cards between Draft and review columns to change draft status.
+* 🆚 **Diff this file against main**: on a feature branch, right-click a file or its tab to compare it with main.
+* 🚀 **Create Pull Request**: set branches, title, description, and reviewers, then open the new PR in a work tree window.
+* 🔔 **Notifications tab**: Bitbucket notifications captured by the [Chrome](https://github.com/fnunezkanut/diffy/tree/main/diffy-chrome-ext) or [Firefox](https://github.com/fnunezkanut/diffy/tree/main/diffy-firefox-ext) extension, newest first.
+* 📄 **.worktreeinclude files**: new PR and branch work trees copy the local files matched by `.worktreeinclude`, such as run configurations and `.env` files.
 
 
 ## Notice

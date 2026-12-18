@@ -420,6 +420,7 @@ class PrBranchSyncEngineTest {
             return PrBranchSyncSnapshot(
                 remoteName = "origin",
                 sourceBranch = "feature/foo",
+                sourceLocalBranch = "feature/foo",
                 destinationBranch = "main",
                 prWorktreePath = prWorktree,
                 source = source,
@@ -723,6 +724,131 @@ class PrBranchSyncEngineTest {
                 git.calls.single().command shouldBe GitCommand.UPDATE_REF
                 git.calls.single().parameters.takeLast(3) shouldBe listOf("refs/heads/main", "new", "old")
             }
+        }
+    }
+
+    @Nested
+    inner class SeparateLocalSource {
+        private val alias = "diffy/pr9__feature_foo"
+        private val prWorktree = Path.of("/tmp/.worktrees/repo--pr-9")
+
+        private fun aliasSnapshot(source: BranchSyncStatus, destination: BranchSyncStatus = BranchSyncStatus.UpToDate(commitsAhead = 0)): PrBranchSyncSnapshot {
+            return PrBranchSyncSnapshot(
+                remoteName = "origin",
+                sourceBranch = "feature/foo",
+                sourceLocalBranch = alias,
+                destinationBranch = "main",
+                prWorktreePath = prWorktree,
+                source = source,
+                destination = destination
+            )
+        }
+
+        @Test
+        fun `inspect - should read the alias local ref and the remote source ref`() {
+            // GIVEN a work tree on the alias, while the user's own local branch of the source name does not exist
+            val git = FakeGit().apply {
+                localRefs[alias] = "local"
+                remoteRefs["feature/foo"] = "remote"
+                counts[alias] = "0\t0"
+            }
+
+            // WHEN
+            val snapshot = engineWith(git).inspect(
+                project = null,
+                prWorktreePath = prWorktree,
+                remoteName = "origin",
+                sourceBranch = "feature/foo",
+                destinationBranch = "main",
+                sourceLocalBranch = alias
+            )
+
+            // THEN
+            val readRefs = git.calls
+                .filter { call -> call.command == GitCommand.REV_PARSE }
+                .map { call -> call.parameters.last() }
+            assertSoftly {
+                snapshot.sourceBranch shouldBe "feature/foo"
+                snapshot.sourceLocalBranch shouldBe alias
+                readRefs shouldContainExactly listOf(
+                    "refs/remotes/origin/feature/foo^{commit}",
+                    "refs/heads/diffy/pr9__feature_foo^{commit}",
+                    "refs/remotes/origin/main^{commit}"
+                )
+                snapshot.source shouldBe BranchSyncStatus.UpToDate(commitsAhead = 0)
+            }
+        }
+
+        @Test
+        fun `inspect - should find the work tree that has the alias checked out`() {
+            // GIVEN an alias behind its remote, checked out in the pull request work tree
+            val git = FakeGit().apply {
+                localRefs[alias] = "local"
+                remoteRefs["feature/foo"] = "remote"
+                counts[alias] = "0\t2"
+                worktreeList = worktreeBlock(path = prWorktree, branch = alias)
+            }
+
+            // WHEN
+            val snapshot = engineWith(git).inspect(
+                project = null,
+                prWorktreePath = prWorktree,
+                remoteName = "origin",
+                sourceBranch = "feature/foo",
+                destinationBranch = "main",
+                sourceLocalBranch = alias
+            )
+
+            // THEN
+            val behind = snapshot.source.shouldBeInstanceOf<BranchSyncStatus.Behind>()
+            behind.checkedOutAt shouldBe prWorktree
+        }
+
+        @Test
+        fun `fastForward - should update the alias ref and never the source-named local branch`() {
+            // GIVEN the alias behind its remote and checked out nowhere; a user branch named like the source exists
+            val git = FakeGit()
+            val snapshot = aliasSnapshot(
+                source = BranchSyncStatus.Behind(
+                    commitsBehind = 2,
+                    commitsAhead = 0,
+                    localRevision = "old",
+                    remoteRevision = "new",
+                    checkedOutAt = null,
+                    checkedOutWorktreeDirty = null
+                )
+            )
+
+            // WHEN
+            val outcome = engineWith(git).fastForward(project = null, snapshot = snapshot, remoteUrl = null, mode = PrBranchSyncMode.Automatic)
+
+            // THEN
+            val updateRef = git.calls.first { call -> call.command == GitCommand.UPDATE_REF }
+            assertSoftly {
+                updateRef.parameters shouldContainExactly listOf(
+                    "-m",
+                    "diffy: fast-forward feature/foo to origin/feature/foo",
+                    "refs/heads/$alias",
+                    "new",
+                    "old"
+                )
+                git.calls.none { call -> call.parameters.contains("refs/heads/feature/foo") } shouldBe true
+                outcome.resultFor(PrBranchRole.Source) shouldBe PrBranchSyncStepResult.Updated(path = null)
+            }
+        }
+
+        @Test
+        fun `fastForward - should create the alias with its upstream and not the source-named branch`() {
+            // GIVEN no local branch for the pull request source yet
+            val git = FakeGit()
+            val snapshot = aliasSnapshot(source = BranchSyncStatus.MissingLocal(remoteRevision = "remote"))
+
+            // WHEN
+            engineWith(git).fastForward(project = null, snapshot = snapshot, remoteUrl = null, mode = PrBranchSyncMode.Automatic)
+
+            // THEN
+            val create = git.calls.first { call -> call.command == GitCommand.BRANCH }
+            create.parameters shouldContainExactly listOf("--track", alias, "refs/remotes/origin/feature/foo")
         }
     }
 }

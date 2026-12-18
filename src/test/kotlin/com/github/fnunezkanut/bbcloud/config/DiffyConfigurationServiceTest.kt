@@ -267,6 +267,36 @@ class DiffyConfigurationServiceTest {
         }
 
     @Test
+    fun `resetAll - should turn off the separate pull request work tree branch`(): Unit =
+        runBlocking {
+            // GIVEN
+            val settings = settings(workspaceSlug = "my-workspace")
+            settings.separatePullRequestWorktreeBranch = true
+            val service = service(settings, FakeCredentialStore(hasLogin = true))
+
+            // WHEN
+            service.resetAll()
+
+            // THEN
+            settings.separatePullRequestWorktreeBranch shouldBe false
+        }
+
+    @Test
+    fun `resetAll - should turn the worktree include copy back on`(): Unit =
+        runBlocking {
+            // GIVEN
+            val settings = settings(workspaceSlug = "my-workspace")
+            settings.copyWorktreeIncludeFiles = false
+            val service = service(settings, FakeCredentialStore(hasLogin = true))
+
+            // WHEN
+            service.resetAll()
+
+            // THEN
+            settings.copyWorktreeIncludeFiles shouldBe true
+        }
+
+    @Test
     fun `resetAll - should restore the Visual Git view options`(): Unit =
         runBlocking {
             // GIVEN

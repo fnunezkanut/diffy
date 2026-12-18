@@ -25,6 +25,12 @@ sealed interface WorktreeOpenOutcome {
      * with a branch switch or the explanatory modal. The REST path only reports it.
      */
     data class BranchCollision(val branchName: String, val sourceCheckoutPath: Path) : WorktreeOpenOutcome
+
+    /**
+     * The pull request branch is checked out in another linked work tree, so this work tree cannot be created. The
+     * caller offers to open that existing work tree instead of showing the raw git error.
+     */
+    data class OpenInOtherWorktree(val summary: PullRequestSummary, val branchName: String, val existingWorktreePath: Path) : WorktreeOpenOutcome
 }
 
 /** Pure mapping from git and Bitbucket results to [WorktreeOpenOutcome] values, shared by every open entry point. */
@@ -61,6 +67,13 @@ object WorktreeOpenMapping {
                 WorktreeOpenOutcome.BranchCollision(
                     branchName = setup.branchName,
                     sourceCheckoutPath = setup.sourceCheckoutPath
+                )
+            }
+            is WorktreeSetupResult.BranchCheckedOutInOtherWorktree -> {
+                WorktreeOpenOutcome.OpenInOtherWorktree(
+                    summary = summary,
+                    branchName = setup.branchName,
+                    existingWorktreePath = setup.existingWorktreePath
                 )
             }
         }

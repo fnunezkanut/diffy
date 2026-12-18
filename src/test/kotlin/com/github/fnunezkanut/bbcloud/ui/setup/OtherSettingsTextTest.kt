@@ -54,4 +54,19 @@ class OtherSettingsTextTest {
             comment shouldContain "5 minutes"
         }
     }
+
+    @Test
+    fun `separate work tree branch label and comment - should resolve to the agreed text`() {
+        // WHEN
+        val label = DiffyBundle.message("setup.otherSettings.separateWorktreeBranch.label")
+        val comment = DiffyBundle.message("setup.otherSettings.separateWorktreeBranch.comment")
+
+        // THEN
+        assertSoftly {
+            label shouldBe "Use a separate local branch for pull request work trees"
+            comment shouldContain "diffy/pr<number>__<branch>"
+            comment shouldContain "git push origin HEAD:<branch>"
+            comment shouldContain "Jira key"
+        }
+    }
 }

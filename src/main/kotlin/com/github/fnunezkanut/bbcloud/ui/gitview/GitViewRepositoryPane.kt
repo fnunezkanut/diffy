@@ -38,6 +38,9 @@ import com.github.fnunezkanut.bbcloud.settings.DiffySettings
 import com.github.fnunezkanut.bbcloud.settings.DiffyToolsConfigurable
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.create.DiffyNewPullRequestEditorOpener
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.create.NewPullRequestContext
+import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeOpener
+import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeRemovalLauncher
+import com.github.fnunezkanut.bbcloud.ui.worktree.RemovalConfirmation
 import com.intellij.dvcs.repo.Repository
 import com.intellij.ide.actions.RevealFileAction
 import com.intellij.notification.NotificationGroupManager
@@ -383,6 +386,14 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         onRemoteRefsFetched = ::refreshRepositoryAfterFetch
     )
 
+    private val pullRequestWorktreeRemovalLauncher = PullRequestWorktreeRemovalLauncher(
+        project = project,
+        configurationService = configurationService,
+        coroutineScope = coroutineScope,
+        worktreeOpener = PullRequestWorktreeOpener.getInstance(),
+        isPruneInProgress = { viewModel.state.value.pruneInProgress }
+    )
+
     private val composePanels = mutableListOf<ComposePanel>()
 
     private val platformActions: GitViewPlatformActions = GitViewPlatformActions(project = project, repository = repository, contextComponent = { headerHost })
@@ -413,7 +424,24 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         onStashDeleteRequested = ::confirmDeleteStash,
         onStashRequested = ::openStashDialog,
         onOpenWorktreeDirectory = ::openWorktreeDirectory,
+        onRemovePullRequestWorktreeRequested = ::removePullRequestWorktree,
+        onCleanupWorktrees = ::cleanupWorktrees,
         repositoryChoices = repositoryChoices
+    )
+
+    private val worktreeCleanupLauncher = GitViewWorktreeCleanupLauncher(
+        project = project,
+        coroutineScope = coroutineScope,
+        repository = repository,
+        stateProvider = { viewModel.state.value },
+        workTreeDirectory = { configurationService.workTreeDirectoryOrNull()?.let { directory -> Path.of(directory) } },
+        confirm = { count, warningLines ->
+            confirmWorktreeCleanup(project = project, count = count, warningLines = warningLines)
+        },
+        onFinished = {
+            viewModel.refresh()
+            refreshWorkingTree()
+        }
     )
 
     /** The header size that Compose last laid out, in Swing units; 0 until the first layout. */
@@ -723,6 +751,50 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         OpenFileDescriptor(project, virtualFile).navigate(true)
     }
 
+    /**
+     * Removes every linked work tree of this repository after one confirmation. The main work tree is kept; the work
+     * tree of this window is removed last and its window closes. Work trees with uncommitted changes are listed in
+     * the confirmation warning.
+     */
+    private fun cleanupWorktrees() {
+        if (project.isDisposed) {
+            LOG.info("Cannot clean up work trees: the project is disposed")
+            return
+        }
+        val state = viewModel.state.value
+        if (state.pruneInProgress || state.worktreeAttachInProgress || state.worktreeDetachInProgress) {
+            LOG.info("Cannot clean up work trees: another work tree operation is running")
+            showCleanupNotification(
+                message = DiffyBundle.message("gitView.worktree.cleanup.busy"),
+                type = NotificationType.WARNING
+            )
+            return
+        }
+        val targets = cleanupWorktreeTargets(state = state)
+        LOG.info("User chose Cleanup All Work Trees in Visual Git: worktrees=${targets.size}")
+        worktreeCleanupLauncher.start(targets = targets)
+    }
+
+    private fun showCleanupNotification(message: String, type: NotificationType) {
+        NotificationGroupManager.getInstance()
+            .getNotificationGroup(NOTIFICATION_GROUP_ID)
+            .createNotification(
+                title = DiffyBundle.message("gitView.worktree.cleanup.notification.title"),
+                content = message,
+                type = type
+            ).notify(project)
+    }
+
+    private fun showWorktreeRemovalNotification(message: String, type: NotificationType) {
+        NotificationGroupManager.getInstance()
+            .getNotificationGroup(NOTIFICATION_GROUP_ID)
+            .createNotification(
+                title = "",
+                content = message,
+                type = type
+            ).notify(project)
+    }
+
     /** Opens an existing checkout or worktree directory in the operating system file manager. */
     private fun openWorktreeDirectory(path: Path) {
         if (!RevealFileAction.isDirectoryOpenSupported()) {
@@ -735,6 +807,35 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         }
         LOG.info("User opened a Visual Git worktree directory in the system file manager")
         RevealFileAction.openDirectory(path)
+    }
+
+    /** Starts the shared PR work tree removal for a Visual Git sidebar row. */
+    private fun removePullRequestWorktree(node: LocalWorktreeNode) {
+        if (project.isDisposed) {
+            LOG.info("Cannot remove a Visual Git PR work tree: the project is disposed")
+            return
+        }
+        val state = viewModel.state.value
+        if (!pullRequestWorktreeRemovalEnabled(state = state)) {
+            LOG.info("Remove PR Work Tree was requested in Visual Git while another operation runs")
+            showWorktreeRemovalNotification(
+                message = DiffyBundle.message("worktree.removePullRequest.busy"),
+                type = NotificationType.WARNING
+            )
+            return
+        }
+        val prNumber = node.location.pullRequestId ?: return
+        LOG.info("User chose Remove PR Work Tree in Visual Git: pr=$prNumber")
+        pullRequestWorktreeRemovalLauncher.remove(
+            sourceCheckoutRoot = removalSourceCheckoutRoot(state = state, repositoryRoot = repository.root),
+            worktreePath = node.location.path,
+            prNumber = prNumber,
+            confirmation = RemovalConfirmation.ALWAYS,
+            onFinished = {
+                viewModel.refresh()
+                refreshWorkingTree()
+            }
+        )
     }
 
     /** Saves the affected documents, asks for confirmation, then discards the checked files through the view model. */

@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 
 /**
@@ -29,16 +30,21 @@ open class DiffyOAuthLoginFlow(
     open suspend fun login(onBrowserLaunchFailed: (String) -> Unit = {}): OAuthLoginResult {
         val request = pkceGenerator.newRequest()
         val authorizeUrl = BitbucketAuthorizeUrl.build(request = request)
+        // withContext can throw cancellation after start() has returned but before withContext itself returns. Keep a
+        // reference from inside the startup call so the finally block can close a server that did get started.
+        val startedServer = AtomicReference<OAuthCallbackServer?>()
 
-        val server = try {
-            withContext(Dispatchers.IO) { serverFactory.start(expectedState = request.state) }
-        } catch (exception: OAuthCallbackServerUnavailableException) {
-            LOG.info("OAuth login could not start the local callback listener", exception)
-            return OAuthLoginResult.PortUnavailable
-        }
-
-        var browserLaunched = true
         try {
+            val server = try {
+                withContext(Dispatchers.IO) {
+                    serverFactory.start(expectedState = request.state).also(startedServer::set)
+                }
+            } catch (exception: OAuthCallbackServerUnavailableException) {
+                LOG.info("OAuth login could not start the local callback listener", exception)
+                return OAuthLoginResult.PortUnavailable
+            }
+
+            var browserLaunched = true
             try {
                 openBrowser(authorizeUrl)
             } catch (exception: Exception) {
@@ -64,8 +70,11 @@ open class DiffyOAuthLoginFlow(
             return result
         } finally {
             withContext(NonCancellable) {
-                withTimeoutOrNull(resultPageGrace) { server.resultPageServed.await() }
-                server.close()
+                val server = startedServer.get()
+                if (server != null) {
+                    withTimeoutOrNull(resultPageGrace) { server.resultPageServed.await() }
+                    server.close()
+                }
             }
         }
     }

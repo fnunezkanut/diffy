@@ -40,11 +40,10 @@ class DiffyPullRequestBranchDiffService {
             return BranchDiffResult.BranchNotFound(branchName = destinationBranch)
         }
 
-        val resolvedSource = resolveBranchRefFetchingIfMissing(
+        val resolvedSource = resolveSourceRef(
             project = project,
             repository = repository,
-            branchName = sourceBranch,
-            preferRemote = false
+            sourceBranch = sourceBranch
         )
         if (resolvedSource == null) {
             LOG.info("Cannot resolve source branch '$sourceBranch' in ${repository.root.path}")
@@ -189,11 +188,10 @@ class DiffyPullRequestBranchDiffService {
             return null
         }
 
-        val resolvedSource = resolveBranchRefFetchingIfMissing(
+        val resolvedSource = resolveSourceRef(
             project = project,
             repository = repository,
-            branchName = sourceBranch,
-            preferRemote = false
+            sourceBranch = sourceBranch
         )
         if (resolvedSource == null) {
             LOG.info("Cannot resolve source branch '$sourceBranch' in ${repository.root.path}")
@@ -255,11 +253,10 @@ class DiffyPullRequestBranchDiffService {
             return emptyMap()
         }
 
-        val resolvedSource = resolveBranchRefFetchingIfMissing(
+        val resolvedSource = resolveSourceRef(
             project = project,
             repository = repository,
-            branchName = sourceBranch,
-            preferRemote = false
+            sourceBranch = sourceBranch
         )
         if (resolvedSource == null) {
             LOG.info("Cannot resolve source branch '$sourceBranch' in ${repository.root.path}")
@@ -445,10 +442,49 @@ class DiffyPullRequestBranchDiffService {
     }
 
     /**
+     * Resolves the source ref of a pull request. In a work tree on a separate local `diffy/pr<N>__<branch>` branch,
+     * only that alias and the remote-tracking ref are candidates; the user's own local branch named like the pull
+     * request source branch is never used (see [PrSourceRefCandidates]). The legacy naming keeps its normal
+     * local-first resolution.
+     */
+    private fun resolveSourceRef(project: Project, repository: GitRepository, sourceBranch: String): String? {
+        val localSource = PrWorktreeLocalSourceBranch.resolve(
+            projectBasePath = project.basePath,
+            repository = repository,
+            sourceBranch = sourceBranch
+        )
+        val candidates = PrSourceRefCandidates.forWorktree(
+            localSource = localSource,
+            sourceBranch = sourceBranch,
+            remoteName = PrRemoteResolver.remoteName(repository = repository)
+        )
+        if (candidates.isEmpty()) {
+            return resolveBranchRefFetchingIfMissing(
+                project = project,
+                repository = repository,
+                branchName = sourceBranch,
+                preferRemote = false
+            )
+        }
+        val existing = findFirstBranch(repository = repository, candidates = candidates)
+        if (existing != null) {
+            return existing
+        }
+        fetchBranch(project = project, repository = repository, branchName = sourceBranch)
+        repository.update()
+        return findFirstBranch(repository = repository, candidates = candidates)
+    }
+
+    private fun findFirstBranch(repository: GitRepository, candidates: List<String>): String? {
+        return candidates.firstOrNull { candidate -> repository.branches.findBranchByName(candidate) != null }
+    }
+
+    /**
      * Resolves [branchName] to a ref, fetching it first when no candidate exists yet. With [preferRemote] the remote
      * tracking ref wins over the local branch, so a stale local branch cannot skew the diff (the destination is
      * compared the way Bitbucket does, against the remote).
      */
+
     private fun resolveBranchRefFetchingIfMissing(project: Project, repository: GitRepository, branchName: String, preferRemote: Boolean): String? {
         val existing = GitBranchRefResolver.resolve(repository = repository, branchName = branchName, preferRemote = preferRemote)
         if (existing != null) {

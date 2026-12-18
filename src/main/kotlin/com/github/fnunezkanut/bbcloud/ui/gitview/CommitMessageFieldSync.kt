@@ -8,7 +8,7 @@ package com.github.fnunezkanut.bbcloud.ui.gitview
  * The echo arrives later than the keystrokes, so a naive "apply what the state says" resets the field: the field
  * sends "a", the user types "b", and a late echo of "a" would delete the "b". This helper remembers the values the
  * field sent and treats them as echoes when they come back, however stale or reordered they are. Only a value the
- * field never sent (the amend prefill, a restored draft, or the clear after a commit) is applied to the field.
+ * field never sent (a restored draft, or the clear after a commit) is applied to the field.
  *
  * Plain fields, not Compose state: this is bookkeeping and must not trigger recomposition.
  */

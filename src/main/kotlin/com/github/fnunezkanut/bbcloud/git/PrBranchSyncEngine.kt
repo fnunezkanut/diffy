@@ -70,15 +70,24 @@ class PrBranchSyncEngine(
     }
 
     /** Reads the state of both branches without changing anything. Never throws (other than cancellation). */
-    fun inspect(project: Project?, prWorktreePath: Path, remoteName: String, sourceBranch: String, destinationBranch: String): PrBranchSyncSnapshot {
+    fun inspect(
+        project: Project?,
+        prWorktreePath: Path,
+        remoteName: String,
+        sourceBranch: String,
+        destinationBranch: String,
+        sourceLocalBranch: String = sourceBranch
+    ): PrBranchSyncSnapshot {
         val source = normalizeBranchName(branchName = sourceBranch, remoteName = remoteName)
+        val sourceLocal = normalizeBranchName(branchName = sourceLocalBranch, remoteName = remoteName)
         val destination = normalizeBranchName(branchName = destinationBranch, remoteName = remoteName)
         val worktreeList = readWorktreeList(project = project, prWorktreePath = prWorktreePath)
         val sourceStatus = inspectBranch(
             project = project,
             prWorktreePath = prWorktreePath,
             remoteName = remoteName,
-            branch = source,
+            localBranch = sourceLocal,
+            remoteBranch = source,
             worktreeList = worktreeList
         )
         val destinationStatus = if (destination == source) {
@@ -88,13 +97,15 @@ class PrBranchSyncEngine(
                 project = project,
                 prWorktreePath = prWorktreePath,
                 remoteName = remoteName,
-                branch = destination,
+                localBranch = destination,
+                remoteBranch = destination,
                 worktreeList = worktreeList
             )
         }
         return PrBranchSyncSnapshot(
             remoteName = remoteName,
             sourceBranch = source,
+            sourceLocalBranch = sourceLocal,
             destinationBranch = destination,
             prWorktreePath = prWorktreePath,
             source = sourceStatus,
@@ -113,7 +124,8 @@ class PrBranchSyncEngine(
             project = project,
             prWorktreePath = workingDir,
             remoteName = remoteName,
-            branch = normalized,
+            localBranch = normalized,
+            remoteBranch = normalized,
             worktreeList = worktreeList,
             background = background
         )
@@ -145,7 +157,8 @@ class PrBranchSyncEngine(
         sourceBranch: String,
         destinationBranch: String,
         mode: PrBranchSyncMode,
-        fetch: Boolean = true
+        fetch: Boolean = true,
+        sourceLocalBranch: String = sourceBranch
     ): PrBranchSyncResult {
         if (fetch) {
             val fetched = fetch(
@@ -164,7 +177,8 @@ class PrBranchSyncEngine(
             prWorktreePath = prWorktreePath,
             remoteName = remoteName,
             sourceBranch = sourceBranch,
-            destinationBranch = destinationBranch
+            destinationBranch = destinationBranch,
+            sourceLocalBranch = sourceLocalBranch
         )
         val outcome = fastForward(project = project, snapshot = before, remoteUrl = remoteUrl, mode = mode)
         val after = if (outcome.results.values.any { result -> result !is PrBranchSyncStepResult.NotNeeded && result !is PrBranchSyncStepResult.Skipped }) {
@@ -173,7 +187,8 @@ class PrBranchSyncEngine(
                 prWorktreePath = prWorktreePath,
                 remoteName = remoteName,
                 sourceBranch = sourceBranch,
-                destinationBranch = destinationBranch
+                destinationBranch = destinationBranch,
+                sourceLocalBranch = sourceLocalBranch
             )
         } else {
             before
@@ -218,15 +233,16 @@ class PrBranchSyncEngine(
         project: Project?,
         prWorktreePath: Path,
         remoteName: String,
-        branch: String,
+        localBranch: String,
+        remoteBranch: String,
         worktreeList: String?,
         background: Boolean = false
     ): BranchSyncStatus {
-        if (branch.isBlank()) {
+        if (localBranch.isBlank() || remoteBranch.isBlank()) {
             return BranchSyncStatus.Unknown
         }
-        val remoteRef = "refs/remotes/$remoteName/$branch"
-        val localRef = "$HEADS_PREFIX$branch"
+        val remoteRef = "refs/remotes/$remoteName/$remoteBranch"
+        val localRef = "$HEADS_PREFIX$localBranch"
         val remoteResult = runSafely(
             project = project,
             workingDir = prWorktreePath,
@@ -267,7 +283,7 @@ class PrBranchSyncEngine(
         if (worktreeList == null) {
             return BranchSyncStatus.Unknown
         }
-        val checkedOutAt = WorktreeListOutput.worktreeForBranch(porcelainOutput = worktreeList, branchName = branch)
+        val checkedOutAt = WorktreeListOutput.worktreeForBranch(porcelainOutput = worktreeList, branchName = localBranch)
         val dirty = checkedOutAt?.let { path -> readDirty(project = project, prWorktreePath = prWorktreePath, worktreePath = path, background = background) }
         return BranchSyncStatus.Behind(
             commitsBehind = aheadBehind.behind,
@@ -315,6 +331,7 @@ class PrBranchSyncEngine(
             workingDir = snapshot.prWorktreePath,
             remoteName = snapshot.remoteName,
             branch = snapshot.branchFor(role),
+            localBranch = snapshot.localBranchFor(role),
             status = status,
             action = action,
             remoteUrl = remoteUrl,
@@ -336,7 +353,8 @@ class PrBranchSyncEngine(
         action: PrBranchSyncAction,
         remoteUrl: String?,
         label: String = "main",
-        background: Boolean = false
+        background: Boolean = false,
+        localBranch: String = branch
     ): PrBranchSyncStepResult {
         val remoteRef = "refs/remotes/$remoteName/$branch"
         return try {
@@ -366,7 +384,7 @@ class PrBranchSyncEngine(
                         parameters = listOf(
                             "-m",
                             "diffy: fast-forward $branch to $remoteName/$branch",
-                            "$HEADS_PREFIX$branch",
+                            "$HEADS_PREFIX$localBranch",
                             action.newRevision,
                             action.oldRevision
                         ),
@@ -379,11 +397,11 @@ class PrBranchSyncEngine(
                         project = project,
                         workingDir = workingDir,
                         command = GitCommand.BRANCH,
-                        parameters = listOf("--track", branch, remoteRef),
+                        parameters = listOf("--track", localBranch, remoteRef),
                         background = background
                     )
                     if (result != null && result.success) {
-                        LOG.info("Created local branch '$branch' from $remoteName/$branch")
+                        LOG.info("Created local branch '$localBranch' from $remoteName/$branch")
                         PrBranchSyncStepResult.Updated(path = null)
                     } else {
                         failed(result = result)

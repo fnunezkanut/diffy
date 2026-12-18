@@ -878,11 +878,6 @@ class GitViewUiStateTest {
         }
 
         @Test
-        fun `commitBlocker - should be null with nothing staged when amending`() {
-            commitBlocker(commitState(entries = listOf(testEntry("a"))) { copy(amendLastCommit = true) }).shouldBeNull()
-        }
-
-        @Test
         fun `commitAuthorLabel - should be null when a part is missing`() {
             assertSoftly {
                 commitAuthorLabel(com.github.fnunezkanut.bbcloud.git.view.GitCommitAuthor(name = "N", email = "e@x")) shouldBe "N <e@x>"
@@ -897,14 +892,12 @@ class GitViewUiStateTest {
         private fun pushState(
             info: com.github.fnunezkanut.bbcloud.git.view.GitStatusBranchInfo?,
             remotes: List<String>,
-            amend: Boolean = false,
             refs: List<GitRefEntry> = emptyList()
         ): GitViewUiState {
             return GitViewUiState(
                 repository = repository,
                 branchInfo = info,
                 remoteNames = remotes,
-                amendLastCommit = amend,
                 refs = refs
             )
         }
@@ -961,6 +954,40 @@ class GitViewUiStateTest {
         }
 
         @Test
+        fun `pushTarget - should be null for a separate local review branch`() {
+            // WHEN
+            val withoutUpstream = pushTarget(
+                pushState(info = testBranchInfo(head = "diffy/pr9__feature"), remotes = listOf("origin"))
+            )
+            val withAliasUpstream = pushTarget(
+                pushState(
+                    info = testBranchInfo(head = "diffy/pr9__feature", upstream = "origin/diffy/pr9__feature"),
+                    remotes = listOf("origin")
+                )
+            )
+
+            // THEN
+            assertSoftly {
+                withoutUpstream.shouldBeNull()
+                withAliasUpstream.shouldBeNull()
+            }
+        }
+
+        @Test
+        fun `pushTarget - should push a separate local review branch to the pull request branch`() {
+            // WHEN
+            val target = pushTarget(
+                pushState(
+                    info = testBranchInfo(head = "diffy/pr9__feature", upstream = "origin/feature"),
+                    remotes = listOf("origin")
+                )
+            )
+
+            // THEN
+            target shouldBe PushTarget(remote = "origin", branch = "feature", setUpstream = false)
+        }
+
+        @Test
         fun `pushTarget - should be null for a detached HEAD and without remotes`() {
             assertSoftly {
                 pushTarget(pushState(info = testBranchInfo().copy(isDetached = true, head = null), remotes = listOf("origin"))).shouldBeNull()
@@ -989,19 +1016,10 @@ class GitViewUiStateTest {
         }
 
         @Test
-        fun `pushAllowed - should block amending a commit that is already pushed`() {
+        fun `pushAllowed - should follow the push target`() {
             assertSoftly {
-                pushAllowed(pushState(info = testBranchInfo(upstream = "origin/main", ahead = 0), remotes = listOf("origin"), amend = true)) shouldBe false
-                pushAllowed(pushState(info = testBranchInfo(upstream = "origin/main", ahead = 1), remotes = listOf("origin"), amend = true)) shouldBe true
-                pushAllowed(pushState(info = testBranchInfo(upstream = "origin/main", ahead = 0), remotes = listOf("origin"))) shouldBe true
-            }
-        }
-
-        @Test
-        fun `amendAllowed - should be false in a repository without commits`() {
-            assertSoftly {
-                amendAllowed(pushState(info = testBranchInfo(initial = true), remotes = emptyList())) shouldBe false
-                amendAllowed(pushState(info = testBranchInfo(), remotes = emptyList())) shouldBe true
+                pushAllowed(pushState(info = testBranchInfo(), remotes = emptyList())) shouldBe false
+                pushAllowed(pushState(info = testBranchInfo(), remotes = listOf("origin"))) shouldBe true
             }
         }
     }

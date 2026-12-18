@@ -249,7 +249,12 @@ class DiffyConfigurationService(
         settings.organizationUrl = ""
         settings.projectsDirectory = ""
         // Unlike the view preferences, the main branch auto-update is part of the setup, so a reset turns it off.
+        // Unlike the view preferences, the main branch auto-update is part of the setup, so a reset turns it off.
         settings.autoUpdateMainBranches = false
+        // Like the main branch auto-update, the separate pull request work tree branch is part of the setup, so a reset turns it off.
+        settings.separatePullRequestWorktreeBranch = false
+        // Copying .worktreeinclude into new work trees is on by default, so a reset turns it back on.
+        settings.copyWorktreeIncludeFiles = true
         // Visual Git's remote branch visibility explicitly returns to its default off, unlike the view filters below.
         settings.visualGitShowRemoteBranches = false
         // Visual Git's commit hash column returns to its default (shown).

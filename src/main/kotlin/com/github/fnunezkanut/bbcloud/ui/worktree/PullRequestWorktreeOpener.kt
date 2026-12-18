@@ -17,6 +17,7 @@ import com.github.fnunezkanut.bbcloud.project.PullRequestOpenCheck
 import com.github.fnunezkanut.bbcloud.project.PullRequestOpenCheckResult
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeResolution
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeResolver
+import com.github.fnunezkanut.bbcloud.settings.DiffySettings
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.DiffyPendingEditorOpen
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.DiffyPullRequestEditorOpenQueue
 import com.intellij.ide.BrowserUtil
@@ -42,8 +43,8 @@ import kotlin.coroutines.cancellation.CancellationException
  *
  * - The Workspace and Current Project panels call [resolve], [prepareWorktree] and [openProjectAndEditor] from their own
  *   modal and error handling, so the panel code keeps only UI concerns.
- * - The browser-triggered REST path calls [openInBackground], which runs the same steps on this service's scope and
- *   reports every outcome as an IDE notification.
+ * - The browser-triggered REST path calls [openInBackground], and the Git Worktrees tab's "Open Review" calls
+ *   [openFromIde]. Both run the same notification-reporting flow on this service's scope.
  *
  * The only state held here is the set of work trees currently being opened, which keeps the panels and the REST path
  * from opening the same work tree twice.
@@ -166,13 +167,16 @@ class PullRequestWorktreeOpener(private val coroutineScope: CoroutineScope) {
             return WorktreeOpenOutcome.Failed(content = DiffyBundle.message("otherProjects.worktree.failed.notAGitRepo"))
         }
 
+        val separateLocalBranch = DiffySettings.getInstance().separatePullRequestWorktreeBranch
+        LOG.debug("Opening pull request #$prNumber in its own work tree (separateLocalBranch=$separateLocalBranch)")
         val setup = DiffyWorktreeService.getInstance().ensureWorktree(
             sourceCheckoutRoot = resolved.sourceCheckoutPath,
             worktreePath = resolved.worktreePath,
             remoteUrl = remoteUrl,
             prNumber = prNumber,
             sourceBranch = summary.sourceBranch,
-            destinationBranch = summary.destinationBranch
+            destinationBranch = summary.destinationBranch,
+            separateLocalBranch = separateLocalBranch
         )
         logSetupFailure(prNumber = prNumber, setup = setup)
         return WorktreeOpenMapping.setupOutcome(summary = summary, setup = setup)
@@ -205,6 +209,29 @@ class PullRequestWorktreeOpener(private val coroutineScope: CoroutineScope) {
     }
 
     /**
+     * Opens a pull request from the Git Worktrees tab's "Open Review" action. Unlike [openInBackground], it does not
+     * touch the browser progress tracker. The work runs on this service's scope, and failures, a missing configuration
+     * and branch collisions become IDE notifications. It never switches the user's checkout.
+     */
+    fun openFromIde(workspace: String, repoSlug: String, prNumber: Long) {
+        coroutineScope.launch {
+            try {
+                openWithNotifications(workspace = workspace, repoSlug = repoSlug, prNumber = prNumber)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                LOG.warn("Opening pull request #$prNumber from the Git Worktrees tab failed", exception)
+                val content = DiffyBundle.message("otherProjects.worktree.failed.generic")
+                notifyFailure(
+                    prNumber = prNumber,
+                    content = content,
+                    webUrl = pullRequestWebUrl(workspace = workspace, repoSlug = repoSlug, prNumber = prNumber)
+                )
+            }
+        }
+    }
+
+    /**
      * Opens the pull request with no UI, for the browser-triggered REST path. The work runs on this service's scope.
      * Failures, a missing configuration, and a branch collision become IDE notifications. A collision never switches
      * the user's checkout from a browser request.
@@ -215,7 +242,7 @@ class PullRequestWorktreeOpener(private val coroutineScope: CoroutineScope) {
         tracker.markOpening(workspace = workspace, repoSlug = repoSlug, prNumber = prNumber)
         coroutineScope.launch {
             try {
-                val result = openFromBrowserRequest(workspace = workspace, repoSlug = repoSlug, prNumber = prNumber)
+                val result = openWithNotifications(workspace = workspace, repoSlug = repoSlug, prNumber = prNumber)
                 recordProgress(tracker = tracker, workspace = workspace, repoSlug = repoSlug, prNumber = prNumber, result = result)
             } catch (exception: CancellationException) {
                 throw exception
@@ -249,11 +276,11 @@ class PullRequestWorktreeOpener(private val coroutineScope: CoroutineScope) {
         }
     }
 
-    private suspend fun openFromBrowserRequest(workspace: String, repoSlug: String, prNumber: Long): BrowserOpenResult {
+    private suspend fun openWithNotifications(workspace: String, repoSlug: String, prNumber: Long): BrowserOpenResult {
         val webUrl = pullRequestWebUrl(workspace = workspace, repoSlug = repoSlug, prNumber = prNumber)
         val organizationUrl = DiffyConfigurationService.getInstance().organizationUrlOrNull()
         if (organizationUrl == null) {
-            LOG.info("Cannot open pull request #$prNumber from the browser: no organization URL configured")
+            LOG.info("Cannot open pull request #$prNumber: no organization URL configured")
             val content = DiffyBundle.message("otherProjects.worktree.failed.noOrgUrl")
             notifyFailure(prNumber = prNumber, content = content, webUrl = webUrl)
             return BrowserOpenResult.Failed(message = content)
@@ -263,20 +290,20 @@ class PullRequestWorktreeOpener(private val coroutineScope: CoroutineScope) {
                 resolution
             }
             PullRequestWorktreeResolution.WorkTreeDirMissing -> {
-                LOG.info("Cannot open pull request #$prNumber from the browser: work tree directory is unavailable")
+                LOG.info("Cannot open pull request #$prNumber: work tree directory is unavailable")
                 val content = DiffyBundle.message("otherProjects.worktree.failed.workTreeDirMissing")
                 notifyFailure(prNumber = prNumber, content = content, webUrl = webUrl)
                 return BrowserOpenResult.Failed(message = content)
             }
             PullRequestWorktreeResolution.SourceCheckoutMissing -> {
-                LOG.info("Cannot open pull request #$prNumber from the browser: no local clone of $repoSlug")
+                LOG.info("Cannot open pull request #$prNumber: no local clone of $repoSlug")
                 val content = DiffyBundle.message("otherProjects.worktree.failed.sourceCheckoutMissing", repoSlug)
                 notifyFailure(prNumber = prNumber, content = content, webUrl = webUrl)
                 return BrowserOpenResult.Failed(message = content)
             }
         }
         if (!tryBeginOpen(worktreePath = resolved.worktreePath)) {
-            LOG.info("Opening pull request #$prNumber from the browser is already in progress")
+            LOG.info("Opening pull request #$prNumber is already in progress")
             return BrowserOpenResult.AlreadyInProgress
         }
         try {
@@ -310,8 +337,30 @@ class PullRequestWorktreeOpener(private val coroutineScope: CoroutineScope) {
                     notifyFailure(prNumber = prNumber, content = outcome.content, webUrl = webUrl)
                     BrowserOpenResult.Failed(message = outcome.content)
                 }
+                is WorktreeOpenOutcome.OpenInOtherWorktree -> {
+                    LOG.info(
+                        "Pull request #$prNumber is already checked out in " +
+                            "${outcome.existingWorktreePath}; reporting only"
+                    )
+                    notifyBranchInOtherWorktree(
+                        prNumber = prNumber,
+                        summary = outcome.summary,
+                        workspace = workspace,
+                        repoSlug = repoSlug,
+                        organizationUrl = organizationUrl,
+                        branchName = outcome.branchName,
+                        existingWorktreePath = outcome.existingWorktreePath
+                    )
+                    BrowserOpenResult.Failed(
+                        message = DiffyBundle.message(
+                            "otherProjects.worktree.otherWorktree.content",
+                            outcome.branchName,
+                            outcome.existingWorktreePath.toString()
+                        )
+                    )
+                }
                 is WorktreeOpenOutcome.BranchCollision -> {
-                    LOG.info("Pull request #$prNumber from the browser needs its branch off the source clone; reporting only")
+                    LOG.info("Pull request #$prNumber needs its branch off the source clone; reporting only")
                     notifyBranchCollision(prNumber = prNumber, outcome = outcome, webUrl = webUrl)
                     BrowserOpenResult.Failed(message = branchCollisionMessage(outcome = outcome))
                 }
@@ -379,6 +428,12 @@ class PullRequestWorktreeOpener(private val coroutineScope: CoroutineScope) {
                     "Cannot open pull request #$prNumber in its own work tree: the current checkout is on the PR branch '${setup.branchName}'"
                 )
             }
+            is WorktreeSetupResult.BranchCheckedOutInOtherWorktree -> {
+                LOG.info(
+                    "Cannot open pull request #$prNumber in its own work tree: '${setup.branchName}' is checked out in " +
+                        setup.existingWorktreePath
+                )
+            }
             is WorktreeSetupResult.Success -> {
                 LOG.debug("Work tree for pull request #$prNumber is ready")
             }
@@ -409,6 +464,51 @@ class PullRequestWorktreeOpener(private val coroutineScope: CoroutineScope) {
             webUrl = webUrl,
             prNumber = prNumber
         )
+    }
+
+    /**
+     * Reports that the local pull request branch is checked out in [existingWorktreePath], with an action that opens
+     * that work tree (focusing it when its window is already open) and queues the pull request editor in it.
+     * Shared by the Worktree, Current Project and browser-triggered open paths.
+     */
+    fun notifyBranchInOtherWorktree(
+        prNumber: Long,
+        summary: PullRequestSummary,
+        workspace: String,
+        repoSlug: String,
+        organizationUrl: String?,
+        branchName: String,
+        existingWorktreePath: Path
+    ) {
+        val notification = NotificationGroupManager.getInstance()
+            .getNotificationGroup(NOTIFICATION_GROUP_ID)
+            .createNotification(
+                DiffyBundle.message("otherProjects.worktree.otherWorktree.title", prNumber),
+                DiffyBundle.message(
+                    "otherProjects.worktree.otherWorktree.content",
+                    branchName,
+                    existingWorktreePath.toString()
+                ),
+                NotificationType.WARNING
+            )
+        notification.addAction(
+            NotificationAction.createSimpleExpiring(DiffyBundle.message("otherProjects.worktree.otherWorktree.open")) {
+                LOG.info("User chose to open the work tree holding '$branchName' for pull request #$prNumber")
+                coroutineScope.launch {
+                    val opened = openProjectAndEditor(
+                        summary = summary,
+                        workspace = workspace,
+                        repoSlug = repoSlug,
+                        organizationUrl = organizationUrl,
+                        worktreePath = existingWorktreePath
+                    )
+                    if (opened != null) {
+                        focusProject(project = opened.project)
+                    }
+                }
+            }
+        )
+        notification.notify(null)
     }
 
     private fun notify(title: String, content: String, webUrl: String?, prNumber: Long) {

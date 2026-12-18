@@ -1,5 +1,6 @@
 package com.github.fnunezkanut.bbcloud.ui.main
 
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
 import org.jetbrains.jewel.ui.icon.IntelliJIconKey
 
 /**
@@ -22,7 +23,7 @@ internal object DiffyCommentToolbarIcons {
     val orderedList: IntelliJIconKey = toolbarIcon(name = "numberedList")
     val blockquote: IntelliJIconKey = toolbarIcon(name = "blockquote")
     val inlineCode: IntelliJIconKey = toolbarIcon(name = "codeSpan")
-    val link: IntelliJIconKey = toolbarIcon(name = "link")
+    val link: IntelliJIconKey = DiffyPluginIcons.linkChain
 
     private fun toolbarIcon(name: String): IntelliJIconKey {
         val path = "$BASE_PATH/$name.svg"

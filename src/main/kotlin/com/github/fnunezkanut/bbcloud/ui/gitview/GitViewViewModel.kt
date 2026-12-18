@@ -483,9 +483,6 @@ class GitViewViewModel(
     @Volatile
     private var automaticFetchBlockedAfterFailure = false
 
-    /** The loaded message that amend prefilled, so unchecking amend can tell whether the user edited it. */
-    private var amendPrefill: String? = null
-
     /** An error that the next refresh result must not clear (a failed commit or push). */
     private var errorToKeep: String? = null
 
@@ -1287,41 +1284,6 @@ class GitViewViewModel(
         state.value = state.value.copy(pushAfterCommit = enabled)
     }
 
-    fun setAmendLastCommit(enabled: Boolean) {
-        LOG.info("User toggled amend last commit in the Visual Git: enabled=$enabled")
-        val current = state.value
-        if (enabled) {
-            val draftBlank = current.commitMessage.isBlank()
-            state.value = current.copy(amendLastCommit = true, draftBeforeAmend = null)
-            if (draftBlank) {
-                prefillAmendMessage()
-            }
-        } else {
-            val restore = current.draftBeforeAmend?.takeIf { current.commitMessage == amendPrefill }
-            amendPrefill = null
-            state.value = current.copy(
-                amendLastCommit = false,
-                draftBeforeAmend = null,
-                commitMessage = restore ?: current.commitMessage
-            )
-        }
-    }
-
-    private fun prefillAmendMessage() {
-        coroutineScope.launch {
-            val result = dataSource.loadHeadCommitMessage()
-            runOnEdt {
-                val current = state.value
-                if (result is GitViewResult.Success && current.amendLastCommit && current.commitMessage.isBlank()) {
-                    amendPrefill = result.value
-                    state.value = current.copy(commitMessage = result.value, draftBeforeAmend = "")
-                } else if (result is GitViewResult.Failure) {
-                    LOG.debug("Visual Git could not read the HEAD commit message")
-                }
-            }
-        }
-    }
-
     fun commit() {
         val current = state.value
         val blocker = commitBlocker(state = current)
@@ -1331,12 +1293,11 @@ class GitViewViewModel(
         }
         val staged = current.statusEntries.count { entry -> entry.stageState != GitStageState.UNSTAGED }
         val target = pushTarget(state = current)?.takeIf { current.pushAfterCommit && pushAllowed(state = current) }
-        LOG.info("User committed in the Visual Git: staged=$staged, amend=${current.amendLastCommit}, push=${target != null}")
+        LOG.info("User committed in the Visual Git: staged=$staged, push=${target != null}")
         val message = current.commitMessage
-        val amend = current.amendLastCommit
         state.value = current.copy(commitInProgress = true)
         coroutineScope.launch {
-            val committed = dataSource.commit(message = message, amend = amend)
+            val committed = dataSource.commit(message = message)
             val pushed = if (committed is GitViewResult.Success && target != null) {
                 dataSource.push(remote = target.remote, branch = target.branch, setUpstream = target.setUpstream)
             } else {
@@ -1354,7 +1315,6 @@ class GitViewViewModel(
             refresh()
             return
         }
-        amendPrefill = null
         val pushFailure = pushed as? GitViewResult.Failure
         val committedFiles = (committed as GitViewResult.Success).value.takeIf { count -> count > 0 } ?: staged
         val info = if (target != null && pushFailure == null) {
@@ -1369,8 +1329,6 @@ class GitViewViewModel(
         state.value = state.value.copy(
             commitInProgress = false,
             commitMessage = "",
-            amendLastCommit = false,
-            draftBeforeAmend = null,
             infoMessage = info,
             errorMessage = pushFailure?.message
         )

@@ -2,6 +2,7 @@ package com.github.fnunezkanut.bbcloud.git.view
 
 import com.github.fnunezkanut.bbcloud.git.GitCommandOutput
 import com.github.fnunezkanut.bbcloud.git.GitCommandRunner
+import com.github.fnunezkanut.bbcloud.git.PrWorktreeBranchNaming
 import com.github.fnunezkanut.bbcloud.git.WorktreeEntry
 import com.github.fnunezkanut.bbcloud.git.WorktreeListOutput
 import com.intellij.openapi.diagnostic.logger
@@ -274,10 +275,6 @@ class GitCliGitViewDataSource(
         }
     }
 
-    override suspend fun loadHeadCommitMessage(): GitViewResult<String> {
-        return read(arguments = listOf("log", "-1", "--format=%B", "HEAD")) { output -> output.stdoutText.trimEnd('\n', '\r') }
-    }
-
     override suspend fun loadCommitDetail(hash: String): GitViewResult<GitCommitDetail> {
         if (!COMMIT_HASH.matches(hash)) {
             LOG.debug("Refusing to read the detail of an invalid commit hash")
@@ -307,17 +304,17 @@ class GitCliGitViewDataSource(
         }
     }
 
-    override suspend fun commit(message: String, amend: Boolean): GitViewResult<Int> {
+    override suspend fun commit(message: String): GitViewResult<Int> {
         return withContext(ioDispatcher) {
             val messageFile = createTempFile(prefix = "diffy-commit-", suffix = ".txt")
             try {
                 messageFile.writeText(text = message, charset = Charsets.UTF_8)
-                val parameters = commitArguments(messageFile = messageFile, amend = amend)
+                val parameters = commitArguments(messageFile = messageFile)
                 val result = writeRunner.run(project = project, workingDir = root, command = GitCommand.COMMIT, parameters = parameters)
                 if (result.success) {
                     GitViewResult.Success(value = committedFileCount())
                 } else {
-                    LOG.debug("git commit failed: amend=$amend")
+                    LOG.debug("git commit failed")
                     GitViewResult.Failure(message = GitCommandOutput.lastOutputLine(result.combinedOutput).orEmpty())
                 }
             } finally {
@@ -337,6 +334,10 @@ class GitCliGitViewDataSource(
     }
 
     override suspend fun push(remote: String, branch: String, setUpstream: Boolean): GitViewResult<Unit> {
+        if (PrWorktreeBranchNaming.isAnyPullRequestAlias(branchName = branch)) {
+            LOG.info("Refusing to push the local review branch '$branch' to $remote")
+            return GitViewResult.Failure(message = aliasPushRefusedMessage(branchName = branch))
+        }
         val urls = loadRemoteUrls()
         val remoteUrl = (urls as? GitViewResult.Success)?.value?.get(remote)?.firstOrNull()
         return withContext(ioDispatcher) {
@@ -387,6 +388,12 @@ class GitCliGitViewDataSource(
         }
         if (branches.isEmpty() && !pushAllTags) {
             return GitViewResult.Success(value = GitPushOutcome(refs = emptyList(), trackingFailures = emptyList(), tagsPushed = null))
+        }
+        val refused = branches.map { branch -> branch.remoteBranch }
+            .firstOrNull { remoteBranch -> PrWorktreeBranchNaming.isAnyPullRequestAlias(branchName = remoteBranch) }
+        if (refused != null) {
+            LOG.info("Refusing to push to the local review branch '$refused' on $remote")
+            return GitViewResult.Failure(message = aliasPushRefusedMessage(branchName = refused))
         }
         val urls = loadRemotePushUrls()
         val remoteUrl = (urls as? GitViewResult.Success)?.value?.get(remote)
@@ -887,6 +894,12 @@ class GitCliGitViewDataSource(
         private const val BACKGROUND_FETCH_FAILED_MESSAGE = "Background fetch failed"
         private const val LITERAL_PATHSPEC_PREFIX = ":(literal)"
 
+        /** Refusal for a push whose target is a separate local pull request review branch. */
+        private fun aliasPushRefusedMessage(branchName: String): String {
+            return "Diffy does not push '$branchName' to the remote. " +
+                "Set its upstream to the pull request branch, or push with git push origin HEAD:<branch>."
+        }
+
         /** Restores both the index and working tree from HEAD; never pass an added or untracked path to it. */
         internal val DISCARD_PREFIX = listOf("--source=HEAD", "--staged", "--worktree", "--")
 
@@ -1088,8 +1101,8 @@ class GitCliGitViewDataSource(
         }
 
         /** The `git commit` arguments: the message comes from [messageFile], verbatim apart from whitespace cleanup. */
-        internal fun commitArguments(messageFile: Path, amend: Boolean): List<String> {
-            return listOf("--cleanup=whitespace", "-F", messageFile.toString()) + if (amend) listOf("--amend") else emptyList()
+        internal fun commitArguments(messageFile: Path): List<String> {
+            return listOf("--cleanup=whitespace", "-F", messageFile.toString())
         }
 
         /** The `git push` arguments. Never contains a force option. */

@@ -1,6 +1,8 @@
 package com.github.fnunezkanut.bbcloud.project
 
 import com.github.fnunezkanut.bbcloud.git.OpenProjectLocator
+import com.github.fnunezkanut.bbcloud.git.PrWorktreeBranchNaming
+import com.github.fnunezkanut.bbcloud.git.PullRequestBranchCleanup
 import com.github.fnunezkanut.bbcloud.git.WorktreeRemovalResult
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.decline.ProjectCloser
 import com.intellij.notification.NotificationType
@@ -23,7 +25,9 @@ data class AllWorktreesRemovalSummary(
     val closeFailed: Int = 0,
     val failed: Int = 0,
     val skippedInUse: Int = 0,
-    val notProcessed: Int = 0
+    val notProcessed: Int = 0,
+    val branchesDeleted: Int = 0,
+    val branchesNotDeleted: Int = 0
 ) {
     val notRemoved: Int
         get() = closeFailed + failed + skippedInUse + notProcessed
@@ -35,7 +39,9 @@ data class AllWorktreesRemovalSummary(
             closeFailed = closeFailed + other.closeFailed,
             failed = failed + other.failed,
             skippedInUse = skippedInUse + other.skippedInUse,
-            notProcessed = notProcessed + other.notProcessed
+            notProcessed = notProcessed + other.notProcessed,
+            branchesDeleted = branchesDeleted + other.branchesDeleted,
+            branchesNotDeleted = branchesNotDeleted + other.branchesNotDeleted
         )
     }
 }
@@ -101,6 +107,8 @@ internal class AllPullRequestWorktreesRemover(
     private val openProjectLocator: OpenProjectLocator,
     private val projectCloser: ProjectCloser,
     private val removeWorktree: suspend (sourceCheckoutRoot: Path, worktreePath: Path, workTreeDirectory: Path) -> WorktreeRemovalResult,
+    private val currentBranch: suspend (sourceCheckoutRoot: Path, worktreePath: Path) -> String?,
+    private val deleteBranch: suspend (sourceCheckoutRoot: Path, prNumber: Long, branchName: String) -> PullRequestBranchCleanup,
     private val deleteOrphan: suspend (worktreePath: Path, workTreeDirectory: Path) -> WorktreeRemovalResult,
     private val resolveSourceRoot: (worktreePath: Path, repoSlug: String) -> Path?,
     private val isGitWorktree: (Path) -> Boolean = ::isLinkedGitWorktree,
@@ -136,9 +144,20 @@ internal class AllPullRequestWorktreesRemover(
         val path = folder.worktreePath
         val sourceRoot = if (isGitWorktree(path)) resolveSourceRoot(path, folder.repoSlug) else null
         if (sourceRoot != null) {
+            val liveBranch = currentBranch(sourceRoot, path)
             return when (val result = removeWorktree(sourceRoot, path, workTreeDirectory)) {
                 WorktreeRemovalResult.Success -> {
-                    AllWorktreesRemovalSummary(removed = 1)
+                    if (liveBranch != null &&
+                        PrWorktreeBranchNaming.isAliasFor(prNumber = folder.prNumber, branchName = liveBranch)
+                    ) {
+                        deleteBranchAfterRemoval(
+                            sourceCheckoutRoot = sourceRoot,
+                            prNumber = folder.prNumber,
+                            branchName = liveBranch
+                        )
+                    } else {
+                        AllWorktreesRemovalSummary(removed = 1)
+                    }
                 }
                 is WorktreeRemovalResult.Failed -> {
                     LOG.warn("Could not remove the work tree of PR #${folder.prNumber}: ${result.output}", result.cause)
@@ -155,6 +174,26 @@ internal class AllPullRequestWorktreesRemover(
                 LOG.warn("Could not delete the folder of PR #${folder.prNumber}: ${result.output}", result.cause)
                 AllWorktreesRemovalSummary(failed = 1)
             }
+        }
+    }
+
+    private suspend fun deleteBranchAfterRemoval(sourceCheckoutRoot: Path, prNumber: Long, branchName: String): AllWorktreesRemovalSummary {
+        return try {
+            when (val cleanup = deleteBranch(sourceCheckoutRoot, prNumber, branchName)) {
+                PullRequestBranchCleanup.AlreadyGone,
+                is PullRequestBranchCleanup.Deleted -> {
+                    AllWorktreesRemovalSummary(removed = 1, branchesDeleted = 1)
+                }
+                else -> {
+                    LOG.warn("Could not delete branch '$branchName' of PR #$prNumber after removing its work tree: $cleanup")
+                    AllWorktreesRemovalSummary(removed = 1, branchesNotDeleted = 1)
+                }
+            }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            LOG.warn("Could not delete branch '$branchName' of PR #$prNumber after removing its work tree", exception)
+            AllWorktreesRemovalSummary(removed = 1, branchesNotDeleted = 1)
         }
     }
 

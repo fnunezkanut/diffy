@@ -324,4 +324,81 @@ class WorktreePullRequestHeadMembershipTest {
             result.shouldBeFalse()
         }
     }
+
+    @Test
+    fun `branch matching - should accept the separate local alias of the same pull request`() {
+        // GIVEN
+        val alias = "diffy/pr42__feature_BB-123-review-bar"
+
+        // WHEN / THEN
+        WorktreePullRequestHeadMembership.isBranchMatching(
+            currentBranchName = alias,
+            sourceBranch = sourceBranch,
+            prNumber = 42
+        ).shouldBeTrue()
+        WorktreePullRequestHeadMembership.isBranchMatching(
+            currentBranchName = "diffy/pr42",
+            sourceBranch = sourceBranch,
+            prNumber = 42
+        ).shouldBeTrue()
+    }
+
+    @Test
+    fun `branch matching - should reject the alias of another pull request and an alias without a number`() {
+        // GIVEN
+        val alias = "diffy/pr42__feature_BB-123-review-bar"
+
+        // WHEN / THEN
+        WorktreePullRequestHeadMembership.isBranchMatching(
+            currentBranchName = alias,
+            sourceBranch = sourceBranch,
+            prNumber = 43
+        ).shouldBeFalse()
+        WorktreePullRequestHeadMembership.isBranchMatching(
+            currentBranchName = alias,
+            sourceBranch = sourceBranch
+        ).shouldBeFalse()
+    }
+
+    @Test
+    fun `membership - should accept a commit on the separate local alias`() {
+        // GIVEN
+        val headRevision = "aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbb"
+
+        // WHEN
+        val result = WorktreePullRequestHeadMembership.isHeadPartOfPullRequest(
+            currentBranchName = "diffy/pr42__feature_BB-123-review-bar",
+            headRevision = headRevision,
+            sourceBranch = sourceBranch,
+            pullRequestCommitHashes = listOf(headRevision),
+            isCommitListTruncated = false,
+            commitsKnown = true,
+            headIsDescendantOfPullRequestTip = false,
+            prNumber = 42
+        )
+
+        // THEN
+        result.shouldBeTrue()
+    }
+
+    @Test
+    fun `membership - should accept a local commit on the alias that descends from the pull request tip`() {
+        // GIVEN
+        val headRevision = "dddddddddddddddddddddddddddddddddddddddd"
+
+        // WHEN
+        val result = WorktreePullRequestHeadMembership.isHeadPartOfPullRequest(
+            currentBranchName = "diffy/pr42__feature_BB-123-review-bar",
+            headRevision = headRevision,
+            sourceBranch = sourceBranch,
+            pullRequestCommitHashes = listOf("aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbb"),
+            isCommitListTruncated = false,
+            commitsKnown = true,
+            headIsDescendantOfPullRequestTip = true,
+            prNumber = 42
+        )
+
+        // THEN
+        result.shouldBeTrue()
+    }
 }

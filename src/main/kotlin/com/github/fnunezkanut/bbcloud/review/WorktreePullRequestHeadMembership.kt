@@ -1,5 +1,7 @@
 package com.github.fnunezkanut.bbcloud.review
 
+import com.github.fnunezkanut.bbcloud.git.PrWorktreeBranchNaming
+
 /**
  * The pure decision of whether the HEAD of a pull-request work tree belongs to the pull request.
  *
@@ -17,6 +19,8 @@ internal object WorktreePullRequestHeadMembership {
      * @param isCommitListTruncated whether Bitbucket stopped listing the commits at the page limit.
      * @param commitsKnown whether the commit list could be loaded at all.
      * @param headIsDescendantOfPullRequestTip whether the HEAD is a descendant of the tip of the pull request.
+     * @param prNumber the pull request number of the work tree, so a separate local `diffy/pr<N>__<branch>` branch
+     *   counts as the source branch.
      */
     fun isHeadPartOfPullRequest(
         currentBranchName: String?,
@@ -25,12 +29,17 @@ internal object WorktreePullRequestHeadMembership {
         pullRequestCommitHashes: List<String>,
         isCommitListTruncated: Boolean,
         commitsKnown: Boolean,
-        headIsDescendantOfPullRequestTip: Boolean
+        headIsDescendantOfPullRequestTip: Boolean,
+        prNumber: Long? = null
     ): Boolean {
         if (headRevision.isNullOrBlank()) {
             return false
         }
-        val branchMatches = isBranchMatching(currentBranchName = currentBranchName, sourceBranch = sourceBranch)
+        val branchMatches = isBranchMatching(
+            currentBranchName = currentBranchName,
+            sourceBranch = sourceBranch,
+            prNumber = prNumber
+        )
         val headRevisionInList = isRevisionInList(
             headRevision = headRevision,
             pullRequestCommitHashes = pullRequestCommitHashes
@@ -45,13 +54,17 @@ internal object WorktreePullRequestHeadMembership {
     }
 
     /**
-     * Tells whether the checked-out branch is the source branch of the pull request.
+     * Tells whether the checked-out branch is the source branch of the pull request, either directly (the legacy
+     * naming) or as its separate local `diffy/pr<prNumber>__<branch>` alias.
      *
      * A null or blank branch name means a detached HEAD, which never matches a branch.
      */
-    fun isBranchMatching(currentBranchName: String?, sourceBranch: String): Boolean {
+    fun isBranchMatching(currentBranchName: String?, sourceBranch: String, prNumber: Long? = null): Boolean {
         val branch = currentBranchName?.takeIf { name -> name.isNotBlank() } ?: return false
-        return stripRefsHeadsPrefix(branch) == stripRefsHeadsPrefix(sourceBranch)
+        if (stripRefsHeadsPrefix(branch) == stripRefsHeadsPrefix(sourceBranch)) {
+            return true
+        }
+        return prNumber != null && PrWorktreeBranchNaming.isAliasFor(prNumber = prNumber, branchName = branch)
     }
 
     /**

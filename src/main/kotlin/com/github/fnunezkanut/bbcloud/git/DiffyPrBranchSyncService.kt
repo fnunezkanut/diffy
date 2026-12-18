@@ -2,6 +2,7 @@ package com.github.fnunezkanut.bbcloud.git
 
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.DiffyPullRequestReviewBarRefresh
+import com.intellij.dvcs.repo.Repository
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
@@ -33,6 +34,7 @@ fun interface PrBranchesSyncedListener {
 class DiffyPrBranchSyncService(private val project: Project) {
     private val mutex = Mutex()
     private var engine: PrBranchSyncEngine = PrBranchSyncEngine()
+    private var mergeEngine: PrDestinationMergeEngine = PrDestinationMergeEngine()
 
     /** The last snapshot that was published, so a session can render immediately without another fetch. */
     @Volatile
@@ -69,6 +71,92 @@ class DiffyPrBranchSyncService(private val project: Project) {
         }
     }
 
+    /**
+     * Whether the [oursRevision] and [theirsRevision] of the work tree repository merge without conflicts. Read-only,
+     * so it does not take the sync mutex. Call off the EDT.
+     */
+    fun checkDestinationConflicts(oursRevision: String, theirsRevision: String): MergeConflictCheckResult {
+        val repository = ProjectGitRepositoryLookup.findRepository(project) ?: return MergeConflictCheckResult.Unknown
+        return mergeEngine.checkConflicts(
+            project = project,
+            root = repository.root.toNioPath(),
+            oursRevision = oursRevision,
+            theirsRevision = theirsRevision
+        )
+    }
+
+    /**
+     * "Sync now": fetches the pull request branches, merges the remote destination into the work tree branch and
+     * pushes it. It shares [mutex] with the red bar's sync, so the two never run at the same time.
+     */
+    suspend fun mergeDestinationOnUserRequest(sourceBranch: String, destinationBranch: String): SyncNowOutcome {
+        return mutex.withLock {
+            val title = DiffyBundle.message(
+                "worktree.behindDestinationBar.syncNow.progressTitle",
+                destinationBranch,
+                sourceBranch
+            )
+            withBackgroundProgress(project, title) {
+                withContext(Dispatchers.IO) {
+                    runMergeDestination(sourceBranch = sourceBranch, destinationBranch = destinationBranch)
+                }
+            }
+        }
+    }
+
+    private fun runMergeDestination(sourceBranch: String, destinationBranch: String): SyncNowOutcome {
+        val context = resolveContext(sourceBranch = sourceBranch, destinationBranch = destinationBranch)
+            ?: return SyncNowOutcome.NotReady(SyncNowBlockReason.NoRepository)
+        return try {
+            context.repository.update()
+            if (context.repository.state != Repository.State.NORMAL) {
+                LOG.info("Sync now for $sourceBranch skipped: a git operation is in progress")
+                return SyncNowOutcome.NotReady(SyncNowBlockReason.OperationInProgress)
+            }
+            val outcome = mergeEngine.mergeAndPush(
+                project = project,
+                root = context.root,
+                remoteName = context.remoteName,
+                remoteUrl = context.remoteUrl,
+                sourceBranch = sourceBranch,
+                destinationBranch = destinationBranch
+            )
+            if (outcome !is SyncNowOutcome.NotReady) {
+                context.repository.update()
+                VfsUtil.markDirtyAndRefresh(false, true, false, context.repository.root)
+                val snapshot = engine.inspect(
+                    project = project,
+                    prWorktreePath = context.root,
+                    remoteName = context.remoteName,
+                    sourceBranch = sourceBranch,
+                    destinationBranch = destinationBranch,
+                    sourceLocalBranch = context.sourceLocalBranch
+                )
+                afterOperation(repository = context.repository, snapshot = snapshot, anyRefMoved = true)
+            }
+            LOG.info("Sync now for $sourceBranch finished: ${outcomeName(outcome = outcome)}")
+            outcome
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            LOG.debug("Sync now for $sourceBranch failed unexpectedly", exception)
+            SyncNowOutcome.CheckFailed
+        }
+    }
+
+    private fun outcomeName(outcome: SyncNowOutcome): String {
+        return when (outcome) {
+            is SyncNowOutcome.Pushed -> "Pushed"
+            SyncNowOutcome.AlreadyUpToDate -> "AlreadyUpToDate"
+            is SyncNowOutcome.NotReady -> "NotReady(${outcome.reason})"
+            SyncNowOutcome.FetchFailed -> "FetchFailed"
+            SyncNowOutcome.Conflicts -> "Conflicts"
+            SyncNowOutcome.CheckFailed -> "CheckFailed"
+            is SyncNowOutcome.MergeFailed -> "MergeFailed(aborted=${outcome.aborted})"
+            is SyncNowOutcome.PushFailed -> "PushFailed"
+        }
+    }
+
     private fun runSync(sourceBranch: String, destinationBranch: String, mode: PrBranchSyncMode): PrBranchSyncResult? {
         val context = resolveContext(sourceBranch = sourceBranch, destinationBranch = destinationBranch) ?: return null
         return try {
@@ -79,7 +167,8 @@ class DiffyPrBranchSyncService(private val project: Project) {
                 remoteUrl = context.remoteUrl,
                 sourceBranch = sourceBranch,
                 destinationBranch = destinationBranch,
-                mode = mode
+                mode = mode,
+                sourceLocalBranch = context.sourceLocalBranch
             )
             afterOperation(repository = context.repository, snapshot = result.after, anyRefMoved = result.outcome.anyRefMoved)
             result
@@ -109,7 +198,8 @@ class DiffyPrBranchSyncService(private val project: Project) {
                 prWorktreePath = context.root,
                 remoteName = context.remoteName,
                 sourceBranch = sourceBranch,
-                destinationBranch = destinationBranch
+                destinationBranch = destinationBranch,
+                sourceLocalBranch = context.sourceLocalBranch
             )
             afterOperation(repository = context.repository, snapshot = snapshot, anyRefMoved = false)
             snapshot
@@ -154,11 +244,16 @@ class DiffyPrBranchSyncService(private val project: Project) {
             repository = repository,
             root = repository.root.toNioPath(),
             remoteName = PrRemoteResolver.remoteName(repository = repository),
-            remoteUrl = remote?.urls?.firstOrNull()
+            remoteUrl = remote?.urls?.firstOrNull(),
+            sourceLocalBranch = PrWorktreeLocalSourceBranch.resolve(
+                projectBasePath = project.basePath,
+                repository = repository,
+                sourceBranch = sourceBranch
+            )
         )
     }
 
-    private data class SyncContext(val repository: GitRepository, val root: Path, val remoteName: String, val remoteUrl: String?)
+    private data class SyncContext(val repository: GitRepository, val root: Path, val remoteName: String, val remoteUrl: String?, val sourceLocalBranch: String)
 
     companion object {
         private val LOG = logger<DiffyPrBranchSyncService>()
@@ -173,10 +268,15 @@ class DiffyPrBranchSyncService(private val project: Project) {
             return project.service()
         }
 
-        /** Builds an instance with a stubbed [engine], for unit tests only. */
-        internal fun forTesting(project: Project, engine: PrBranchSyncEngine): DiffyPrBranchSyncService {
+        /** Builds an instance with stubbed [engine] and [mergeEngine], for unit tests only. */
+        internal fun forTesting(
+            project: Project,
+            engine: PrBranchSyncEngine,
+            mergeEngine: PrDestinationMergeEngine = PrDestinationMergeEngine()
+        ): DiffyPrBranchSyncService {
             return DiffyPrBranchSyncService(project).apply {
                 this.engine = engine
+                this.mergeEngine = mergeEngine
             }
         }
     }

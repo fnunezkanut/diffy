@@ -46,6 +46,7 @@ class WorktreeLocalBehindRemoteBarViewModelTest {
         return PrBranchSyncSnapshot(
             remoteName = "origin",
             sourceBranch = source,
+            sourceLocalBranch = source,
             destinationBranch = "main",
             prWorktreePath = prWorktree,
             source = status(sourceBehind),

@@ -8,13 +8,11 @@ import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestDeclineResult
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestSummary
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.git.DiffyWorktreeService
-import com.github.fnunezkanut.bbcloud.git.OpenProjectLocatorImpl
 import com.github.fnunezkanut.bbcloud.git.WorktreeRemovalResult
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeMatch
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeResolution
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeResolver
-import com.github.fnunezkanut.bbcloud.project.WatchedWorktreeRemovalOutcome
-import com.github.fnunezkanut.bbcloud.project.WatchedWorktreeRemover
+import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestBranchCleaner
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
@@ -150,7 +148,11 @@ internal sealed interface WorktreeCleanupResolution {
  * resolves ([PullRequestWorktreeResolver]) before anything is removed. A single [cleanupInProgress] dedupe set is
  * shared across decline and manual cleanup so the same worktree path is never removed twice concurrently.
  */
-internal class WorktreeProjectCleanupOrchestrator(private val projectCloser: ProjectCloser, private val worktreeService: DiffyWorktreeService) {
+internal class WorktreeProjectCleanupOrchestrator(
+    private val projectCloser: ProjectCloser,
+    private val worktreeService: DiffyWorktreeService,
+    private val branchCleaner: PullRequestBranchCleaner? = null
+) {
     private val cleanupInProgress = ConcurrentHashMap.newKeySet<Path>()
 
     fun resolveCleanup(
@@ -200,7 +202,12 @@ internal class WorktreeProjectCleanupOrchestrator(private val projectCloser: Pro
      *
      * @return the terminal [CleanupOutcome] describing what happened, so callers can notify and re-enable their UI.
      */
-    suspend fun cleanupWorktreeProject(project: Project, pullRequestId: Long, resolution: WorktreeCleanupResolution.Resolved): CleanupOutcome {
+    suspend fun cleanupWorktreeProject(
+        project: Project,
+        pullRequestId: Long,
+        resolution: WorktreeCleanupResolution.Resolved,
+        organizationUrl: String? = null
+    ): CleanupOutcome {
         val targetPath = resolution.resolution.worktreePath.toAbsolutePath().normalize()
         if (!cleanupInProgress.add(targetPath)) {
             LOG.info("Skipped duplicate cleanup for closed pull request #$pullRequestId at $targetPath")
@@ -212,6 +219,16 @@ internal class WorktreeProjectCleanupOrchestrator(private val projectCloser: Pro
                 LOG.warn("Could not close the project for closed pull request #$pullRequestId at $targetPath")
                 return CleanupOutcome.Failed(targetPath = targetPath, detail = "the project could not be closed")
             }
+            val cleaner = branchCleaner
+            val branch = if (cleaner != null) {
+                cleaner.captureBranch(
+                    sourceCheckoutRoot = resolution.resolution.sourceCheckoutPath,
+                    worktreePath = targetPath,
+                    prNumber = pullRequestId
+                )
+            } else {
+                null
+            }
             return when (
                 val removal = worktreeService.removeWorktree(
                     sourceCheckoutRoot = resolution.resolution.sourceCheckoutPath,
@@ -221,6 +238,15 @@ internal class WorktreeProjectCleanupOrchestrator(private val projectCloser: Pro
             ) {
                 WorktreeRemovalResult.Success -> {
                     LOG.debug("Removed closed pull request worktree at $targetPath")
+                    if (cleaner != null && branch != null && organizationUrl != null) {
+                        val cleanup = cleaner.cleanup(
+                            sourceCheckoutRoot = resolution.resolution.sourceCheckoutPath,
+                            prNumber = pullRequestId,
+                            branchName = branch,
+                            organizationUrl = organizationUrl
+                        )
+                        cleaner.notifyKept(cleanups = listOf(cleanup))
+                    }
                     CleanupOutcome.Removed(targetPath = targetPath)
                 }
                 is WorktreeRemovalResult.Failed -> {
@@ -322,7 +348,8 @@ internal class PullRequestDeclineOrchestrator(
         val outcome = cleanupOrchestrator.cleanupWorktreeProject(
             project = request.project,
             pullRequestId = request.pullRequest.id,
-            resolution = resolution
+            resolution = resolution,
+            organizationUrl = request.organizationUrl
         )
         if (outcome is WorktreeProjectCleanupOrchestrator.CleanupOutcome.Failed) {
             notifyCleanupFailure(request = request, targetPath = outcome.targetPath, detail = outcome.detail)
@@ -457,7 +484,8 @@ internal class ClosedPullRequestWorktreeCleanupOrchestrator(
                     val outcome = cleanupOrchestrator.cleanupWorktreeProject(
                         project = request.project,
                         pullRequestId = request.pullRequestId,
-                        resolution = resolution
+                        resolution = resolution,
+                        organizationUrl = request.organizationUrl
                     )
                 ) {
                     is WorktreeProjectCleanupOrchestrator.CleanupOutcome.Removed -> {
@@ -533,13 +561,16 @@ internal object ProgressCleanupModal : CleanupModal {
 class DiffyPullRequestDeclineCoordinator : Disposable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val projectCloser = IntelliJProjectCloser()
+    private val worktreeService = DiffyWorktreeService.getInstance()
+    private val branchCleaner = PullRequestBranchCleaner.platform(worktreeService = worktreeService)
     private val cleanupOrchestrator = WorktreeProjectCleanupOrchestrator(
         projectCloser = projectCloser,
-        worktreeService = DiffyWorktreeService.getInstance()
+        worktreeService = worktreeService,
+        branchCleaner = branchCleaner
     )
     private val orchestrator = PullRequestDeclineOrchestrator(
         projectCloser = projectCloser,
-        worktreeService = DiffyWorktreeService.getInstance(),
+        worktreeService = worktreeService,
         scope = scope,
         cleanupOrchestrator = cleanupOrchestrator
     )
@@ -547,40 +578,9 @@ class DiffyPullRequestDeclineCoordinator : Disposable {
         scope = scope,
         cleanupOrchestrator = cleanupOrchestrator
     )
-    private val watchedWorktreeRemover = WatchedWorktreeRemover(
-        openProjectLocator = OpenProjectLocatorImpl(),
-        projectCloser = projectCloser,
-        removeWorktree = DiffyWorktreeService.getInstance()::removeWorktree
-    )
-    private val watchedWorktreeRemovalOrchestrator = WatchedWorktreeRemovalOrchestrator(
-        scope = scope,
-        remover = watchedWorktreeRemover,
-        modal = WatchedWorktreeProgressModal
-    )
 
     internal fun launch(request: PullRequestDeclineRequest, onCompleted: (PullRequestDeclineCompletion) -> Unit) {
         orchestrator.launch(request = request, onCompleted = onCompleted)
-    }
-
-    /**
-     * Closes the IDE window open on [worktreePath], if there is one, and then removes the work tree. The modal shown for
-     * the removal closes after a fixed timeout, while the work keeps running on the application [scope]. [onCompleted]
-     * runs on that scope with the terminal outcome, including after an unexpected failure. This returns without waiting.
-     */
-    internal fun launchWatchedWorktreeRemoval(
-        project: Project,
-        sourceCheckoutRoot: Path,
-        worktreePath: Path,
-        workTreeDirectory: Path,
-        onCompleted: (WatchedWorktreeRemovalOutcome) -> Unit
-    ) {
-        watchedWorktreeRemovalOrchestrator.launch(
-            project = project,
-            sourceCheckoutRoot = sourceCheckoutRoot,
-            worktreePath = worktreePath,
-            workTreeDirectory = workTreeDirectory,
-            onCompleted = onCompleted
-        )
     }
 
     internal fun launchClosedPullRequestWorktreeCleanup(

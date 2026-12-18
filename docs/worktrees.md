@@ -48,6 +48,14 @@ PR review often involves running test suites, installing temporary packages, or 
 
 Doing this in an isolated worktree ensures that test caches, generated lock files, or temporary configuration do not leak into your primary working branch.
 
+## Local setup files
+
+A repository can list local files in a `.worktreeinclude` file at its root, using `.gitignore` syntax. When Diffy creates a new PR work tree or branch work tree, it copies the matching local files from your clone into it before the window opens, so run configurations, `.env` files and similar untracked or ignored files are ready to use. Committed files are never overwritten, existing work trees are not changed, and the patterns are read from your clone rather than from the branch being opened. The copy is controlled by **Settings | Other Settings | Copy files listed in .worktreeinclude into new work trees** and is on by default.
+
+## Bitbucket pull requests in the Worktrees tab
+
+The Git tool window's Worktrees tab shows the title of a cached Bitbucket pull request next to the branch that has it open, including draft pull requests. Its **Open Review** action opens the pull request in Diffy's work tree and re-checks the pull request with Bitbucket first; the title display itself reads only the local PR cache and refreshes every 30 seconds. This integration uses an experimental IntelliJ API.
+
 ## Opening a PR whose branch you are already on
 
 Git will not check the same branch out in two places at once. So if your current project is already sitting on the pull request's branch, that branch cannot also be checked out in a separate work tree, and the work tree cannot be created.
@@ -81,6 +89,8 @@ Bitbucket does, so a stale local destination branch cannot inflate them.
 ## Automatic cleanup
 
 When the Pull Requests loads the pull requests of the current project or of a watched project from Bitbucket (not from the cache), the work trees of merged or declined PRs are removed in the background, both the folder and its git link. No prompt is shown. The IDE window of such a work tree is closed first, and uncommitted changes in it are discarded. A work tree that is being opened is skipped. Results are logged in `idea.log`.
+
+Automatic cleanup deletes a separate `diffy/pr<number>` branch only when all its commits are on Bitbucket; a branch with local-only commits is kept with a notification. A non-alias local branch is never deleted. Removals that ask for confirmation work differently: Visual Git's **Remove PR Work Tree** (on the work tree row or its `diffy/pr<number>` branch row), the Watched Projects and Recent Projects remove buttons, **Remove all PR Work Trees**, and **Prune Work Trees** warn about local-only commits and then delete the alias with `git branch -D`. Prune also offers **Keep Those Branches**, which sends those aliases through the conservative cleanup instead.
 
 ## References
 

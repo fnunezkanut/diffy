@@ -143,6 +143,24 @@ class DiffySettings : SimplePersistentStateComponent<DiffySettings.State>(State(
         var autoUpdateMainBranches by property(false)
 
         /**
+         * Default false: when true, a pull request work tree opened after the change is checked out on a local
+         * branch named `diffy/pr<number>__<branch>` instead of the pull request source branch, so the user's own
+         * local branch of that name is never checked out, moved or created. Work trees that already exist keep
+         * their branch. It is set back to false by a settings reset. The option name is part of the persisted XML;
+         * do not rename it without a migration. `BaseState` omits the default value, so existing installs need no
+         * migration.
+         */
+        var separatePullRequestWorktreeBranch by property(false)
+
+        /**
+         * Default true: when true, a new pull request work tree or a new branch work tree gets the local files that
+         * the source clone's `.worktreeinclude` lists, before the work tree window opens. Existing work trees are not
+         * touched. It is set back to true by a settings reset. The option name is part of the persisted XML; do not
+         * rename it without a migration. `BaseState` omits the default value, so existing installs need no migration.
+         */
+        var copyWorktreeIncludeFiles by property(true)
+
+        /**
          * Default false: when true, the Visual Git graph includes remote-tracking branches. It is an IDE-wide view
          * preference shared by all Visual Git tabs and projects, and it is set back to false by a settings reset.
          * The option name is part of the persisted XML; do not rename it without a migration.
@@ -225,6 +243,20 @@ class DiffySettings : SimplePersistentStateComponent<DiffySettings.State>(State(
         get() = state.autoUpdateMainBranches
         set(value) {
             state.autoUpdateMainBranches = value
+        }
+
+    /** Whether a pull request work tree is checked out on its own local `diffy/pr<number>__<branch>` branch. See [State.separatePullRequestWorktreeBranch]. */
+    var separatePullRequestWorktreeBranch: Boolean
+        get() = state.separatePullRequestWorktreeBranch
+        set(value) {
+            state.separatePullRequestWorktreeBranch = value
+        }
+
+    /** Whether new work trees receive the local files matched by the source clone's `.worktreeinclude`. See [State.copyWorktreeIncludeFiles]. */
+    var copyWorktreeIncludeFiles: Boolean
+        get() = state.copyWorktreeIncludeFiles
+        set(value) {
+            state.copyWorktreeIncludeFiles = value
         }
 
     /** Whether Visual Git includes remote-tracking branches. See [State.visualGitShowRemoteBranches]. */

@@ -734,7 +734,8 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
                 head = head,
                 sourceBranch = summary.sourceBranch,
                 commitHashes = commitHashes,
-                commitsKnown = commitsKnown
+                commitsKnown = commitsKnown,
+                prNumber = pullRequestId
             )
             val isPartOfPullRequest = WorktreePullRequestHeadMembership.isHeadPartOfPullRequest(
                 currentBranchName = head.branchName,
@@ -743,7 +744,8 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
                 pullRequestCommitHashes = commitHashes,
                 isCommitListTruncated = isCommitListTruncated,
                 commitsKnown = commitsKnown,
-                headIsDescendantOfPullRequestTip = headIsDescendant
+                headIsDescendantOfPullRequestTip = headIsDescendant,
+                prNumber = pullRequestId
             )
             if (!isPartOfPullRequest) {
                 LOG.info("Review bar hidden: HEAD of the work tree is not part of pull request #$pullRequestId")
@@ -811,13 +813,20 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
      * The git call is skipped when the commit list is unknown, when the branch does not match or when the HEAD is
      * already one of the commits, because the answer is then not needed and a process spawn is not free.
      */
-    private suspend fun isHeadDescendantOfPullRequestTip(head: WorktreeHead, sourceBranch: String, commitHashes: List<String>, commitsKnown: Boolean): Boolean {
+    private suspend fun isHeadDescendantOfPullRequestTip(
+        head: WorktreeHead,
+        sourceBranch: String,
+        commitHashes: List<String>,
+        commitsKnown: Boolean,
+        prNumber: Long
+    ): Boolean {
         if (!commitsKnown) {
             return false
         }
         if (!WorktreePullRequestHeadMembership.isBranchMatching(
                 currentBranchName = head.branchName,
-                sourceBranch = sourceBranch
+                sourceBranch = sourceBranch,
+                prNumber = prNumber
             )
         ) {
             return false

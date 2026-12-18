@@ -549,4 +549,46 @@ class GitViewPushTest {
             }
         }
     }
+
+    @Nested
+    inner class AliasTargets {
+        @Test
+        fun `pushPlan - should not allow selecting an alias without an upstream`() {
+            // GIVEN
+            val ref = local(name = "diffy/pr9__feature", isHead = true, ahead = 1)
+
+            // WHEN
+            val row = pushPlan(refs = listOf(ref), remoteNames = listOf("origin"))?.rows?.single()
+
+            // THEN
+            assertSoftly {
+                row?.remoteBranch shouldBe "diffy/pr9__feature"
+                row?.isCandidate shouldBe false
+                row?.selectedByDefault shouldBe false
+                row?.trackByDefault shouldBe false
+            }
+        }
+
+        @Test
+        fun `pushPlan - should keep an alias selectable when it tracks the pull request branch`() {
+            // GIVEN
+            val ref = local(
+                name = "diffy/pr9__feature",
+                isHead = true,
+                upstreamRemote = "origin",
+                upstreamBranch = "feature",
+                ahead = 1
+            )
+
+            // WHEN
+            val row = pushPlan(refs = listOf(ref), remoteNames = listOf("origin"))?.rows?.single()
+
+            // THEN
+            assertSoftly {
+                row?.remoteBranch shouldBe "feature"
+                row?.isCandidate shouldBe true
+                row?.selectedByDefault shouldBe true
+            }
+        }
+    }
 }

@@ -1,6 +1,7 @@
 package com.github.fnunezkanut.bbcloud.ui.gitview
 
 import com.github.fnunezkanut.bbcloud.git.MainBranchChooser
+import com.github.fnunezkanut.bbcloud.git.PrWorktreeBranchNaming
 import com.github.fnunezkanut.bbcloud.git.WorktreeEntry
 import com.github.fnunezkanut.bbcloud.git.view.BranchWorktreeIndicator
 import com.github.fnunezkanut.bbcloud.git.view.BranchWorktreeState
@@ -143,11 +144,8 @@ data class GitViewUiState(
     /** Bumped each time an author avatar finishes loading, so the table re-reads the loaded icons. */
     val authorAvatarRevision: Int = 0,
     val commitMessage: String = "",
-    val amendLastCommit: Boolean = false,
     val pushAfterCommit: Boolean = false,
     val commitInProgress: Boolean = false,
-    /** The draft to restore when amend is unchecked. */
-    val draftBeforeAmend: String? = null,
     /** The files and message of the highlighted commit; [CommitDetailState.None] while no commit is highlighted. */
     val commitDetail: CommitDetailState = CommitDetailState.None,
     val selectedCommitFilePath: String? = null
@@ -187,7 +185,7 @@ fun commitBlocker(state: GitViewUiState): CommitBlocker? {
         state.commitInProgress || state.stagingInProgress -> CommitBlocker.IN_PROGRESS
         state.statusEntries.any { entry -> entry.isConflicted } -> CommitBlocker.CONFLICTS
         state.operationState == GitOperationState.REBASING -> CommitBlocker.REBASING
-        !state.amendLastCommit && state.statusEntries.none { entry -> entry.stageState != GitStageState.UNSTAGED } -> CommitBlocker.NOTHING_STAGED
+        state.statusEntries.none { entry -> entry.stageState != GitStageState.UNSTAGED } -> CommitBlocker.NOTHING_STAGED
         state.commitMessage.isBlank() -> CommitBlocker.EMPTY_MESSAGE
         state.commitAuthor?.let { author -> author.name.isBlank() || author.email.isBlank() } == true -> CommitBlocker.NO_AUTHOR
         else -> null
@@ -233,26 +231,40 @@ fun pushTarget(state: GitViewUiState): PushTarget? {
         val remote = state.remoteNames.firstOrNull { name -> name == currentRef.upstreamRemote }
         val branch = currentRef.upstreamBranch
         if (remote != null && branch != null) {
-            return PushTarget(remote = remote, branch = branch, setUpstream = false)
+            return nonAliasPushTarget(target = PushTarget(remote = remote, branch = branch, setUpstream = false))
         }
     } else if (upstream != null) {
         val remote = state.remoteNames.firstOrNull { name -> upstream.startsWith("$name/") }
         if (remote != null) {
-            return PushTarget(remote = remote, branch = upstream.removePrefix("$remote/"), setUpstream = false)
+            return nonAliasPushTarget(
+                target = PushTarget(remote = remote, branch = upstream.removePrefix("$remote/"), setUpstream = false)
+            )
         }
     }
     val remote = if ("origin" in state.remoteNames) "origin" else state.remoteNames.first()
-    return PushTarget(remote = remote, branch = head, setUpstream = true)
+    return nonAliasPushTarget(target = PushTarget(remote = remote, branch = head, setUpstream = true))
 }
 
-/** False when pushing is impossible, or when the amended commit is already on the upstream (that needs a force push). */
+/**
+ * Returns [target] unless it would create or update a separate local pull request review branch on the remote.
+ * The upstream is the normal target of an alias; a same-named alias target is always refused.
+ */
+private fun nonAliasPushTarget(target: PushTarget?): PushTarget? {
+    if (target == null) {
+        return null
+    }
+    if (PrWorktreeBranchNaming.isAnyPullRequestAlias(branchName = target.branch)) {
+        return null
+    }
+    return target
+}
+
+/** False when pushing is impossible. */
 fun pushAllowed(state: GitViewUiState): Boolean {
     if (pushTarget(state = state) == null) {
         return false
     }
-    val info = state.branchInfo ?: return false
-    val alreadyPushed = info.upstream != null && info.ahead == 0
-    return !(state.amendLastCommit && alreadyPushed)
+    return state.branchInfo != null
 }
 
 /** False while a push or pull runs or when there is no remote or local branch to push. */
@@ -264,12 +276,6 @@ fun pushAvailable(state: GitViewUiState): Boolean {
 /** False while a pull or push runs. An unclear target is still clickable because the IntelliJ Pull dialog is useful. */
 fun pullAvailable(state: GitViewUiState): Boolean {
     return !state.pullInProgress && !state.pushInProgress
-}
-
-/** Amend needs a commit to amend. */
-fun amendAllowed(state: GitViewUiState): Boolean {
-    val info = state.branchInfo ?: return false
-    return !info.isInitial
 }
 
 /** The change kind of a file row, which selects its icon and color. */

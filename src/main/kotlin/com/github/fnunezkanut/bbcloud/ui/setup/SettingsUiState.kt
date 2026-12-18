@@ -19,6 +19,8 @@ data class SettingsUiState(
     // The OAuth status message (success or error) shown under the OAuth button; null hides it.
     val oauthMessage: String? = null,
     val oauthMessageIsError: Boolean = false,
+    // False when the JetBrains Air plugin is not installed or is disabled; drives the green Settings banner.
+    val isAirPluginAvailable: Boolean = true,
     val pluginVersionFooter: String
 ) {
     /**
@@ -27,6 +29,10 @@ data class SettingsUiState(
      */
     val authenticationMethod: DiffyAuthenticationMethod
         get() = workingMethod
+
+    /** Whether the top-of-page Air plugin banner should be rendered. */
+    val showAirPluginBanner: Boolean
+        get() = !isAirPluginAvailable
 
     /**
      * Whether an OAuth login is stored but not verified working, so the status label can warn the user to

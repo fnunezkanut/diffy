@@ -5,10 +5,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.awt.ComposePanel
+import com.github.fnunezkanut.bbcloud.review.DiffyLocalBranchStateService
+import com.github.fnunezkanut.bbcloud.review.SyncNowLinkMode
 import com.github.fnunezkanut.bbcloud.review.WorktreeBehindDestinationBarViewModel
 import com.github.fnunezkanut.bbcloud.review.WorktreeLocalBehindRemoteBarViewModel
 import com.github.fnunezkanut.bbcloud.review.WorktreeTodoBannerViewModel
 import com.github.fnunezkanut.bbcloud.review.rebaseLinkModeOf
+import com.github.fnunezkanut.bbcloud.review.syncNowLinkModeOf
 import com.github.fnunezkanut.bbcloud.ui.air.AirChatBridge
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
@@ -77,6 +80,8 @@ internal class WorktreeBehindDestinationBarPanel private constructor(private val
                 barViewModel.ensureStarted()
                 val redBarViewModel = WorktreeLocalBehindRemoteBarViewModel.getInstance(project)
                 redBarViewModel.ensureStarted()
+                val localBranchStateService = DiffyLocalBranchStateService.getInstance(project)
+                localBranchStateService.ensureStarted()
                 val bannerViewModel = WorktreeTodoBannerViewModel.getInstance(project)
                 bannerViewModel.ensureInitialized()
                 val bar = WorktreeBehindDestinationBarPanel(toggleScope = CoroutineScope(SupervisorJob() + Dispatchers.EDT))
@@ -85,17 +90,33 @@ internal class WorktreeBehindDestinationBarPanel private constructor(private val
                     val state by barViewModel.state.collectAsState()
                     val redBarState by redBarViewModel.state.collectAsState()
                     val rebaseProgress by barViewModel.rebaseProgress.collectAsState()
+                    val destinationMergeability by barViewModel.destinationMergeability.collectAsState()
+                    val syncPhase by barViewModel.syncPhase.collectAsState()
+                    val localBranchState by localBranchStateService.state.collectAsState()
                     val bannerState by bannerViewModel.state
                     val isAirAvailable = remember { AirChatBridge.isAvailable() }
+                    val isRedBarVisible = redBarState != null && bannerState.isWorktree
+                    val syncMode = syncNowLinkModeOf(
+                        phase = syncPhase,
+                        mergeability = destinationMergeability,
+                        rebaseProgress = rebaseProgress,
+                        isRedBarVisible = isRedBarVisible,
+                        localBranchState = localBranchState,
+                        sourceBranch = state?.sourceBranch.orEmpty()
+                    )
                     WorktreeBehindDestinationBar(
                         state = state,
                         isPullRequestOpen = bannerState.isWorktree,
                         rebaseLinkMode = rebaseLinkModeOf(
                             isAirAvailable = isAirAvailable,
-                            isRedBarVisible = redBarState != null && bannerState.isWorktree,
-                            rebaseProgress = rebaseProgress
+                            isRedBarVisible = isRedBarVisible,
+                            rebaseProgress = rebaseProgress,
+                            isSyncActive = syncMode == SyncNowLinkMode.InProgress ||
+                                syncMode == SyncNowLinkMode.AwaitingBitbucket
                         ),
-                        onRebaseWithAi = { barViewModel.rebaseWithAi() }
+                        onRebaseWithAi = { barViewModel.rebaseWithAi() },
+                        syncNowLinkMode = syncMode,
+                        onSyncNow = { barViewModel.syncNow() }
                     )
                 }
                 bar.composePanel = panel

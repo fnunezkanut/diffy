@@ -26,4 +26,11 @@ sealed class WorktreeSetupResult {
      * resolved automatically (another window's clone, no usable main branch, or an unreadable status).
      */
     data class BranchCheckedOutInSource(val branchName: String, val sourceCheckoutPath: Path) : WorktreeSetupResult()
+
+    /**
+     * The work tree could not be created because [branchName] is checked out in another linked work tree (not the
+     * source clone, which is [BranchCheckedOutInSource]) that holds it. Git refuses to check a branch out twice, so
+     * the caller offers to open that existing work tree instead.
+     */
+    data class BranchCheckedOutInOtherWorktree(val branchName: String, val existingWorktreePath: Path) : WorktreeSetupResult()
 }

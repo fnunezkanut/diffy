@@ -1,5 +1,6 @@
 package com.github.fnunezkanut.bbcloud.ui.gitview
 
+import com.github.fnunezkanut.bbcloud.git.PrWorktreeBranchNaming
 import com.github.fnunezkanut.bbcloud.git.view.GitPushBranch
 import com.github.fnunezkanut.bbcloud.git.view.GitPushOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitPushRefStatus
@@ -83,18 +84,22 @@ private fun pushRow(ref: GitRefEntry, remote: String): PushBranchRow {
         null
     }
     val diverged = ref.ahead > 0 && ref.behind > 0
+    val remoteBranch = if (tracksRemote) ref.upstreamBranch ?: ref.shortName else ref.shortName
+    // A separate local pull request review branch must never be a push target. Without an upstream its target would be
+    // its own name, so the row cannot be selected; with an upstream to the pull request branch it stays a normal row.
+    val targetsAlias = PrWorktreeBranchNaming.isAnyPullRequestAlias(branchName = remoteBranch)
     return PushBranchRow(
         localBranch = ref.shortName,
-        remoteBranch = if (tracksRemote) ref.upstreamBranch ?: ref.shortName else ref.shortName,
+        remoteBranch = remoteBranch,
         isCurrent = isCurrent,
         tracksRemote = tracksRemote,
         existingUpstream = existingUpstream,
         ahead = ref.ahead,
         behind = ref.behind,
         diverged = diverged,
-        selectedByDefault = isCurrent && !diverged && (!tracksRemote || ref.ahead > 0),
-        trackByDefault = ref.upstream == null,
-        isCandidate = isCurrent || !tracksRemote || ref.ahead > 0
+        selectedByDefault = !targetsAlias && isCurrent && !diverged && (!tracksRemote || ref.ahead > 0),
+        trackByDefault = !targetsAlias && ref.upstream == null,
+        isCandidate = !targetsAlias && (isCurrent || !tracksRemote || ref.ahead > 0)
     )
 }
 

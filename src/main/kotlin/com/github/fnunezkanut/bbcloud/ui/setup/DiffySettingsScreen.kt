@@ -1,17 +1,23 @@
 @file:Suppress("ktlint:standard:function-naming")
 @file:OptIn(
     ExperimentalJewelApi::class,
-    ExperimentalFoundationApi::class
+    ExperimentalFoundationApi::class,
+    ExperimentalLayoutApi::class
 )
 
 package com.github.fnunezkanut.bbcloud.ui.setup
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +41,8 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.ui.InputValidator
 import com.intellij.openapi.ui.Messages
+import com.intellij.ui.JBColor
+import org.jetbrains.jewel.bridge.toComposeColor
 import org.jetbrains.jewel.foundation.ExperimentalJewelApi
 import org.jetbrains.jewel.foundation.LocalComponent
 import org.jetbrains.jewel.foundation.theme.JewelTheme
@@ -72,6 +80,9 @@ fun DiffySettingsScreen(viewModel: DiffySettingsViewModel, onOpenWatchedProjects
             modifier = Modifier.fillMaxWidth().padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (state.showAirPluginBanner) {
+                AirPluginBanner(onOpenAirPlugin = ::openAirPluginPage)
+            }
             ProjectsDirectorySection(
                 state = state,
                 onSelectDirectory = {
@@ -101,6 +112,42 @@ fun DiffySettingsScreen(viewModel: DiffySettingsViewModel, onOpenWatchedProjects
             Divider(orientation = Orientation.Horizontal, modifier = Modifier.fillMaxWidth())
             FooterContent(footer = state.pluginVersionFooter)
         }
+    }
+}
+
+/**
+ * Green informational banner shown at the top of Settings while the JetBrains Air plugin is not installed or is
+ * disabled. The sentence wraps as a unit at narrow widths, while only the product name is a link.
+ */
+@Composable
+private fun AirPluginBanner(onOpenAirPlugin: () -> Unit) {
+    val shape = RoundedCornerShape(4.dp)
+    val backgroundColor = JBColor(0xE8F5E9, 0x1F3323).toComposeColor()
+    val borderColor = JBColor(0x81C784, 0x426B48).toComposeColor()
+    val textColor = JBColor(0x1B5E20, 0xB9E4BD).toComposeColor()
+
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(color = backgroundColor, shape = shape)
+            .border(width = 1.dp, color = borderColor, shape = shape)
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = DiffyBundle.message("setup.airPlugin.banner.prefix"),
+            color = textColor
+        )
+        Link(
+            text = DiffyBundle.message("setup.airPlugin.banner.link"),
+            onClick = onOpenAirPlugin
+        )
+        Text(
+            text = DiffyBundle.message("setup.airPlugin.banner.suffix"),
+            color = textColor
+        )
     }
 }
 
@@ -156,8 +203,11 @@ private fun WatchedProjectsSection(onOpenWatchedProjects: () -> Unit) {
 @Composable
 private fun OtherSettingsSection(viewModel: DiffySettingsViewModel, refreshKey: Any) {
     var editableDiffsEnabled by remember { mutableStateOf(viewModel.isEditableDiffsEnabled()) }
-    // A reset turns the auto-update off, so the checkbox is read again whenever the sign-in method changes.
+    // A reset turns the auto-update and the separate work tree branch off, so they are read again whenever the
+    // sign-in method changes.
     var autoUpdateMainBranchesEnabled by remember(refreshKey) { mutableStateOf(viewModel.isAutoUpdateMainBranchesEnabled()) }
+    var separateWorktreeBranchEnabled by remember(refreshKey) { mutableStateOf(viewModel.isSeparatePullRequestWorktreeBranchEnabled()) }
+    var copyWorktreeIncludeEnabled by remember(refreshKey) { mutableStateOf(viewModel.isCopyWorktreeIncludeFilesEnabled()) }
     GroupHeader(text = DiffyBundle.message("setup.section.otherSettings.title"))
     CheckboxRow(
         text = DiffyBundle.message("setup.otherSettings.editableDiffs.label"),
@@ -181,6 +231,30 @@ private fun OtherSettingsSection(viewModel: DiffySettingsViewModel, refreshKey: 
     )
     Text(
         text = DiffyBundle.message("setup.otherSettings.autoUpdateMainBranches.comment"),
+        color = JewelTheme.globalColors.text.info
+    )
+    CheckboxRow(
+        text = DiffyBundle.message("setup.otherSettings.separateWorktreeBranch.label"),
+        checked = separateWorktreeBranchEnabled,
+        onCheckedChange = { checked ->
+            separateWorktreeBranchEnabled = checked
+            viewModel.onSeparatePullRequestWorktreeBranchChanged(enabled = checked)
+        }
+    )
+    Text(
+        text = DiffyBundle.message("setup.otherSettings.separateWorktreeBranch.comment"),
+        color = JewelTheme.globalColors.text.info
+    )
+    CheckboxRow(
+        text = DiffyBundle.message("setup.otherSettings.copyWorktreeInclude.label"),
+        checked = copyWorktreeIncludeEnabled,
+        onCheckedChange = { checked ->
+            copyWorktreeIncludeEnabled = checked
+            viewModel.onCopyWorktreeIncludeFilesChanged(enabled = checked)
+        }
+    )
+    Text(
+        text = DiffyBundle.message("setup.otherSettings.copyWorktreeInclude.comment"),
         color = JewelTheme.globalColors.text.info
     )
 }
@@ -414,6 +488,11 @@ private class WorkspaceSlugValidator(private val slugs: List<String>) : InputVal
     }
 }
 
+private fun openAirPluginPage() {
+    LOG.info("User opened the JetBrains Air plugin page from the Settings banner")
+    BrowserUtil.browse(AIR_PLUGIN_URL)
+}
+
 /** The clickable-hand hover cursor used on every actionable Settings button, matching the rest of the plugin UI. */
 private fun handModifier(): Modifier {
     return Modifier.pointerHoverIcon(PointerIcon.Hand)
@@ -423,3 +502,5 @@ internal val SUCCESS_COLOR = Color(0xFF4CAF50)
 
 // IntelliJ New UI link blue, used for the OAuth authentication status label when OAuth is the working method.
 private val OAUTH_COLOR = Color(0xFF3574F0)
+
+private const val AIR_PLUGIN_URL = "https://plugins.jetbrains.com/plugin/33314-air"

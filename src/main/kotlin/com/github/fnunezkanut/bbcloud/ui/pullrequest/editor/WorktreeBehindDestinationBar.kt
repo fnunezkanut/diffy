@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.review.BehindDestinationBarUiState
 import com.github.fnunezkanut.bbcloud.review.RebaseLinkMode
+import com.github.fnunezkanut.bbcloud.review.SyncNowLinkMode
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.labelForeground
@@ -30,6 +31,7 @@ import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
+import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
 private val SEGMENT_GAP = 6.dp
 private val LINK_ICON_GAP = 4.dp
@@ -38,8 +40,8 @@ private val LINK_ICON_GAP = 4.dp
  * The yellow bar under the red bar that warns that the pull request is behind its destination branch.
  *
  * It is one line: the "behind destination" icon and the message with an ellipsis and a tooltip with the details on the
- * left, and the "Rebase onto latest with AI" link at the end. It renders nothing when the pull request is not proven
- * open or there is no [state].
+ * left, the "Sync now" link right after the message when the destination merges cleanly, and the "Rebase onto latest
+ * with AI" link at the end. It renders nothing when the pull request is not proven open or there is no [state].
  *
  * @param state what the bar shows, or null when the pull request is not behind.
  * @param isPullRequestOpen whether the pull request is proven open.
@@ -47,6 +49,9 @@ private val LINK_ICON_GAP = 4.dp
  *   a rebase runs, while the rebased branch is not pushed, or while Bitbucket counts the pushed commits again, or
  *   nothing when the Air plugin is missing or the red bar is visible. The text is shown for a known rebase even then.
  * @param onRebaseWithAi puts the rebase prompt into a new Air chat.
+ * @param syncNowLinkMode what follows the message: the "Sync now" link, the "Sync in progress" text while the merge
+ *   and push run or while Bitbucket counts the pushed merge, or nothing when the merge is not proven clean.
+ * @param onSyncNow merges the latest destination branch into the work tree and pushes it.
  * @param modifier the modifier of the bar.
  */
 @Composable
@@ -55,6 +60,8 @@ internal fun WorktreeBehindDestinationBar(
     isPullRequestOpen: Boolean,
     rebaseLinkMode: RebaseLinkMode,
     onRebaseWithAi: () -> Unit,
+    syncNowLinkMode: SyncNowLinkMode,
+    onSyncNow: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (!isPullRequestOpen || state == null) {
@@ -77,16 +84,47 @@ internal fun WorktreeBehindDestinationBar(
                 DiffyTooltip(tooltip = { Text(text = iconTooltip) }) {
                     Icon(key = DiffyPluginIcons.behindDestination, contentDescription = iconTooltip)
                 }
-                // The weight sits on this Box, not on the Text: Tooltip wraps its content in its own container, so a weight on
-                // the Text would not be a direct child of the Row and the link would follow the message instead of the edge.
-                Box(modifier = Modifier.weight(1f)) {
-                    DiffyTooltip(tooltip = { Text(text = state.tooltip) }) {
+                // The weighted row takes the space left by the icon and the links. Inside it, the tooltip takes only the
+                // width the message needs (and shrinks with an ellipsis), so "Sync now" sits right after the text.
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(SEGMENT_GAP)
+                ) {
+                    DiffyTooltip(
+                        tooltip = { Text(text = state.tooltip) },
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
                         Text(
                             text = state.message,
                             color = labelForeground(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    when (syncNowLinkMode) {
+                        SyncNowLinkMode.Link -> SyncNowLink(
+                            onClick = onSyncNow,
+                            tooltip = DiffyBundle.message(
+                                "worktree.behindDestinationBar.syncNow.tooltip",
+                                state.destinationBranch,
+                                state.sourceBranch
+                            )
+                        )
+                        SyncNowLinkMode.InProgress -> SyncInProgressText(
+                            tooltip = DiffyBundle.message(
+                                "worktree.behindDestinationBar.syncInProgress.tooltip",
+                                state.destinationBranch,
+                                state.sourceBranch
+                            )
+                        )
+                        SyncNowLinkMode.AwaitingBitbucket -> SyncInProgressText(
+                            tooltip = DiffyBundle.message(
+                                "worktree.behindDestinationBar.syncAwaitingBitbucket.tooltip",
+                                state.destinationBranch
+                            )
+                        )
+                        SyncNowLinkMode.Hidden -> Unit
                     }
                 }
                 when (rebaseLinkMode) {
@@ -128,6 +166,38 @@ private fun RebaseWithAiLink(onClick: () -> Unit) {
             )
             Link(text = DiffyBundle.message("worktree.behindDestinationBar.rebaseWithAi"), onClick = onClick)
         }
+    }
+}
+
+@Composable
+private fun SyncNowLink(onClick: () -> Unit, tooltip: String) {
+    DiffyTooltip(tooltip = { Text(text = tooltip) }) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(LINK_ICON_GAP)
+        ) {
+            Icon(
+                key = AllIconsKeys.Actions.Refresh,
+                contentDescription = null,
+                modifier = Modifier.clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand)
+            )
+            Link(text = DiffyBundle.message("worktree.behindDestinationBar.syncNow"), onClick = onClick)
+        }
+    }
+}
+
+/**
+ * Replaces the "Sync now" link while the merge and push run, and while Bitbucket counts the pushed merge again. It is
+ * not clickable and has no icon, so it cannot be mistaken for the link.
+ */
+@Composable
+private fun SyncInProgressText(tooltip: String) {
+    DiffyTooltip(tooltip = { Text(text = tooltip) }) {
+        Text(
+            text = DiffyBundle.message("worktree.behindDestinationBar.syncInProgress"),
+            color = JewelTheme.globalColors.text.info,
+            maxLines = 1
+        )
     }
 }
 

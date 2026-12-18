@@ -79,10 +79,12 @@ enum class RebaseLinkMode {
  * A known [RebaseProgress] replaces the link with a non-clickable text, even when the red "local branches are behind
  * Bitbucket" bar is visible or the Air plugin is missing: the text only informs, so the force push that the link could
  * cause is not offered. Otherwise the link is shown only when Air is available and the red bar is hidden, because a
- * force push would then discard commits the local branch lacks.
+ * force push would then discard commits the local branch lacks. While "Sync now" runs or waits for Bitbucket, the
+ * whole slot is hidden so a merge does not say "Rebase currently in progress".
  */
-internal fun rebaseLinkModeOf(isAirAvailable: Boolean, isRedBarVisible: Boolean, rebaseProgress: RebaseProgress): RebaseLinkMode {
+internal fun rebaseLinkModeOf(isAirAvailable: Boolean, isRedBarVisible: Boolean, rebaseProgress: RebaseProgress, isSyncActive: Boolean): RebaseLinkMode {
     return when {
+        isSyncActive -> RebaseLinkMode.Hidden
         rebaseProgress == RebaseProgress.Rebasing -> RebaseLinkMode.InProgress
         rebaseProgress == RebaseProgress.AwaitingPush -> RebaseLinkMode.AwaitingPush
         rebaseProgress == RebaseProgress.AwaitingBitbucket -> RebaseLinkMode.AwaitingBitbucket
