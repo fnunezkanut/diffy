@@ -102,10 +102,9 @@ internal class FakeGitViewDataSource(
     /** The next this-many [loadStatus] calls fail; later calls use [statusResult] or the scripted entries. */
     var statusFailuresRemaining = 0
     var commitAuthor: GitViewResult<GitCommitAuthor> = GitViewResult.Success(GitCommitAuthor(name = "Test User", email = "test@example.com"))
-    var headCommitMessage: GitViewResult<String> = GitViewResult.Success("previous message")
     var commitResult: GitViewResult<Int> = GitViewResult.Success(1)
     var pushResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
-    val commitCalls = mutableListOf<Pair<String, Boolean>>()
+    val commitCalls = mutableListOf<String>()
     val pushCalls = mutableListOf<Triple<String, String, Boolean>>()
     var pullResult: GitViewResult<GitPullOutcome> = GitViewResult.Success(value = GitPullOutcome(upToDate = false))
     val pullCalls = mutableListOf<Pair<String, String>>()
@@ -353,12 +352,8 @@ internal class FakeGitViewDataSource(
         return commitAuthor
     }
 
-    override suspend fun loadHeadCommitMessage(): GitViewResult<String> {
-        return headCommitMessage
-    }
-
-    override suspend fun commit(message: String, amend: Boolean): GitViewResult<Int> {
-        commitCalls += message to amend
+    override suspend fun commit(message: String): GitViewResult<Int> {
+        commitCalls += message
         return commitResult
     }
 

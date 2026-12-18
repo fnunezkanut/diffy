@@ -42,10 +42,16 @@ internal class LocalBranchStateLoader(
             LOG.info("Local branch state skipped: the remote ref of the pull request source branch does not exist")
             return null
         }
-        val localSourceRef = GitBranchRefResolver.resolve(
+        val localSourceBranch = PrWorktreeLocalSourceBranch.resolve(
+            projectBasePath = project.basePath,
             repository = repository,
-            branchName = sourceBranch,
-            preferRemote = false
+            sourceBranch = sourceBranch
+        )
+        val localSourceRef = resolveLocalSourceRef(
+            repository = repository,
+            localSourceBranch = localSourceBranch,
+            sourceBranch = sourceBranch,
+            remoteName = remoteName
         )
         val localSource = localSourceRef?.let { ref -> diffService.resolveRevision(project = project, refName = ref) }
         val descends = descendsFromLocalSource(project = project, localSource = localSource, head = head)
@@ -78,6 +84,22 @@ internal class LocalBranchStateLoader(
             unpushedPaths = unpushedPaths,
             uncommittedPaths = uncommittedPaths
         )
+    }
+
+    private fun resolveLocalSourceRef(repository: git4idea.repo.GitRepository, localSourceBranch: String, sourceBranch: String, remoteName: String): String? {
+        val candidates = PrSourceRefCandidates.forWorktree(
+            localSource = localSourceBranch,
+            sourceBranch = sourceBranch,
+            remoteName = remoteName
+        )
+        if (candidates.isEmpty()) {
+            return GitBranchRefResolver.resolve(
+                repository = repository,
+                branchName = sourceBranch,
+                preferRemote = false
+            )
+        }
+        return candidates.firstOrNull { candidate -> repository.branches.findBranchByName(candidate) != null }
     }
 
     private fun descendsFromLocalSource(project: Project, localSource: String?, head: String): Boolean {

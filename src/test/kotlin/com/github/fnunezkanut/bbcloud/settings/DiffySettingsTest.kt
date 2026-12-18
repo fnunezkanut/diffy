@@ -487,6 +487,38 @@ class DiffySettingsTest {
     }
 
     @Test
+    fun `separatePullRequestWorktreeBranch - should default to false and round-trip`() {
+        // GIVEN
+        val settings = DiffySettings()
+        val initial = settings.separatePullRequestWorktreeBranch
+
+        // WHEN
+        settings.separatePullRequestWorktreeBranch = true
+
+        // THEN
+        assertSoftly {
+            initial shouldBe false
+            settings.separatePullRequestWorktreeBranch shouldBe true
+        }
+    }
+
+    @Test
+    fun `copyWorktreeIncludeFiles - should default to true and round-trip`() {
+        // GIVEN
+        val settings = DiffySettings()
+        val initial = settings.copyWorktreeIncludeFiles
+
+        // WHEN
+        settings.copyWorktreeIncludeFiles = false
+
+        // THEN
+        assertSoftly {
+            initial shouldBe true
+            settings.copyWorktreeIncludeFiles shouldBe false
+        }
+    }
+
+    @Test
     fun `notificationsFilterOutBots - should default to false and round-trip`() {
         // GIVEN
         val settings = DiffySettings()

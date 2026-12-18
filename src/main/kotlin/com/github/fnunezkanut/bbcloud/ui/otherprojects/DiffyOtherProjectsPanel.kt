@@ -36,21 +36,26 @@ import com.github.fnunezkanut.bbcloud.git.DiffyBranchCheckoutService
 import com.github.fnunezkanut.bbcloud.git.DiffyMainBranchAutoUpdateService
 import com.github.fnunezkanut.bbcloud.git.DiffyProjectCloneService
 import com.github.fnunezkanut.bbcloud.git.DiffyWorktreeService
+import com.github.fnunezkanut.bbcloud.git.OpenProjectLocatorImpl
+import com.github.fnunezkanut.bbcloud.git.PullRequestBranchCleanup
 import com.github.fnunezkanut.bbcloud.git.WorktreeRemovalResult
 import com.github.fnunezkanut.bbcloud.project.DiffyWatchedProjectsListener
 import com.github.fnunezkanut.bbcloud.project.LocalRepositoryProjectOpener
 import com.github.fnunezkanut.bbcloud.project.ProjectPruneOutcome
+import com.github.fnunezkanut.bbcloud.project.PruneBranchAction
 import com.github.fnunezkanut.bbcloud.project.PullRequestOpenCheck
 import com.github.fnunezkanut.bbcloud.project.PullRequestOpenCheckResult
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeListing
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeResolution
 import com.github.fnunezkanut.bbcloud.project.WatchedProjectMapping
+import com.github.fnunezkanut.bbcloud.project.WatchedProjectWorktree
 import com.github.fnunezkanut.bbcloud.project.WatchedProjectWorktreeRow
 import com.github.fnunezkanut.bbcloud.project.WatchedProjectsDiscoveryResult
 import com.github.fnunezkanut.bbcloud.project.WorkspaceRepositoryCheckout
 import com.github.fnunezkanut.bbcloud.project.WorktreePruneAction
 import com.github.fnunezkanut.bbcloud.project.WorktreePruneDecision
 import com.github.fnunezkanut.bbcloud.project.WorktreePruneSummary
+import com.github.fnunezkanut.bbcloud.project.pruneBranchAction
 import com.github.fnunezkanut.bbcloud.review.DiffyKnownUsersCache
 import com.github.fnunezkanut.bbcloud.ui.components.NotConfiguredContent
 import com.github.fnunezkanut.bbcloud.ui.main.DiffyCurrentProjectCoordinator
@@ -58,6 +63,7 @@ import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.BoardMoveDecision
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.BoardMoveResult
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardEditorOpener
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.board.boardMoveDecision
+import com.github.fnunezkanut.bbcloud.ui.pullrequest.decline.IntelliJProjectCloser
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.help.DiffyWorktreesHelpEditorOpener
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestExcludeCheckboxes
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestListEntry
@@ -66,26 +72,35 @@ import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestsListingBody
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestsUiState
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestsViewModel
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.mentionPeopleByWorkspace
+import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestBranchCleaner
 import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeOpener
+import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeRemovalCheck
+import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeRemovalChecker
 import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeRemovalLauncher
 import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeRemovalRegistry
+import com.github.fnunezkanut.bbcloud.ui.worktree.RemovalConfirmation
 import com.github.fnunezkanut.bbcloud.ui.worktree.ResolvedWorktreeAutoCleanup
 import com.github.fnunezkanut.bbcloud.ui.worktree.WorktreeBranchCollisionDialog
 import com.github.fnunezkanut.bbcloud.ui.worktree.WorktreeBranchCollisionResolver
 import com.github.fnunezkanut.bbcloud.ui.worktree.WorktreeOpenOutcome
+import com.github.fnunezkanut.bbcloud.ui.worktree.bulkRemovalWarningLines
 import com.intellij.ide.BrowserUtil
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.Messages
 import com.intellij.platform.ide.progress.ModalTaskOwner
 import com.intellij.platform.ide.progress.TaskCancellation
+import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.ide.progress.withModalProgress
+import com.intellij.platform.util.progress.reportSequentialProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -99,6 +114,18 @@ import javax.swing.JComponent
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.coroutineScope as coroutineScopeBlock
 
+/** One watched project's prune decision: the work trees whose PR is closed and the count that could not be verified. */
+private data class PruneProjectPlan(val repoSlug: String, val candidates: List<PruneWorktreeCandidate>, val unverifiableCount: Int)
+
+/** One work tree selected for pruning, with the data needed by the removal phase. */
+private data class PruneWorktreeCandidate(val repoSlug: String, val sourceCheckoutRoot: Path, val organizationUrl: String, val worktree: WatchedProjectWorktree)
+
+/** A prune candidate plus the branch/dirty facts read before the confirmation. */
+private data class CheckedPruneWorktree(val candidate: PruneWorktreeCandidate, val check: PullRequestWorktreeRemovalCheck)
+
+/** What one work tree contributed to the prune summary. */
+private data class PruneWorktreeRemovalOutcome(val removed: Int = 0, val failed: Int = 0, val cleanup: PullRequestBranchCleanup? = null)
+
 /**
  * Coordinator for the Workspace scope that owns the shared data and UI for:
  *   - The Pull Requests tab: one merged, de-duplicated listing of the recent pull requests of the current project, the
@@ -108,7 +135,6 @@ import kotlinx.coroutines.coroutineScope as coroutineScopeBlock
  *
  * [onOpenCountChanged] receives the open pull request count the header pill shows, or null while the pill is hidden.
  */
-
 class DiffyOtherProjectsPanel(
     private val project: Project,
     private val configurationService: DiffyConfigurationService,
@@ -128,6 +154,13 @@ class DiffyOtherProjectsPanel(
 
     /** Prepares the per-pull-request git worktree the pull request is opened into, without mutating the shared clone. */
     private val worktreeService = DiffyWorktreeService.getInstance()
+
+    /** Deletes the separate local branch of a pruned pull request work tree when it holds no unpublished commits. */
+    private val branchCleaner = PullRequestBranchCleaner.platform(worktreeService = worktreeService)
+
+    /** Finds and closes an IDE window on a work tree before prune removes its folder. */
+    private val openProjectLocator = OpenProjectLocatorImpl()
+    private val projectCloser = IntelliJProjectCloser()
 
     /** Re-checks with Bitbucket whether a pull request is still open at click time, keyed by the row's workspace and slug. */
     private val openPullRequestService = DiffyOpenPullRequestService(
@@ -632,6 +665,21 @@ class DiffyOtherProjectsPanel(
                     BrowserUtil.browse(summary.webUrl)
                 }
             }
+            is WorktreeOpenOutcome.OpenInOtherWorktree -> {
+                LOG.info(
+                    "Pull request #${summary.id} branch '${preparation.branchName}' is already checked out in " +
+                        "${preparation.existingWorktreePath}"
+                )
+                worktreeOpener.notifyBranchInOtherWorktree(
+                    prNumber = summary.id,
+                    summary = summary,
+                    workspace = pullRequest.workspace,
+                    repoSlug = pullRequest.repoSlug,
+                    organizationUrl = configurationService.organizationUrlOrNull(),
+                    branchName = preparation.branchName,
+                    existingWorktreePath = preparation.existingWorktreePath
+                )
+            }
         }
     }
 
@@ -1063,15 +1111,49 @@ class DiffyOtherProjectsPanel(
         coroutineScope.launch {
             try {
                 val hasLogin = configurationService.hasStoredOAuthTokens()
-                val outcomes = mutableListOf<ProjectPruneOutcome>()
+                val plans = mutableListOf<PruneProjectPlan>()
                 for (mapping in mappings) {
-                    outcomes += pruneWorktreesOfProject(
+                    plans += planPruneWorktreesOfProject(
                         mapping = mapping,
                         organizationUrl = organizationUrl,
                         workTreeDirectory = workTreeDirectory,
                         hasLogin = hasLogin
                     )
                 }
+                val checker = PullRequestWorktreeRemovalChecker.platform()
+                val checkedWorktrees = withContext(Dispatchers.IO) {
+                    plans.flatMap { plan ->
+                        plan.candidates.map { candidate ->
+                            val check = checker.check(
+                                sourceCheckoutRoot = candidate.sourceCheckoutRoot,
+                                worktreePath = candidate.worktree.worktreePath,
+                                prNumber = candidate.worktree.prNumber,
+                                closesHostingWindow = false
+                            )
+                            CheckedPruneWorktree(candidate = candidate, check = check)
+                        }
+                    }
+                }
+                val hasUnpublished = checkedWorktrees.any { checked ->
+                    checked.check.aliasBranch != null && checked.check.unpublishedCommitCount > 0
+                }
+                val deleteUnpublished = if (hasUnpublished) {
+                    withContext(Dispatchers.EDT) {
+                        askPruneUnpublishedBranches(checks = checkedWorktrees.map { checked -> checked.check })
+                    }
+                } else {
+                    true
+                }
+                LOG.info(
+                    "PR worktree prune branch decision: unpublished=${if (hasUnpublished) deleteUnpublished else "none"}"
+                )
+                val (outcomes, cleanups) = removePruneWorktrees(
+                    plans = plans,
+                    targets = checkedWorktrees,
+                    deleteUnpublished = deleteUnpublished,
+                    workTreeDirectory = workTreeDirectory
+                )
+                branchCleaner.notifyKept(cleanups = cleanups)
                 val summary = WorktreePruneSummary.from(outcomes = outcomes)
                 ApplicationManager.getApplication().invokeLater {
                     showPruneSummary(summary = summary)
@@ -1098,20 +1180,20 @@ class DiffyOtherProjectsPanel(
     }
 
     /**
-     * Removes the stale PR worktree folders of one watched project and runs `git worktree prune` through
-     * [DiffyWorktreeService.removeWorktree]. A failure of this project is logged and recorded as unverifiable, so the
-     * remaining projects of the batch still run.
+     * Decides which stale PR work trees of one watched project to prune: a pull request that is not open is a
+     * candidate, a failed state check is unverifiable, and a work tree being opened right now is never a candidate.
+     * Removal happens later, after all projects have been checked and the branch question was asked once.
      */
-    private suspend fun pruneWorktreesOfProject(
+    private suspend fun planPruneWorktreesOfProject(
         mapping: WatchedProjectMapping,
         organizationUrl: String,
         workTreeDirectory: Path,
         hasLogin: Boolean
-    ): ProjectPruneOutcome {
+    ): PruneProjectPlan {
         val repoSlug = mapping.remoteRepoSlug
         if (mapping.localFolderPath.isBlank()) {
             LOG.info("Skipping PR worktree prune for $repoSlug: no local checkout path")
-            return ProjectPruneOutcome(repoSlug = repoSlug)
+            return PruneProjectPlan(repoSlug = repoSlug, candidates = emptyList(), unverifiableCount = 0)
         }
         try {
             val sourceCheckoutPath = Path.of(mapping.localFolderPath)
@@ -1123,14 +1205,18 @@ class DiffyOtherProjectsPanel(
             }
             LOG.debug("Found ${worktrees.size} PR worktree(s) to inspect for $repoSlug")
             if (worktrees.isEmpty()) {
-                return ProjectPruneOutcome(repoSlug = repoSlug)
+                return PruneProjectPlan(repoSlug = repoSlug, candidates = emptyList(), unverifiableCount = 0)
             }
 
             // A missing login also makes the PR service return null. Check login presence first so that missing
             // credentials are treated as unverifiable rather than as Bitbucket NotFound responses to prune.
             if (!hasLogin) {
                 LOG.info("Cannot verify PR worktrees for $repoSlug: no stored OAuth login")
-                return ProjectPruneOutcome(repoSlug = repoSlug, unverifiableCount = worktrees.size)
+                return PruneProjectPlan(
+                    repoSlug = repoSlug,
+                    candidates = emptyList(),
+                    unverifiableCount = worktrees.size
+                )
             }
 
             val checkedWorktrees = withContext(Dispatchers.IO) {
@@ -1154,40 +1240,180 @@ class DiffyOtherProjectsPanel(
             val skippedCount = checkedWorktrees.count { (_, result) ->
                 WorktreePruneDecision.actionFor(result) == WorktreePruneAction.Skip
             }
-            var removedCount = 0
-            var failedCount = 0
-            worktreesToRemove.forEach { (worktree, _) ->
-                when (
-                    val result = worktreeService.removeWorktree(
-                        sourceCheckoutRoot = sourceCheckoutPath,
-                        worktreePath = worktree.worktreePath,
-                        workTreeDirectory = workTreeDirectory
-                    )
-                ) {
-                    WorktreeRemovalResult.Success -> {
-                        removedCount++
-                    }
-                    is WorktreeRemovalResult.Failed -> {
-                        failedCount++
-                        LOG.warn(
-                            "Could not remove PR worktree #${worktree.prNumber} for $repoSlug: ${result.output}",
-                            result.cause
-                        )
-                    }
-                }
+            val candidates = worktreesToRemove.map { (worktree, _) ->
+                PruneWorktreeCandidate(
+                    repoSlug = repoSlug,
+                    sourceCheckoutRoot = sourceCheckoutPath,
+                    organizationUrl = organizationUrl,
+                    worktree = worktree
+                )
             }
-            return ProjectPruneOutcome(
+            return PruneProjectPlan(
                 repoSlug = repoSlug,
-                removedCount = removedCount,
-                failedRemovalCount = failedCount,
+                candidates = candidates,
                 unverifiableCount = skippedCount
             )
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: Exception) {
             LOG.warn("PR worktree pruning failed for $repoSlug", exception)
-            return ProjectPruneOutcome(repoSlug = repoSlug, unverifiableCount = 1)
+            return PruneProjectPlan(repoSlug = repoSlug, candidates = emptyList(), unverifiableCount = 1)
         }
+    }
+
+    /**
+     * Removes the checked work trees under one non-cancellable background progress. Each work tree is closed, removed
+     * through the shared safe removal, and then has its branch action applied. The branch is deleted with `-D` only
+     * when the dialog allowed it; with "Keep Those Branches" it goes through the conservative cleaner instead.
+     */
+    private suspend fun removePruneWorktrees(
+        plans: List<PruneProjectPlan>,
+        targets: List<CheckedPruneWorktree>,
+        deleteUnpublished: Boolean,
+        workTreeDirectory: Path
+    ): Pair<List<ProjectPruneOutcome>, List<PullRequestBranchCleanup>> {
+        val removedByRepo = plans.associate { plan -> plan.repoSlug to 0 }.toMutableMap()
+        val failedByRepo = plans.associate { plan -> plan.repoSlug to 0 }.toMutableMap()
+        val cleanups = mutableListOf<PullRequestBranchCleanup>()
+        if (targets.isNotEmpty()) {
+            withBackgroundProgress(
+                project = project,
+                title = DiffyBundle.message("workspace.watchedProjects.prune.title"),
+                cancellation = TaskCancellation.nonCancellable()
+            ) {
+                reportSequentialProgress(size = targets.size) { reporter ->
+                    targets.forEach { target ->
+                        val label = target.candidate.worktree.worktreePath.fileName?.toString()
+                            ?: target.candidate.worktree.worktreePath.toString()
+                        reporter.itemStep("${DiffyBundle.message("workspace.watchedProjects.prune.title")}: $label") {
+                            val outcome = removePruneWorktree(
+                                target = target,
+                                deleteUnpublished = deleteUnpublished,
+                                workTreeDirectory = workTreeDirectory
+                            )
+                            if (outcome.removed > 0) {
+                                val repoSlug = target.candidate.repoSlug
+                                removedByRepo[repoSlug] = removedByRepo.getValue(repoSlug) + outcome.removed
+                            }
+                            if (outcome.failed > 0) {
+                                val repoSlug = target.candidate.repoSlug
+                                failedByRepo[repoSlug] = failedByRepo.getValue(repoSlug) + outcome.failed
+                            }
+                            outcome.cleanup?.let { cleanup -> cleanups += cleanup }
+                        }
+                    }
+                }
+            }
+        }
+        val outcomes = plans.map { plan ->
+            ProjectPruneOutcome(
+                repoSlug = plan.repoSlug,
+                removedCount = removedByRepo.getValue(plan.repoSlug),
+                failedRemovalCount = failedByRepo.getValue(plan.repoSlug),
+                unverifiableCount = plan.unverifiableCount
+            )
+        }
+        return outcomes to cleanups
+    }
+
+    private suspend fun removePruneWorktree(target: CheckedPruneWorktree, deleteUnpublished: Boolean, workTreeDirectory: Path): PruneWorktreeRemovalOutcome {
+        val candidate = target.candidate
+        val worktree = candidate.worktree
+        val path = worktree.worktreePath
+        if (path in worktreeOpener.worktreesBeingOpened()) {
+            LOG.info("Skipping PR worktree prune for #${worktree.prNumber}: it is being opened")
+            return PruneWorktreeRemovalOutcome()
+        }
+        if (!PullRequestWorktreeRemovalRegistry.tryMarkRemoving(path = path)) {
+            LOG.info("Skipping PR worktree prune for #${worktree.prNumber}: it is already being removed")
+            return PruneWorktreeRemovalOutcome()
+        }
+        try {
+            val openProject = openProjectLocator.findOpenProjectForPath(path = path)
+            if (openProject != null && !projectCloser.close(project = openProject)) {
+                LOG.warn("Could not close the IDE window of PR #${worktree.prNumber}; its work tree was not pruned")
+                return PruneWorktreeRemovalOutcome(failed = 1)
+            }
+            when (
+                val result = worktreeService.removeLinkedWorktreeForCleanup(
+                    sourceCheckoutRoot = candidate.sourceCheckoutRoot,
+                    worktreePath = path,
+                    workTreeDirectory = workTreeDirectory
+                )
+            ) {
+                WorktreeRemovalResult.Success -> {}
+                is WorktreeRemovalResult.Failed -> {
+                    LOG.warn(
+                        "Could not remove PR worktree #${worktree.prNumber} for ${candidate.repoSlug}: ${result.output}",
+                        result.cause
+                    )
+                    return PruneWorktreeRemovalOutcome(failed = 1)
+                }
+            }
+
+            var cleanup: PullRequestBranchCleanup? = null
+            when (pruneBranchAction(check = target.check, deleteUnpublished = deleteUnpublished)) {
+                PruneBranchAction.DELETE_WITH_FORCE -> {
+                    val branch = target.check.aliasBranch
+                    if (branch != null) {
+                        when (
+                            val deleted = worktreeService.deletePullRequestBranch(
+                                sourceCheckoutRoot = candidate.sourceCheckoutRoot,
+                                prNumber = worktree.prNumber,
+                                branchName = branch
+                            )
+                        ) {
+                            PullRequestBranchCleanup.AlreadyGone,
+                            is PullRequestBranchCleanup.Deleted -> {
+                                LOG.debug("Deleted branch '$branch' after pruning PR #${worktree.prNumber}")
+                            }
+                            else -> {
+                                LOG.warn("Could not delete branch '$branch' after pruning PR #${worktree.prNumber}: $deleted")
+                            }
+                        }
+                    }
+                }
+                PruneBranchAction.CONSERVATIVE_CLEANUP -> {
+                    val branch = target.check.aliasBranch
+                    if (branch != null) {
+                        cleanup = branchCleaner.cleanup(
+                            sourceCheckoutRoot = candidate.sourceCheckoutRoot,
+                            prNumber = worktree.prNumber,
+                            branchName = branch,
+                            organizationUrl = candidate.organizationUrl
+                        )
+                    }
+                }
+                PruneBranchAction.NONE -> {}
+            }
+            return PruneWorktreeRemovalOutcome(removed = 1, cleanup = cleanup)
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            LOG.warn("Could not prune the work tree of PR #${worktree.prNumber}", exception)
+            return PruneWorktreeRemovalOutcome(failed = 1)
+        } finally {
+            PullRequestWorktreeRemovalRegistry.unmarkRemoving(path = path)
+        }
+    }
+
+    /** The one branch question of a prune batch. False means "Keep Those Branches" and uses the conservative cleaner. */
+    private fun askPruneUnpublishedBranches(checks: List<PullRequestWorktreeRemovalCheck>): Boolean {
+        val unpublishedChecks = checks
+            .filter { check -> check.aliasBranch != null && check.unpublishedCommitCount > 0 }
+            .map { check -> check.copy(hasUncommittedChanges = false) }
+        val lines = bulkRemovalWarningLines(checks = unpublishedChecks)
+        return MessageDialogBuilder.yesNo(
+            title = DiffyBundle.message("worktree.removePullRequest.prune.confirm.title"),
+            message = DiffyBundle.message(
+                "worktree.removePullRequest.prune.confirm.message",
+                lines.joinToString(separator = "\n")
+            )
+        )
+            .yesText(DiffyBundle.message("worktree.removePullRequest.prune.confirm.delete"))
+            .noText(DiffyBundle.message("worktree.removePullRequest.prune.confirm.keep"))
+            .asWarning()
+            .ask(project)
     }
 
     /** Shows the aggregated outcome of pruning all watched projects as at most two notifications. */
@@ -1232,8 +1458,8 @@ class DiffyOtherProjectsPanel(
     }
 
     /**
-     * The "Remove work tree" action of a failed open balloon. The user already chose the action, so no confirmation is
-     * shown. The removal still closes an IDE window open on the work tree first.
+     * The "Remove work tree" action of a failed open balloon. The user already chose the action, so the shared dialog
+     * appears only when the removal would lose uncommitted work or local-only commits.
      */
     private fun removeWatchedWorktree(mapping: WatchedProjectMapping, worktree: WatchedProjectWorktreeRow, prNumber: Long) {
         LOG.debug("Removing the work tree of PR #$prNumber from the failed open balloon")
@@ -1241,7 +1467,7 @@ class DiffyOtherProjectsPanel(
             sourceCheckoutRoot = Path.of(mapping.localFolderPath),
             worktreePath = worktree.worktreePath,
             prNumber = prNumber,
-            askForConfirmation = false,
+            confirmation = RemovalConfirmation.ONLY_WHEN_LOSING_WORK,
             onFinished = watchedProjectsViewModel::reloadWorktrees
         )
     }
@@ -1255,7 +1481,7 @@ class DiffyOtherProjectsPanel(
             sourceCheckoutRoot = Path.of(mapping.localFolderPath),
             worktreePath = worktree.worktreePath,
             prNumber = worktree.prNumber,
-            askForConfirmation = true,
+            confirmation = RemovalConfirmation.ALWAYS,
             onFinished = watchedProjectsViewModel::reloadWorktrees
         )
     }

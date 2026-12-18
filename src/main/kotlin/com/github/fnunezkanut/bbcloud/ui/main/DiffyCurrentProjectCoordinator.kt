@@ -366,6 +366,21 @@ class DiffyCurrentProjectCoordinator(
                     BrowserUtil.browse(summary.webUrl)
                 }
             }
+            is WorktreeOpenOutcome.OpenInOtherWorktree -> {
+                LOG.info(
+                    "Pull request #${summary.id} branch '${preparation.branchName}' is already checked out in " +
+                        "${preparation.existingWorktreePath}"
+                )
+                worktreeOpener.notifyBranchInOtherWorktree(
+                    prNumber = summary.id,
+                    summary = summary,
+                    workspace = repository.workspace,
+                    repoSlug = repository.repoSlug,
+                    organizationUrl = configurationService.organizationUrlOrNull(),
+                    branchName = preparation.branchName,
+                    existingWorktreePath = preparation.existingWorktreePath
+                )
+            }
         }
     }
 

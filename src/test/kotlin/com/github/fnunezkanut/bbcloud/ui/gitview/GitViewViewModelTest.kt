@@ -1184,7 +1184,7 @@ class GitViewViewModelTest {
 
             // THEN
             assertSoftly {
-                dataSource.commitCalls shouldContainExactly listOf("hello" to false)
+                dataSource.commitCalls shouldContainExactly listOf("hello")
                 dataSource.pushCalls.shouldBeEmpty()
                 model.state.value.commitMessage shouldBe ""
                 model.state.value.infoMessage shouldBe "committed 1"
@@ -1295,76 +1295,6 @@ class GitViewViewModelTest {
 
             // THEN
             dataSource.commitCalls.shouldBeEmpty()
-        }
-
-        @Test
-        fun `setAmendLastCommit - should prefill the HEAD message and restore the empty draft when it was not edited`() {
-            // GIVEN
-            val model = viewModel(dataSource = stagedSource())
-            model.refresh()
-
-            // WHEN
-            model.setAmendLastCommit(enabled = true)
-            val prefilled = model.state.value.commitMessage
-            model.setAmendLastCommit(enabled = false)
-
-            // THEN
-            assertSoftly {
-                prefilled shouldBe "previous message"
-                model.state.value.commitMessage shouldBe ""
-                model.state.value.amendLastCommit shouldBe false
-            }
-        }
-
-        @Test
-        fun `setAmendLastCommit - should keep the edited text when amend is unchecked`() {
-            // GIVEN
-            val model = viewModel(dataSource = stagedSource())
-            model.refresh()
-            model.setAmendLastCommit(enabled = true)
-            model.setCommitMessage(message = "edited")
-
-            // WHEN
-            model.setAmendLastCommit(enabled = false)
-
-            // THEN
-            model.state.value.commitMessage shouldBe "edited"
-        }
-
-        @Test
-        fun `setAmendLastCommit - should keep a non-empty draft`() {
-            // GIVEN
-            val model = viewModel(dataSource = stagedSource())
-            model.refresh()
-            model.setCommitMessage(message = "draft")
-
-            // WHEN
-            model.setAmendLastCommit(enabled = true)
-
-            // THEN
-            model.state.value.commitMessage shouldBe "draft"
-        }
-
-        @Test
-        fun `commit - should not push while amending a commit that is already pushed and keep the push choice`() {
-            // GIVEN
-            val dataSource = stagedSource(branch = testBranchInfo(upstream = "origin/main", ahead = 0))
-            val model = viewModel(dataSource = dataSource)
-            model.refresh()
-            model.setPushAfterCommit(enabled = true)
-            model.setAmendLastCommit(enabled = true)
-            model.setAmendLastCommit(enabled = false)
-            model.setAmendLastCommit(enabled = true)
-
-            // WHEN
-            model.commit()
-
-            // THEN
-            assertSoftly {
-                dataSource.commitCalls shouldContainExactly listOf("previous message" to true)
-                dataSource.pushCalls.shouldBeEmpty()
-                model.state.value.pushAfterCommit shouldBe true
-            }
         }
     }
 

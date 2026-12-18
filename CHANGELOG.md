@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## *1.24.0* - 2026-12-18
+* Added: new PR and branch work trees copy local files matched by the source clone's `.worktreeinclude`, such as run configurations and `.env` files. Enabled by default; existing work trees are untouched, committed files are never overwritten, and patterns come from the clone
+* Added: the Git tool window's Worktrees tab shows Bitbucket PR titles and an "Open Review" action for Diffy work trees, using the local PR cache and the experimental `Git4Idea.gitBranchReviewPresenter` API
+* Added: a Settings option to check PR work trees out on a `diffy/pr<number>__<branch>` local branch instead of your same-named branch. IDE push and pull work as usual; terminal pushes need `git push origin HEAD:<branch>`, and remote `diffy/...` branches are blocked. Removing a PR work tree cleans up its local branch when safe or after confirmation. If the PR branch is checked out elsewhere, Diffy offers to open that work tree
+* Added: "Remove PR Work Tree" in Visual Git's context menu for PR work trees and `diffy/pr` branches, with confirmation, background removal of the work tree, folder and local branch, and a folder icon for Open Directory
+* Changed: removing PR work trees from Watched Projects, Recent Projects, Remove all PR Work Trees and Prune Work Trees uses the same confirmed background cleanup, deleting local `diffy/pr` branches and warning about local-only commits
+* Changed: Visual Git's commit panel no longer has "Amend last commit"
+
 ## *1.23.0* - 2026-12-17
 * Added: PR Kanban board, a `kanban.pr` tab opened from the PR Kanban button in the main toolbar or the Pull Requests tab. It shows the same pull requests in four columns: Draft, Pending Review (with an Approved badge), Requires Changes and Resolved (merged or declined in the last 7 days). Drag a draft to Pending Review to mark it ready, or a card from Pending Review or Requires Changes to Draft to convert it to a draft. The board has its own persisted filters, and narrow editors hide Resolved, then Draft
 * Changed: the Commit and Push links of the orange unpushed changes bar open Visual Git's commit view and push dialog instead of the IDE ones

@@ -62,23 +62,32 @@ class GitViewScreenActions(
     val onStashDeleteRequested: (GitStashEntry) -> Unit,
     val onStashRequested: () -> Unit,
     val onOpenWorktreeDirectory: (Path) -> Unit,
+    val onRemovePullRequestWorktreeRequested: (LocalWorktreeNode) -> Unit,
+    val onCleanupWorktrees: () -> Unit,
     val repositoryChoices: () -> GitViewRepositoryChoices
 )
 
 /*
  * The `visual.git` tab is made of several Compose panels that all read the same [GitViewViewModel]:
- * [GitViewHeader] (toolbar, branch header, messages), [GitViewSidebarPane] (repository selector for multiple repositories,
+ * [GitViewHeader] (renamed local branch banner, toolbar, branch header, messages), [GitViewSidebarPane] (repository selector for multiple repositories,
  * sidebar filter and area 1, hosted by the `Diffy - Visual Git` tool window), [GitViewHistoryPane] (area 2), [GitViewFilesPane] (area 3),
  * [GitViewCommitPane] (area 4), [GitViewCommitFilesPane] and [GitViewCommitDetailPane]
  * (shown instead of areas 3 and 4 while a commit is selected). [GitViewRepositoryPane] arranges the tab panels with
  * Swing splitters and hides the bottom area when it has no content; the sidebar is never part of the tab.
  */
 
-/** The top of the `visual.git` tab: toolbar with history options, branch header and message banner, full width. */
+/**
+ * The top of the `visual.git` tab, full width: the renamed local branch banner when the current branch tracks a
+ * differently named remote branch, the toolbar with history options, the branch header and the message banner.
+ */
 @Composable
 fun GitViewHeader(viewModel: GitViewViewModel, actions: GitViewScreenActions) {
     val state = viewModel.state.value
     Column(modifier = Modifier.fillMaxWidth().background(color = panelBackground())) {
+        currentBranchNameMapping(state = state)?.let { mapping ->
+            LocalBranchNameMappingBanner(mapping = mapping)
+            Divider(orientation = Orientation.Horizontal)
+        }
         AdaptiveHeaderControls(
             modifier = Modifier.fillMaxWidth(),
             toolbar = {
@@ -213,6 +222,8 @@ fun GitViewSidebarPane(viewModel: GitViewViewModel, actions: GitViewScreenAction
                 onStashClick = actions.onStashClicked,
                 onStashDelete = actions.onStashDeleteRequested,
                 onOpenWorktreeDirectory = actions.onOpenWorktreeDirectory,
+                onRemovePullRequestWorktree = actions.onRemovePullRequestWorktreeRequested,
+                onCleanupWorktrees = actions.onCleanupWorktrees,
                 userHome = userHome
             )
         }

@@ -1,6 +1,7 @@
 package com.github.fnunezkanut.bbcloud.project
 
 import com.github.fnunezkanut.bbcloud.git.OpenProjectLocator
+import com.github.fnunezkanut.bbcloud.git.PullRequestBranchCleanup
 import com.github.fnunezkanut.bbcloud.git.WorktreeRemovalResult
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.decline.ProjectCloser
 import com.intellij.notification.NotificationType
@@ -39,7 +40,9 @@ class AllPullRequestWorktreesRemoverTest {
         isGit: Boolean = true,
         beingOpened: Boolean = false,
         removeResult: (Path) -> WorktreeRemovalResult = { WorktreeRemovalResult.Success },
-        orphanResult: WorktreeRemovalResult = WorktreeRemovalResult.Success
+        orphanResult: WorktreeRemovalResult = WorktreeRemovalResult.Success,
+        currentBranch: (Path) -> String? = { null },
+        deleteBranchResult: (String) -> PullRequestBranchCleanup = { PullRequestBranchCleanup.NotAlias }
     ): AllPullRequestWorktreesRemover {
         return AllPullRequestWorktreesRemover(
             openProjectLocator = OpenProjectLocator { path -> openProject(path) },
@@ -50,6 +53,14 @@ class AllPullRequestWorktreesRemoverTest {
             removeWorktree = { _, path, _ ->
                 recorder.calls += "remove ${path.fileName}"
                 removeResult(path)
+            },
+            currentBranch = { _, path ->
+                recorder.calls += "branch ${path.fileName}"
+                currentBranch(path)
+            },
+            deleteBranch = { _, _, branchName ->
+                recorder.calls += "delete $branchName"
+                deleteBranchResult(branchName)
             },
             deleteOrphan = { path, _ ->
                 recorder.calls += "orphan ${path.fileName}"
@@ -103,7 +114,12 @@ class AllPullRequestWorktreesRemoverTest {
         // THEN
         assertSoftly {
             summary shouldBe AllWorktreesRemovalSummary(removed = 2)
-            recorder.calls shouldBe listOf("remove a--pr-1", "remove b--pr-2")
+            recorder.calls shouldBe listOf(
+                "branch a--pr-1",
+                "remove a--pr-1",
+                "branch b--pr-2",
+                "remove b--pr-2"
+            )
         }
     }
 
@@ -122,8 +138,8 @@ class AllPullRequestWorktreesRemoverTest {
 
         // THEN
         assertSoftly {
-            withWindow.calls shouldBe listOf("close", "remove a--pr-1")
-            withoutWindow.calls shouldBe listOf("remove a--pr-1")
+            withWindow.calls shouldBe listOf("close", "branch a--pr-1", "remove a--pr-1")
+            withoutWindow.calls shouldBe listOf("branch a--pr-1", "remove a--pr-1")
         }
     }
 
@@ -281,6 +297,91 @@ class AllPullRequestWorktreesRemoverTest {
             cancelled.partial shouldBe AllWorktreesRemovalSummary(removed = 1)
             cancelled.nextIndex shouldBe 1
         }
+    }
+
+    @Test
+    fun `removeOne - should delete the PR alias after a successful git removal`() {
+        // GIVEN
+        val recorder = Recorder()
+        val alias = "diffy/pr1__feature-test1"
+        val remover = remover(
+            recorder = recorder,
+            currentBranch = { alias },
+            deleteBranchResult = { PullRequestBranchCleanup.Deleted(branchName = it) }
+        )
+
+        // WHEN
+        val summary = runBlocking { remover.removeOne(folder("a", 1), root) }
+
+        // THEN
+        assertSoftly {
+            summary shouldBe AllWorktreesRemovalSummary(removed = 1, branchesDeleted = 1)
+            recorder.calls shouldBe listOf("branch a--pr-1", "remove a--pr-1", "delete $alias")
+        }
+    }
+
+    @Test
+    fun `removeOne - should keep a non-alias branch`() {
+        // GIVEN
+        val recorder = Recorder()
+        val remover = remover(recorder = recorder, currentBranch = { "feature/test1" })
+
+        // WHEN
+        val summary = runBlocking { remover.removeOne(folder("a", 1), root) }
+
+        // THEN
+        assertSoftly {
+            summary shouldBe AllWorktreesRemovalSummary(removed = 1)
+            recorder.calls shouldBe listOf("branch a--pr-1", "remove a--pr-1")
+        }
+    }
+
+    @Test
+    fun `removeOne - should never delete branches for an orphan folder without git`() {
+        // GIVEN
+        val recorder = Recorder()
+        val remover = remover(
+            recorder = recorder,
+            sourceRoot = null,
+            currentBranch = { "diffy/pr1__feature-test1" }
+        )
+
+        // WHEN
+        val summary = runBlocking { remover.removeOne(folder("a", 1), root) }
+
+        // THEN
+        assertSoftly {
+            summary shouldBe AllWorktreesRemovalSummary(removed = 1, removedWithoutGit = 1)
+            recorder.calls shouldBe listOf("orphan a--pr-1")
+        }
+    }
+
+    @Test
+    fun `removeOne - should count a branch failure but keep the item removed`() {
+        // GIVEN
+        val remover = remover(
+            currentBranch = { "diffy/pr1__feature-test1" },
+            deleteBranchResult = { PullRequestBranchCleanup.Failed(branchName = it, output = "locked") }
+        )
+
+        // WHEN
+        val summary = runBlocking { remover.removeOne(folder("a", 1), root) }
+
+        // THEN
+        summary shouldBe AllWorktreesRemovalSummary(removed = 1, branchesNotDeleted = 1)
+    }
+
+    @Test
+    fun `summary plus - should add the branch counters`() {
+        // GIVEN
+        val first = AllWorktreesRemovalSummary(removed = 1, branchesDeleted = 1)
+        val second = AllWorktreesRemovalSummary(removed = 1, branchesNotDeleted = 1)
+
+        // WHEN
+        val total = first + second
+
+        // THEN
+        total shouldBe AllWorktreesRemovalSummary(removed = 2, branchesDeleted = 1, branchesNotDeleted = 1)
     }
 
     @Test

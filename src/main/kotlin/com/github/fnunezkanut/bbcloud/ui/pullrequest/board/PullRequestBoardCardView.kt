@@ -16,7 +16,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,14 +29,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
@@ -69,7 +65,6 @@ import org.jetbrains.jewel.ui.component.Badge
 import org.jetbrains.jewel.ui.component.CircularProgressIndicator
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
-import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
@@ -77,7 +72,7 @@ private val CARD_SHAPE = RoundedCornerShape(8.dp)
 private val CARD_TOP_LINE_FONT_SIZE = 12.sp
 private val FOOTER_FONT_SIZE = 12.sp
 
-/** One board card. Hovering or focusing reveals actions; [isGhost] renders the drag preview without interactions. */
+/** One board card. Hovering highlights it; [isGhost] renders the drag preview without interactions. */
 @Composable
 internal fun PullRequestBoardCardView(
     card: PullRequestBoardCard,
@@ -89,7 +84,6 @@ internal fun PullRequestBoardCardView(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
-    var focused by remember { mutableStateOf(false) }
     val row = card.row
     val backgroundColor = if (hovered && !isGhost) {
         mixColors(first = panelBackground(), second = Color.White, ratio = HOVER_LIGHTEN_RATIO)
@@ -106,7 +100,6 @@ internal fun PullRequestBoardCardView(
     } else {
         Modifier
             .hoverable(interactionSource = interactionSource)
-            .onFocusChanged { focusState -> focused = focusState.isFocused }
             .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
@@ -176,14 +169,6 @@ internal fun PullRequestBoardCardView(
                     source = source,
                     avatarRevision = viewModel.state.value.avatarRevision
                 )
-                if (!isGhost && (hovered || focused) && !card.isMovePending &&
-                    card.column != PullRequestBoardColumn.Resolved
-                ) {
-                    CardHoverActions(
-                        card = card,
-                        viewModel = viewModel
-                    )
-                }
             }
         }
     }
@@ -437,51 +422,6 @@ private fun CommentCount(row: com.github.fnunezkanut.bbcloud.ui.otherprojects.Wo
                 modifier = Modifier.size(14.dp)
             )
             Text(text = row.commentCount.toString(), fontSize = FOOTER_FONT_SIZE)
-        }
-    }
-}
-
-@Composable
-private fun CardHoverActions(card: PullRequestBoardCard, viewModel: PullRequestBoardViewModel) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(color = JewelTheme.globalColors.borders.normal)
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            when (card.column) {
-                PullRequestBoardColumn.Draft -> {
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.onMoveRequested(
-                                card = card,
-                                target = PullRequestBoardColumn.PendingReview
-                            )
-                        }
-                    ) {
-                        Text(text = DiffyBundle.message("main.branch.action.markReady"))
-                    }
-                }
-                PullRequestBoardColumn.PendingReview,
-                PullRequestBoardColumn.RequiresChanges -> {
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.onMoveRequested(
-                                card = card,
-                                target = PullRequestBoardColumn.Draft
-                            )
-                        }
-                    ) {
-                        Text(text = DiffyBundle.message("main.branch.action.markDraft"))
-                    }
-                }
-                PullRequestBoardColumn.Resolved -> {}
-            }
         }
     }
 }

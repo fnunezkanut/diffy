@@ -6,31 +6,38 @@
         <p>Seamless Bitbucket Cloud PR reviews inside your JetBrains IDE.</p>
         <p>Helps you review Bitbucket Cloud pull requests without leaving your JetBrains IDE (and its excellent tooling) with help of <a href="https://github.com/fnunezkanut/diffy/blob/main/docs/worktrees.md">Work Trees</a>, inline comments and much more.</p>
         <ul>
-            <li>🔐 <b>Secure sign-in</b>: connects to Bitbucket Cloud with OAuth, and the IDE stores your tokens.</li>
-            <li>🪟 <b>Diffy - Bitbucket PR Review tool window</b>: triage pull requests from the bottom tool window strip instead of the browser.</li>
-            <li>🌳 <b>PR Work Trees</b>: each PR opens in its own project window backed by a separate git <a href="https://github.com/fnunezkanut/diffy/blob/main/docs/worktrees.md">work tree</a>, so a review never touches your main checkout or other PRs.</li>
-            <li>📋 <b>Pull Requests tab</b>: one list of PRs from the current repository, your own PRs across the workspace, and your watched projects, open PRs first. Filter by author, assignee, or project, or start a new PR.</li>
-            <li>👀 <b>Watched Projects tab</b>: choose which repositories feed the Pull Requests tab. Search by slug, folder, PR number, or branch, and use the master checkbox to toggle every matching row. The Checkout Project button clones, over SSH, a workspace repository that is not in the Projects Directory yet and watches it.</li>
-            <li>🕘 <b>Recent Projects tab</b>: your IDE recent projects and PR Work Tree projects in one list.</li>
-            <li>🔖 <b>PR editor tab</b>: each PR opens as a <b><code>&lt;prNum&gt;.pr</code></b> tab with a blue header stripe that shows line-change stats and has buttons to refresh, show file changes, merge, approve, toggle draft, or decline. Open it at any time from the <b>PR Overview</b> button on the left of the top-right toolbar of a work tree window.</li>
-            <li>🕐 <b>Activity timeline</b>: commits, approvals, tasks, builds, and file and inline comment threads in time order. Add PR-level comments or reply in any thread.</li>
-            <li>🤖 <b>Send this comment to Air</b>: a button on every comment box that copies the file location and the comment into the JetBrains Air chat input, ready to send. Requires the JetBrains Air plugin.</li>
-            <li>✨ <b>Explain this PR with AI</b>: a button next to Edit Description on open PRs that starts a new Air chat with a prompt asking the agent to explain the PR with Mermaid diagrams. Press Enter to run it. Requires the JetBrains Air plugin.</li>
-            <li>📁 <b>PR Changes tool window</b>: lists every file in the diff. Open it with the stripe's <b>Show pull request file changes</b> button, then pick a file to view it in the editor or in a diff view.</li>
-            <li>✏️ <b>Modified File View and Diff View</b>: see existing comments, add line comments from the gutter or context menu, check added and removed line counts, and mark files as reviewed.</li>
-            <li>📝 <b>Rendered Markdown diff</b>: changed Markdown files render side by side, so you review documentation the way readers will see it. The <b>Wrap Lines</b> button in the review bar removes horizontal scrolling and remembers your choice.</li>
-            <li>⑂ <b>Visual Git</b>: open a <b><code>visual.git</code></b> tab from the Git menu or the <b>Diffy - Visual Git</b> tool window for any project with a git repository. The tool window and view has; visual graph, worktrees, local branches, remotes, tags and stashes; perform any git operation visually from your IDE.</li>
-            <li>🗂 <b>PR Kanban</b>: open a <b><code>kanban.pr</code></b> tab from the <b>PR Kanban</b> button in the main toolbar or in the Pull Requests tab. The same pull requests in four columns: Draft, Pending Review (an Approved badge when you approved), Requires Changes and Resolved (merged or declined in the last 7 days). Drag a draft to Pending Review to mark it ready for review, or drag a card from Pending Review or Requires Changes to Draft to convert it to a draft. The board has its own filters.</li>
-            <li>🆚 <b>Diff this file against main</b>: on a feature branch, right-click a file in the editor or its tab to compare it with the main branch.</li>
-            <li>🚀 <b>Create Pull Request</b>: set the title, description, source and destination branches, and reviewers (defaults included), choose whether to clean up the remote branch after merge, then open the new PR in a work tree window.</li>
-            <li>🔔 <b>Notifications tab</b>: Bitbucket notifications captured by the <a href="https://github.com/fnunezkanut/diffy/tree/main/diffy-chrome-ext">Diffy Chrome extension</a> or <a href="https://github.com/fnunezkanut/diffy/tree/main/diffy-firefox-ext">Firefox extension</a>, newest first, with time, type, pull request, actor, and message.</li>
+            <li>🔐 <b>Secure sign-in</b>: OAuth to Bitbucket Cloud, with tokens stored by the IDE.</li>
+            <li>🪟 <b>Diffy - Bitbucket PR Review tool window</b>: triage pull requests from the IDE instead of the browser.</li>
+            <li>🌳 <b>PR Work Trees</b>: each PR opens in its own window on a separate git <a href="https://github.com/fnunezkanut/diffy/blob/main/docs/worktrees.md">work tree</a>, leaving your main checkout untouched.</li>
+            <li>🌿 <b>Branch Work Trees</b>: in Visual Git, right-click a local branch and choose <b>Attach to Work Tree</b> to open it in its own <a href="https://github.com/fnunezkanut/diffy/blob/main/docs/worktrees.md">work tree</a> window.</li>
+            <li>📋 <b>Pull Requests tab</b>: PRs from the current repository, your own PRs, and your watched projects in one list. Filter by author, assignee, or project, or start a new PR.</li>
+            <li>👀 <b>Watched Projects tab</b>: choose which repositories feed the Pull Requests tab, or clone a workspace repository over SSH with <b>Checkout Project</b>.</li>
+            <li>🕘 <b>Recent Projects tab</b>: IDE recent projects and PR Work Trees in one list.</li>
+            <li>🔖 <b>PR editor tab</b>: each PR opens as a <b><code>&lt;prNum&gt;.pr</code></b> tab with line-change stats and buttons to merge, approve, toggle draft, or decline.</li>
+            <li>🕐 <b>Activity timeline</b>: commits, approvals, tasks, builds, and comment threads in time order. Comment on the PR or reply in any thread.</li>
+            <li>🤖 <b>Send this comment to Air</b>: copies a comment and its file location into the JetBrains Air chat. Requires the JetBrains Air plugin.</li>
+            <li>🔍 <b>Review this PR with AI</b>: starts an Air chat with a code review prompt that honors the target branch's <code>codereview.md</code>, skips points already raised in unresolved comments, and ends in a verdict. Requires the JetBrains Air plugin.</li>
+            <li>✨ <b>Explain this PR with AI</b>: starts an Air chat that explains the PR with Mermaid diagrams. Requires the JetBrains Air plugin.</li>
+            <li>📁 <b>PR Changes tool window</b>: every file in the diff, opened in the editor or a diff view.</li>
+            <li>✏ <b>Modified File View and Diff View</b>: read and add line comments, see line counts, and mark files as reviewed.</li>
+            <li>📝 <b>Rendered Markdown diff</b>: changed Markdown files render side by side, with optional line wrapping.</li>
+            <li>⑂ <b>Visual Git</b>: a <b><code>visual.git</code></b> tab and tool window with the commit graph, branches, remotes, tags, stashes, work trees, and staging of pending files.</li>
+            <li>🗂 <b>PR Kanban</b>: a <b><code>kanban.pr</code></b> board with Draft, Pending Review, Requires Changes, and Resolved columns. Drag cards between Draft and review columns to change draft status.</li>
+            <li>🆚 <b>Diff this file against main</b>: on a feature branch, right-click a file or its tab to compare it with main.</li>
+            <li>🚀 <b>Create Pull Request</b>: set branches, title, description, and reviewers, then open the new PR in a work tree window.</li>
+            <li>🔔 <b>Notifications tab</b>: Bitbucket notifications captured by the <a href="https://github.com/fnunezkanut/diffy/tree/main/diffy-chrome-ext">Chrome</a> or <a href="https://github.com/fnunezkanut/diffy/tree/main/diffy-firefox-ext">Firefox</a> extension, newest first.</li>
+            <li>📄 <b>.worktreeinclude files</b>: new PR and branch work trees copy the local files matched by <code>.worktreeinclude</code>, such as run configurations and <code>.env</code> files.</li>
         </ul>
     ]]></description>
 
     <change-notes><![CDATA[
         <ul>
-         <li>Added: PR Kanban board, a <code>kanban.pr</code> tab opened from the PR Kanban button in the main toolbar or the Pull Requests tab. It shows the same pull requests in four columns: Draft, Pending Review (with an Approved badge), Requires Changes and Resolved (merged or declined in the last 7 days). Drag a draft to Pending Review to mark it ready, or a card from Pending Review or Requires Changes to Draft to convert it to a draft. The board has its own persisted filters, and narrow editors hide Resolved, then Draft</li>
-         <li>Changed: the Commit and Push links of the orange unpushed changes bar open Visual Git's commit view and push dialog instead of the IDE ones</li>
+        <li>Added: new PR and branch work trees copy local files matched by the source clone's <code>.worktreeinclude</code>, such as run configurations and <code>.env</code> files. Enabled by default; existing work trees are untouched, committed files are never overwritten, and patterns come from the clone</li>
+        <li>Added: the Git tool window's Worktrees tab shows Bitbucket PR titles and an "Open Review" action for Diffy work trees, using the local PR cache and the experimental <code>Git4Idea.gitBranchReviewPresenter</code> API</li>
+        <li>Added: a Settings option to check PR work trees out on a <code>diffy/pr&lt;number&gt;__&lt;branch&gt;</code> local branch instead of your same-named branch. IDE push and pull work as usual; terminal pushes need <code>git push origin HEAD:&lt;branch&gt;</code>, and remote <code>diffy/...</code> branches are blocked. Removing a PR work tree cleans up its local branch when safe or after confirmation. If the PR branch is checked out elsewhere, Diffy offers to open that work tree</li>
+        <li>Added: "Remove PR Work Tree" in Visual Git's context menu for PR work trees and <code>diffy/pr</code> branches, with confirmation, background removal of the work tree, folder and local branch, and a folder icon for Open Directory</li>
+        <li>Changed: removing PR work trees from Watched Projects, Recent Projects, Remove all PR Work Trees and Prune Work Trees uses the same confirmed background cleanup, deleting local <code>diffy/pr</code> branches and warning about local-only commits</li>
+        <li>Changed: Visual Git's commit panel no longer has "Amend last commit"</li>
         </ul>
     ]]></change-notes>
 
@@ -45,6 +52,7 @@
     <resource-bundle>messages.DiffyBundle</resource-bundle>
 
     <extensions defaultExtensionNs="com.intellij">
+        <prePushHandler implementation="com.github.fnunezkanut.bbcloud.git.DiffyAliasPrePushHandler"/>
         <applicationService
                 serviceImplementation="com.github.fnunezkanut.bbcloud.review.DiffyPullRequestViewedThreads"/>
         <applicationService
@@ -192,6 +200,12 @@
                 implementation="com.github.fnunezkanut.bbcloud.external.DiffyOpenStatusRestService"/>
         <httpRequestHandler
                 implementation="com.github.fnunezkanut.bbcloud.external.DiffyCloneRepositoryRestService"/>
+    </extensions>
+
+    <!-- Bitbucket pull request titles and "Open Review" in the Git tool window's Worktrees tab (2026.3, experimental EP). -->
+    <extensions defaultExtensionNs="Git4Idea">
+        <gitBranchReviewPresenter
+                implementation="com.github.fnunezkanut.bbcloud.git.branchreview.DiffyBranchReviewPresenter"/>
     </extensions>
 
     <actions>

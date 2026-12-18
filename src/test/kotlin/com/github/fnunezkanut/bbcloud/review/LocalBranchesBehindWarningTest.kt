@@ -33,6 +33,7 @@ class LocalBranchesBehindWarningTest {
         return PrBranchSyncSnapshot(
             remoteName = "origin",
             sourceBranch = "feature/foo",
+            sourceLocalBranch = "feature/foo",
             destinationBranch = "main",
             prWorktreePath = prWorktree,
             source = source,

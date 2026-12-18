@@ -12,6 +12,7 @@ class PrBranchSnapshotMatchTest {
     private val snapshot = PrBranchSyncSnapshot(
         remoteName = "origin",
         sourceBranch = "feature/foo",
+        sourceLocalBranch = "feature/foo",
         destinationBranch = "main",
         prWorktreePath = Path.of("/tmp/.worktrees/repo--pr-9"),
         source = BranchSyncStatus.UpToDate(commitsAhead = 0),

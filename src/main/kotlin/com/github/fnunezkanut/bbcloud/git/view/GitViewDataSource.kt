@@ -148,9 +148,6 @@ interface GitViewDataSource {
     /** The identity `git commit` records, from the git config. A key that is not set gives a blank part. */
     suspend fun loadCommitAuthor(): GitViewResult<GitCommitAuthor>
 
-    /** The raw message of `HEAD` (`git log -1 --format=%B HEAD`), trailing newlines trimmed. */
-    suspend fun loadHeadCommitMessage(): GitViewResult<String>
-
     /**
      * The full message and the files changed by the commit [hash]: against the first parent for a merge commit, every
      * file for a root commit. Needs git 2.31 or newer (`--diff-merges=first-parent`). An invalid [hash] fails without running git.
@@ -158,10 +155,10 @@ interface GitViewDataSource {
     suspend fun loadCommitDetail(hash: String): GitViewResult<GitCommitDetail>
 
     /**
-     * `git commit` of the staged changes with [message]; [amend] rewrites the last commit. On success the value is the
-     * number of files in the resulting `HEAD` commit (0 when the count read failed).
+     * `git commit` of the staged changes with [message]. On success the value is the number of files in the resulting
+     * `HEAD` commit (0 when the count read failed).
      */
-    suspend fun commit(message: String, amend: Boolean): GitViewResult<Int>
+    suspend fun commit(message: String): GitViewResult<Int>
 
     /** Pushes `HEAD` to [branch] on [remote], optionally setting the upstream. It never forces. */
     suspend fun push(remote: String, branch: String, setUpstream: Boolean): GitViewResult<Unit>

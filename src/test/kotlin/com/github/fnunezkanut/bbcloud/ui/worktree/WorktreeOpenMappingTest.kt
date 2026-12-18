@@ -67,4 +67,24 @@ class WorktreeOpenMappingTest {
             isDraft = false
         )
     }
+
+    @Test
+    fun `setup outcome - should map a branch checked out in another work tree to OpenInOtherWorktree`() {
+        // GIVEN
+        val otherWorktree = Path.of("/work/repo--pr-7")
+        val setup = WorktreeSetupResult.BranchCheckedOutInOtherWorktree(
+            branchName = "diffy/pr42__feature_42",
+            existingWorktreePath = otherWorktree
+        )
+
+        // WHEN
+        val outcome = WorktreeOpenMapping.setupOutcome(summary = summary(), setup = setup)
+
+        // THEN
+        outcome shouldBe WorktreeOpenOutcome.OpenInOtherWorktree(
+            summary = summary(),
+            branchName = "diffy/pr42__feature_42",
+            existingWorktreePath = otherWorktree
+        )
+    }
 }

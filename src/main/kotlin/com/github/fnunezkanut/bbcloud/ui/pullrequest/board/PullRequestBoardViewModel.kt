@@ -129,18 +129,10 @@ class PullRequestBoardViewModel(
     }
 
     fun onCardDropped(card: PullRequestBoardCard, target: PullRequestBoardColumn) {
-        requestMove(card = card, target = target, source = "drop")
-    }
-
-    fun onMoveRequested(card: PullRequestBoardCard, target: PullRequestBoardColumn) {
-        requestMove(card = card, target = target, source = "hover action")
-    }
-
-    private fun requestMove(card: PullRequestBoardCard, target: PullRequestBoardColumn, source: String) {
         val action = boardMoveAction(from = card.column, to = target)
         if (action == null || !isDraggable(card = card)) {
             LOG.info(
-                "PR Kanban move rejected from $source: pull request #${card.key.id}, " +
+                "PR Kanban drop rejected: pull request #${card.key.id}, " +
                     "${card.column} -> $target"
             )
             return

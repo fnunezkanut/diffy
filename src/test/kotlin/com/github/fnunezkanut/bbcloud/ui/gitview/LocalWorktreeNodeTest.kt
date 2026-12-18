@@ -228,6 +228,24 @@ class LocalWorktreeNodeTest {
     }
 
     @Nested
+    inner class RowLabel {
+        @Test
+        fun `worktreeRowLabel - should show PR number for a PR work tree and the folder name otherwise`() {
+            // GIVEN
+            val worktrees = listOf(
+                entry(path = "/nonexistent/repo", branch = "main"),
+                entry(path = "/nonexistent/repo--pr-42", branch = "feature")
+            )
+
+            // WHEN
+            val nodes = tree(refs = listOf(branch("main"), branch("feature")), worktrees = worktrees)
+
+            // THEN
+            nodes.map { node -> worktreeRowLabel(node = node) } shouldContainExactly listOf("repo", "PR #42")
+        }
+    }
+
+    @Nested
     inner class DisplayPath {
         @Test
         fun `worktreeDisplayPath - should shorten only whole segments under the user home`() {

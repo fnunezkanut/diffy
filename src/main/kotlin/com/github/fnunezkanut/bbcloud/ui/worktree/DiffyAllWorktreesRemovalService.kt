@@ -110,6 +110,12 @@ internal class DiffyAllWorktreesRemovalService(private val coroutineScope: Corou
             if (summary.removedWithoutGit > 0) {
                 content += " " + DiffyBundle.message("recentProjects.removeAllWorktrees.withoutGit")
             }
+            if (summary.branchesNotDeleted > 0) {
+                content += " " + DiffyBundle.message(
+                    "recentProjects.removeAllWorktrees.branchesKept",
+                    summary.branchesNotDeleted
+                )
+            }
             LOG.info("Removed ${summary.removed} PR work trees; ${summary.notRemoved} were not removed")
             val disposed = project.isDisposed
             notify(project = if (disposed) null else project, content = content, type = type)

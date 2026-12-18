@@ -47,7 +47,8 @@ class DiffySettingsViewModelTest {
     private fun createViewModel(
         chooseWorkspace: (slugs: List<String>, preselectedSlug: String) -> String? = { _, _ -> null },
         confirmReset: () -> Boolean = { true },
-        onExternalAuthChanged: () -> Unit = {}
+        onExternalAuthChanged: () -> Unit = {},
+        isAirPluginAvailable: Boolean = true
     ): DiffySettingsViewModel {
         return DiffySettingsViewModel(
             configurationService = configurationService,
@@ -61,7 +62,8 @@ class DiffySettingsViewModelTest {
             onProjectsDirectoryChosenCallback = {},
             chooseWorkspace = chooseWorkspace,
             confirmReset = confirmReset,
-            mainBranchAutoUpdate = { mainBranchAutoUpdate }
+            mainBranchAutoUpdate = { mainBranchAutoUpdate },
+            airPluginAvailability = { isAirPluginAvailable }
         )
     }
 
@@ -142,6 +144,65 @@ class DiffySettingsViewModelTest {
 
             // THEN
             verify { mainBranchAutoUpdate.onSettingChanged(enabled = false) }
+        }
+    }
+
+    @Nested
+    inner class AirPluginBanner {
+        @Test
+        fun `initial state - should show banner when Air is unavailable`() {
+            // GIVEN
+            val viewModel = createViewModel(isAirPluginAvailable = false)
+
+            // WHEN
+            val state = viewModel.state.value
+
+            // THEN
+            assertSoftly {
+                state.isAirPluginAvailable shouldBe false
+                state.showAirPluginBanner shouldBe true
+            }
+        }
+
+        @Test
+        fun `initial state - should hide banner when Air is available`() {
+            // GIVEN
+            val viewModel = createViewModel(isAirPluginAvailable = true)
+
+            // WHEN
+            val state = viewModel.state.value
+
+            // THEN
+            assertSoftly {
+                state.isAirPluginAvailable shouldBe true
+                state.showAirPluginBanner shouldBe false
+            }
+        }
+
+        @Test
+        fun `rebind and reset - should keep Air unavailable`() {
+            // GIVEN
+            every { configurationService.projectsDirectoryOrNull() } returns null
+            every { configurationService.workspaceSlugOrNull() } returns null
+            coEvery { configurationService.resetAll() } returns Unit
+            val viewModel = createViewModel(isAirPluginAvailable = false)
+
+            // WHEN
+            viewModel.bindSettingsState(
+                hasOAuthTokens = false,
+                workingMethod = DiffyAuthenticationMethod.None
+            )
+            val afterRebind = viewModel.state.value
+            viewModel.onResetClicked()
+            val afterReset = viewModel.state.value
+
+            // THEN
+            assertSoftly {
+                afterRebind.isAirPluginAvailable shouldBe false
+                afterRebind.showAirPluginBanner shouldBe true
+                afterReset.isAirPluginAvailable shouldBe false
+                afterReset.showAirPluginBanner shouldBe true
+            }
         }
     }
 

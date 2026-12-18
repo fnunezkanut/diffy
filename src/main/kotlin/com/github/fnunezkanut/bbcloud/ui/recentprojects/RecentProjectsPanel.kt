@@ -9,6 +9,7 @@ import com.github.fnunezkanut.bbcloud.project.WorktreeSourceCheckoutResolver
 import com.github.fnunezkanut.bbcloud.ui.worktree.AllPullRequestWorktreesRemovalLauncher
 import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeOpener
 import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeRemovalLauncher
+import com.github.fnunezkanut.bbcloud.ui.worktree.RemovalConfirmation
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
@@ -158,7 +159,7 @@ internal class RecentProjectsPanel(private val project: Project, private val cor
             sourceCheckoutRoot = sourceCheckoutRoot,
             worktreePath = worktreePath,
             prNumber = prNumber,
-            askForConfirmation = true,
+            confirmation = RemovalConfirmation.ALWAYS,
             onFinished = { viewModel.reload() }
         )
     }

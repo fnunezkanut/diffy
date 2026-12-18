@@ -1,6 +1,7 @@
 package com.github.fnunezkanut.bbcloud.ui.worktree
 
 import com.github.fnunezkanut.bbcloud.git.OpenProjectLocator
+import com.github.fnunezkanut.bbcloud.git.PullRequestBranchCleanup
 import com.github.fnunezkanut.bbcloud.git.WorktreeRemovalResult
 import com.github.fnunezkanut.bbcloud.project.AllPullRequestWorktreesRemover
 import com.github.fnunezkanut.bbcloud.project.AllWorktreesRemovalSummary
@@ -32,6 +33,8 @@ class DiffyAllWorktreesRemovalServiceTest {
                 calls += path.fileName.toString()
                 WorktreeRemovalResult.Success
             },
+            currentBranch = { _, _ -> null },
+            deleteBranch = { _, _, _ -> PullRequestBranchCleanup.NotAlias },
             deleteOrphan = { _, _ -> WorktreeRemovalResult.Success },
             resolveSourceRoot = { _, _ -> Path.of("/tmp/clone") },
             isGitWorktree = { _ -> true },

@@ -4,6 +4,7 @@ import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.git.DiffyWorktreeService
 import com.github.fnunezkanut.bbcloud.git.OpenProjectLocatorImpl
+import com.github.fnunezkanut.bbcloud.git.view.BranchWorktreeIndicator
 import com.github.fnunezkanut.bbcloud.project.AllPullRequestWorktreesRemover
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeFolder
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeListing
@@ -14,6 +15,7 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.Messages
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +38,8 @@ internal class AllPullRequestWorktreesRemovalLauncher(
     private val coroutineScope: CoroutineScope,
     private val worktreeOpener: PullRequestWorktreeOpener,
     private val isPruneInProgress: () -> Boolean,
-    private val sourceRootResolverFactory: () -> (worktreePath: Path, repoSlug: String) -> Path?
+    private val sourceRootResolverFactory: () -> (worktreePath: Path, repoSlug: String) -> Path?,
+    private val checker: PullRequestWorktreeRemovalChecker = PullRequestWorktreeRemovalChecker.platform()
 ) {
     /**
      * Starts the flow; call it on the EDT. [onFinished] is called on the EDT on every exit path (guards, cancelled
@@ -92,8 +95,19 @@ internal class AllPullRequestWorktreesRemovalLauncher(
             }
             return
         }
+        val checks = withContext(Dispatchers.IO) {
+            folders.mapNotNull { folder ->
+                val sourceRoot = resolveSourceRoot(folder.worktreePath, folder.repoSlug) ?: return@mapNotNull null
+                checker.check(
+                    sourceCheckoutRoot = sourceRoot,
+                    worktreePath = folder.worktreePath,
+                    prNumber = folder.prNumber,
+                    closesHostingWindow = isHostingWindow(worktreePath = folder.worktreePath)
+                )
+            }
+        }
         val confirmed = withContext(Dispatchers.EDT) {
-            askToRemove(count = folders.size)
+            askToRemove(count = folders.size, checks = checks)
         }
         LOG.info("User ${if (confirmed) "confirmed" else "cancelled"} removing all PR work trees")
         if (!confirmed) {
@@ -127,7 +141,15 @@ internal class AllPullRequestWorktreesRemovalLauncher(
             val remover = AllPullRequestWorktreesRemover(
                 openProjectLocator = OpenProjectLocatorImpl(),
                 projectCloser = IntelliJProjectCloser(),
-                removeWorktree = worktreeService::removeWorktree,
+                removeWorktree = { source, path, directory ->
+                    worktreeService.removeLinkedWorktreeForCleanup(
+                        sourceCheckoutRoot = source,
+                        worktreePath = path,
+                        workTreeDirectory = directory
+                    )
+                },
+                currentBranch = worktreeService::worktreeBranch,
+                deleteBranch = worktreeService::deletePullRequestBranch,
                 deleteOrphan = worktreeService::deleteOrphanWorktreeFolder,
                 resolveSourceRoot = resolveSourceRoot,
                 isBeingOpened = { path -> path in worktreeOpener.worktreesBeingOpened() },
@@ -147,15 +169,45 @@ internal class AllPullRequestWorktreesRemovalLauncher(
         }
     }
 
-    private fun askToRemove(count: Int): Boolean {
-        return Messages.showYesNoDialog(
-            project,
-            DiffyBundle.message("recentProjects.removeAllWorktrees.confirm.message", count),
-            DiffyBundle.message("recentProjects.removeAllWorktrees.confirm.title"),
-            DiffyBundle.message("recentProjects.removeAllWorktrees.confirm.yes"),
-            DiffyBundle.message("recentProjects.removeAllWorktrees.confirm.no"),
-            Messages.getWarningIcon()
-        ) == Messages.YES
+    private fun askToRemove(count: Int, checks: List<PullRequestWorktreeRemovalCheck>): Boolean {
+        val warningLines = bulkRemovalWarningLines(checks = checks)
+        val message = buildString {
+            append(DiffyBundle.message("recentProjects.removeAllWorktrees.confirm.message", count))
+            if (checks.any { check -> check.aliasBranch != null }) {
+                append("\n\n")
+                append(DiffyBundle.message("worktree.removePullRequest.bulk.branches"))
+            }
+            if (warningLines.isNotEmpty()) {
+                append("\n\n")
+                append(DiffyBundle.message("worktree.removePullRequest.bulk.warning"))
+                append("\n")
+                append(warningLines.joinToString(separator = "\n"))
+            }
+        }
+        val yesText = if (warningLines.isEmpty()) {
+            DiffyBundle.message("recentProjects.removeAllWorktrees.confirm.yes")
+        } else {
+            DiffyBundle.message("worktree.removePullRequest.bulk.yesDirty")
+        }
+        return MessageDialogBuilder.yesNo(
+            title = DiffyBundle.message("recentProjects.removeAllWorktrees.confirm.title"),
+            message = message
+        )
+            .yesText(yesText)
+            .noText(Messages.getCancelButton())
+            .asWarning()
+            .ask(project)
+    }
+
+    private fun isHostingWindow(worktreePath: Path): Boolean {
+        val basePath = project.basePath ?: return false
+        val projectPath = try {
+            Path.of(basePath)
+        } catch (_: Exception) {
+            return false
+        }
+        return BranchWorktreeIndicator.comparablePath(path = projectPath) ==
+            BranchWorktreeIndicator.comparablePath(path = worktreePath)
     }
 
     private fun notify(messageKey: String, type: NotificationType) {

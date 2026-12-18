@@ -11,6 +11,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
+import io.mockk.verify
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
@@ -130,6 +131,27 @@ class LocalBranchStateLoaderTest {
 
         // THEN
         state.shouldBeNull()
+    }
+
+    @Test
+    fun `load - should use the separate local alias instead of the source-named local branch`() {
+        // GIVEN a pull request work tree on the alias; the user's own local branch named like the source is not read
+        every { project.basePath } returns "/tmp/.worktrees/repo--pr-9"
+        every { repository.currentBranchName } returns "diffy/pr9__feature"
+        every { diffService.resolveRevision(project, "diffy/pr9__feature") } returns "aliasrev"
+        every { diffService.isAncestor(project, "aliasrev", "head1") } returns true
+
+        // WHEN
+        val state = loader.load(project = project, sourceBranch = "feature", uncommittedPaths = emptySet())
+
+        // THEN
+        state.shouldNotBeNull()
+        assertSoftly {
+            state.localSourceRevision shouldBe "aliasrev"
+            state.headDescendsFromLocalSource shouldBe true
+        }
+        verify(exactly = 0) { diffService.resolveRevision(project, "feature") }
+        verify(exactly = 0) { GitBranchRefResolver.resolve(repository, any(), any()) }
     }
 
     companion object {

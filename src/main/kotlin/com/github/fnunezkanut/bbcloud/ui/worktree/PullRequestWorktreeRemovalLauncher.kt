@@ -2,48 +2,57 @@ package com.github.fnunezkanut.bbcloud.ui.worktree
 
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
-import com.github.fnunezkanut.bbcloud.git.DiffyWorktreeService
-import com.github.fnunezkanut.bbcloud.project.WatchedWorktreeRemovalOutcome
-import com.github.fnunezkanut.bbcloud.ui.pullrequest.decline.DiffyPullRequestDeclineCoordinator
+import com.github.fnunezkanut.bbcloud.git.view.BranchWorktreeIndicator
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.text.StringUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.coroutines.cancellation.CancellationException
 
+/** When a caller asks for the shared confirmation before a PR work tree removal. */
+internal enum class RemovalConfirmation {
+    ALWAYS,
+    ONLY_WHEN_LOSING_WORK
+}
+
 /**
- * The shared "remove a PR work tree" flow used by the Watched Projects and Recent Projects tabs.
+ * The shared "remove a PR work tree" flow used by Visual Git, Watched Projects and Recent Projects. It pre-checks the
+ * work tree, asks the one shared confirmation, then hands over to [DiffyPullRequestWorktreeRemovalService], which
+ * removes it in the application scope with non-cancellable background progress. A `diffy/pr<N>` branch is deleted with
+ * `-D` after the dialog warned about uncommitted changes and local-only commits; a non-alias branch is kept.
  *
- * It refuses while pruning runs or the work tree is being opened, ignores a second request for a work tree that is
- * already being removed (in any tab or window, the guard is application wide), optionally asks for confirmation, and
- * then hands over to [DiffyPullRequestDeclineCoordinator], which closes the IDE window on the work tree and removes it.
- * Notifications for every outcome are shown here.
+ * It refuses while pruning or a bulk removal runs, or while the work tree is being opened or removed (the guard is
+ * application wide). Notifications for every outcome are shown here.
  */
-class PullRequestWorktreeRemovalLauncher(
+internal class PullRequestWorktreeRemovalLauncher(
     private val project: Project,
     private val configurationService: DiffyConfigurationService,
     private val coroutineScope: CoroutineScope,
     private val worktreeOpener: PullRequestWorktreeOpener,
-    private val isPruneInProgress: () -> Boolean
+    private val isPruneInProgress: () -> Boolean,
+    private val checker: PullRequestWorktreeRemovalChecker = PullRequestWorktreeRemovalChecker.platform(),
+    private val removalService: DiffyPullRequestWorktreeRemovalService = DiffyPullRequestWorktreeRemovalService.getInstance(),
+    private val confirm: (Project, String) -> Boolean = ::confirmPullRequestWorktreeRemoval
 ) {
     /**
      * Starts the removal; call it on the EDT. [onFinished] runs on the EDT after the removal ended and the outcome was
      * reported, unless the project closed in the meantime.
      */
-    fun remove(sourceCheckoutRoot: Path, worktreePath: Path, prNumber: Long, askForConfirmation: Boolean, onFinished: () -> Unit) {
+    fun remove(sourceCheckoutRoot: Path, worktreePath: Path, prNumber: Long, confirmation: RemovalConfirmation, onFinished: () -> Unit) {
         val normalizedWorktree = worktreePath.toAbsolutePath().normalize()
         if (isPruneInProgress()) {
             LOG.info("Cannot remove the work tree of PR #$prNumber: pruning is running")
             notify(
+                project = project,
                 contentKey = "workspace.watchedProjects.worktree.remove.pruneBusy",
                 contentArgs = emptyArray(),
                 type = NotificationType.WARNING
@@ -53,152 +62,166 @@ class PullRequestWorktreeRemovalLauncher(
         if (PullRequestWorktreeRemovalRegistry.isBulkRemovalInProgress()) {
             LOG.info("Cannot remove the work tree of PR #$prNumber: the removal of all PR work trees is running")
             notify(
+                project = project,
                 contentKey = "recentProjects.removeAllWorktrees.busy",
                 contentArgs = emptyArray(),
                 type = NotificationType.WARNING
             )
             return
         }
-        if (normalizedWorktree in worktreeOpener.worktreesBeingOpened() || worktreePath in worktreeOpener.worktreesBeingOpened()) {
-            LOG.info("Cannot remove the work tree of PR #$prNumber: it is being opened")
+        if (normalizedWorktree in worktreeOpener.worktreesBeingOpened() ||
+            PullRequestWorktreeRemovalRegistry.isRemoving(path = normalizedWorktree)
+        ) {
+            LOG.info("Cannot remove the work tree of PR #$prNumber: it is being opened or removed")
             notify(
-                contentKey = "workspace.watchedProjects.worktree.remove.inUse",
+                project = project,
+                contentKey = "worktree.removePullRequest.inUse",
                 contentArgs = arrayOf<Any>(prNumber),
                 type = NotificationType.WARNING
             )
             return
         }
-        val workTreeDirectory = configurationService.workTreeDirectoryOrNull()
-        if (workTreeDirectory == null) {
-            LOG.info("Cannot remove the work tree of PR #$prNumber: no projects directory")
-            notify(
-                contentKey = "workspace.watchedProjects.worktree.open.removeFailed",
-                contentArgs = arrayOf<Any>(prNumber),
-                type = NotificationType.ERROR
-            )
-            return
-        }
-        if (!PullRequestWorktreeRemovalRegistry.tryMarkRemoving(normalizedWorktree)) {
-            LOG.info("Ignoring a repeated remove request for the work tree of PR #$prNumber")
-            return
-        }
+        val workTreeDirectory = configurationService.workTreeDirectoryOrNull()?.let { directory -> Path.of(directory) }
+        val closesHostingWindow = isHostingWindow(worktreePath = normalizedWorktree)
         coroutineScope.launch {
-            var removalStarted = false
             try {
-                if (askForConfirmation && !askToRemove(worktreePath = normalizedWorktree)) {
-                    LOG.info("User cancelled removal of the work tree of PR #$prNumber")
-                    return@launch
+                val check = withContext(Dispatchers.IO) {
+                    checker.check(
+                        sourceCheckoutRoot = sourceCheckoutRoot,
+                        worktreePath = normalizedWorktree,
+                        prNumber = prNumber,
+                        closesHostingWindow = closesHostingWindow
+                    )
                 }
-                LOG.info("User confirmed removal of the work tree of PR #$prNumber")
-                removalStarted = true
-                start(
-                    sourceCheckoutRoot = sourceCheckoutRoot,
-                    worktreePath = normalizedWorktree,
-                    prNumber = prNumber,
-                    workTreeDirectory = Path.of(workTreeDirectory),
-                    onFinished = onFinished
+                val needsConfirmation = confirmation == RemovalConfirmation.ALWAYS || check.losesWork
+                if (needsConfirmation) {
+                    val confirmed = withContext(Dispatchers.EDT) {
+                        confirm(project, pullRequestWorktreeRemovalMessage(check = check))
+                    }
+                    LOG.info("User ${if (confirmed) "confirmed" else "cancelled"} removal of the work tree of PR #$prNumber")
+                    if (!confirmed) {
+                        return@launch
+                    }
+                } else {
+                    LOG.info("No confirmation needed to remove the clean work tree of PR #$prNumber")
+                }
+                val started = removalService.start(
+                    hostingProject = project,
+                    target = PullRequestWorktreeRemovalTarget(
+                        prNumber = prNumber,
+                        worktreePath = normalizedWorktree,
+                        sourceCheckoutRoot = sourceCheckoutRoot,
+                        workTreeDirectory = workTreeDirectory,
+                        aliasBranch = check.aliasBranch
+                    ),
+                    closesHostingWindow = closesHostingWindow,
+                    onFinished = { result -> finish(prNumber = prNumber, result = result, onFinished = onFinished) }
                 )
-            } finally {
-                if (!removalStarted) {
-                    PullRequestWorktreeRemovalRegistry.unmarkRemoving(normalizedWorktree)
-                }
-            }
-        }
-    }
-
-    /** Asks whether to remove the work tree and warns when it has uncommitted or untracked changes. True when the user chooses Remove. */
-    private suspend fun askToRemove(worktreePath: Path): Boolean {
-        val hasChanges = hasUncommittedChanges(worktreePath = worktreePath)
-        val baseMessage = DiffyBundle.message("workspace.watchedProjects.worktree.remove.confirm.message", worktreePath.toString())
-        val message = if (hasChanges) {
-            baseMessage + "\n\n" + DiffyBundle.message("workspace.watchedProjects.worktree.remove.confirm.uncommitted")
-        } else {
-            baseMessage
-        }
-        return withContext(Dispatchers.EDT) {
-            Messages.showYesNoDialog(
-                project,
-                message,
-                DiffyBundle.message("workspace.watchedProjects.worktree.remove.confirm.title"),
-                DiffyBundle.message("workspace.watchedProjects.worktree.remove.confirm.yes"),
-                DiffyBundle.message("workspace.watchedProjects.worktree.remove.confirm.no"),
-                Messages.getWarningIcon()
-            ) == Messages.YES
-        }
-    }
-
-    private suspend fun hasUncommittedChanges(worktreePath: Path): Boolean {
-        return try {
-            val exists = withContext(Dispatchers.IO) { Files.isDirectory(worktreePath) }
-            exists && DiffyWorktreeService.getInstance().hasUncommittedChanges(worktreePath = worktreePath)
-        } catch (exception: CancellationException) {
-            throw exception
-        } catch (exception: Exception) {
-            LOG.debug("Could not read the status of a work tree before removing it", exception)
-            false
-        }
-    }
-
-    /**
-     * Starts the removal and returns without waiting. The guard is released when the removal completes, so a second
-     * click is still ignored until then. If the start itself throws, the guard is released here.
-     */
-    private fun start(sourceCheckoutRoot: Path, worktreePath: Path, prNumber: Long, workTreeDirectory: Path, onFinished: () -> Unit) {
-        try {
-            DiffyPullRequestDeclineCoordinator.getInstance().launchWatchedWorktreeRemoval(
-                project = project,
-                sourceCheckoutRoot = sourceCheckoutRoot,
-                worktreePath = worktreePath,
-                workTreeDirectory = workTreeDirectory,
-                onCompleted = { outcome ->
-                    PullRequestWorktreeRemovalRegistry.unmarkRemoving(worktreePath)
-                    ApplicationManager.getApplication().invokeLater {
-                        finish(prNumber = prNumber, outcome = outcome, onFinished = onFinished)
+                if (!started) {
+                    withContext(Dispatchers.EDT) {
+                        notify(
+                            project = project,
+                            contentKey = "worktree.removePullRequest.inUse",
+                            contentArgs = arrayOf<Any>(prNumber),
+                            type = NotificationType.WARNING
+                        )
                     }
                 }
-            )
-        } catch (exception: Exception) {
-            PullRequestWorktreeRemovalRegistry.unmarkRemoving(worktreePath)
-            throw exception
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                LOG.warn("Could not start removing the work tree of PR #$prNumber", exception)
+                withContext(Dispatchers.EDT) {
+                    notify(
+                        project = project,
+                        contentKey = "worktree.removePullRequest.failed",
+                        contentArgs = arrayOf<Any>(prNumber),
+                        type = NotificationType.ERROR
+                    )
+                }
+            }
         }
     }
 
-    /** Reports the outcome on the EDT. When the project has already closed there is no window to notify, so only the log is written. */
-    private fun finish(prNumber: Long, outcome: WatchedWorktreeRemovalOutcome, onFinished: () -> Unit) {
-        if (project.isDisposed) {
-            LOG.info("Work tree removal of PR #$prNumber finished after the project closed")
-            return
+    private fun isHostingWindow(worktreePath: Path): Boolean {
+        val basePath = project.basePath ?: return false
+        val projectPath = try {
+            Path.of(basePath)
+        } catch (_: Exception) {
+            return false
         }
-        when (outcome) {
-            WatchedWorktreeRemovalOutcome.Removed -> {
-                LOG.info("Removed the work tree of PR #$prNumber")
+        return BranchWorktreeIndicator.comparablePath(path = projectPath) ==
+            BranchWorktreeIndicator.comparablePath(path = worktreePath)
+    }
+
+    /** Reports the outcome on the EDT. When the project has already closed there is no window to notify. */
+    private fun finish(prNumber: Long, result: PullRequestWorktreeRemovalResult, onFinished: () -> Unit) {
+        val notificationProject = project.takeUnless { candidate -> candidate.isDisposed || !candidate.isOpen }
+        when (result) {
+            is PullRequestWorktreeRemovalResult.Removed -> {
+                LOG.info("Removed the work tree of PR #$prNumber; deleted branch=${result.deletedBranch != null}")
+                if (result.deletedBranch != null) {
+                    notify(
+                        project = notificationProject,
+                        contentKey = "worktree.removePullRequest.done",
+                        contentArgs = arrayOf<Any>(prNumber, StringUtil.escapeXmlEntities(result.deletedBranch)),
+                        type = NotificationType.INFORMATION
+                    )
+                } else {
+                    notify(
+                        project = notificationProject,
+                        contentKey = "worktree.removePullRequest.doneNoBranch",
+                        contentArgs = arrayOf<Any>(prNumber),
+                        type = NotificationType.INFORMATION
+                    )
+                }
+            }
+            is PullRequestWorktreeRemovalResult.BranchNotDeleted -> {
+                LOG.warn(
+                    "Removed the work tree of PR #$prNumber but could not delete branch " +
+                        "'${result.branchName}': ${result.output}"
+                )
                 notify(
-                    contentKey = "workspace.watchedProjects.worktree.open.removed",
-                    contentArgs = arrayOf<Any>(prNumber),
-                    type = NotificationType.INFORMATION
+                    project = notificationProject,
+                    contentKey = "worktree.removePullRequest.branchFailed",
+                    contentArgs = arrayOf<Any>(prNumber, StringUtil.escapeXmlEntities(result.branchName)),
+                    type = NotificationType.WARNING
                 )
             }
-            WatchedWorktreeRemovalOutcome.CloseFailed -> {
+            is PullRequestWorktreeRemovalResult.FolderLeft -> {
+                LOG.warn("Removed the work tree of PR #$prNumber but its folder is left: ${result.path}")
+                notify(
+                    project = notificationProject,
+                    contentKey = "worktree.removePullRequest.folderLeft",
+                    contentArgs = arrayOf<Any>(prNumber, StringUtil.escapeXmlEntities(result.path.toString())),
+                    type = NotificationType.WARNING
+                )
+            }
+            PullRequestWorktreeRemovalResult.CloseFailed -> {
                 LOG.warn("Could not close the IDE window of PR #$prNumber, so its work tree was not removed")
                 notify(
-                    contentKey = "workspace.watchedProjects.worktree.remove.closeFailed",
+                    project = notificationProject,
+                    contentKey = "worktree.removePullRequest.closeFailed",
                     contentArgs = arrayOf<Any>(prNumber),
                     type = NotificationType.WARNING
                 )
             }
-            is WatchedWorktreeRemovalOutcome.RemovalFailed -> {
-                LOG.warn("Could not remove the work tree of PR #$prNumber: ${outcome.output}", outcome.cause)
+            is PullRequestWorktreeRemovalResult.RemovalFailed -> {
+                LOG.warn("Could not remove the work tree of PR #$prNumber: ${result.output}", result.cause)
                 notify(
-                    contentKey = "workspace.watchedProjects.worktree.open.removeFailed",
+                    project = notificationProject,
+                    contentKey = "worktree.removePullRequest.failed",
                     contentArgs = arrayOf<Any>(prNumber),
                     type = NotificationType.ERROR
                 )
             }
         }
-        onFinished()
+        if (notificationProject != null) {
+            onFinished()
+        }
     }
 
-    private fun notify(contentKey: String, contentArgs: Array<Any>, type: NotificationType) {
+    private fun notify(project: Project?, contentKey: String, contentArgs: Array<Any>, type: NotificationType) {
         NotificationGroupManager.getInstance()
             .getNotificationGroup(NOTIFICATION_GROUP_ID)
             .createNotification(
@@ -212,4 +235,16 @@ class PullRequestWorktreeRemovalLauncher(
         private val LOG = logger<PullRequestWorktreeRemovalLauncher>()
         private const val NOTIFICATION_GROUP_ID = "Diffy"
     }
+}
+
+/** The one "Remove PR Work Tree" confirmation, shared by all three views and the bulk flows. */
+internal fun confirmPullRequestWorktreeRemoval(project: Project, message: String): Boolean {
+    return MessageDialogBuilder.yesNo(
+        title = DiffyBundle.message("worktree.removePullRequest.confirm.title"),
+        message = message
+    )
+        .yesText(DiffyBundle.message("worktree.removePullRequest.confirm.yes"))
+        .noText(Messages.getCancelButton())
+        .asWarning()
+        .ask(project)
 }

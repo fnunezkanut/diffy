@@ -118,6 +118,27 @@ class DiffyPluginDescriptorTest {
         }
     }
 
+    @Test
+    fun `plugin xml - should register the Bitbucket branch review presenter`() {
+        // GIVEN
+        val descriptor = pluginDescriptor()
+
+        // WHEN
+        val extensionBlocks = descriptor.getElementsByTagName("extensions")
+        val gitExtensions = (0 until extensionBlocks.length)
+            .mapNotNull { index -> extensionBlocks.item(index) as? Element }
+            .filter { element -> element.getAttribute("defaultExtensionNs") == "Git4Idea" }
+        val presenters = gitExtensions.flatMap { element -> elements(element, "gitBranchReviewPresenter") }
+
+        // THEN
+        assertSoftly {
+            gitExtensions.size shouldBe 1
+            presenters.map { it.getAttribute("implementation") } shouldContainExactly listOf(
+                "com.github.fnunezkanut.bbcloud.git.branchreview.DiffyBranchReviewPresenter"
+            )
+        }
+    }
+
     private data class ServiceRegistration(val serviceInterface: String?, val implementation: String)
 
     /**
@@ -231,6 +252,21 @@ class DiffyPluginDescriptorTest {
             "com.github.fnunezkanut.bbcloud.external.DiffyWorkspaceRestService",
             "com.github.fnunezkanut.bbcloud.external.DiffyOpenStatusRestService",
             "com.github.fnunezkanut.bbcloud.external.DiffyCloneRepositoryRestService"
+        )
+    }
+
+    @Test
+    fun `plugin xml - should register the separate local branch pre-push handler`() {
+        // GIVEN
+        val descriptor = pluginDescriptor()
+
+        // WHEN
+        val extensions = descriptor.getElementsByTagName("extensions").item(0) as Element
+        val handlers = elements(extensions, "prePushHandler")
+
+        // THEN
+        handlers.map { it.getAttribute("implementation") } shouldContainExactly listOf(
+            "com.github.fnunezkanut.bbcloud.git.DiffyAliasPrePushHandler"
         )
     }
 

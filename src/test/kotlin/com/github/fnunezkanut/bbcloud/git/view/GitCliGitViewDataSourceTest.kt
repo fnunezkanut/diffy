@@ -786,19 +786,10 @@ class GitCliGitViewDataSourceTest {
         @Test
         fun `commitArguments - should read the message from the file and keep it verbatim`() {
             // WHEN
-            val arguments = GitCliGitViewDataSource.commitArguments(messageFile = Path.of("/tmp/message.txt"), amend = false)
+            val arguments = GitCliGitViewDataSource.commitArguments(messageFile = Path.of("/tmp/message.txt"))
 
             // THEN
             arguments shouldContainExactly listOf("--cleanup=whitespace", "-F", Path.of("/tmp/message.txt").toString())
-        }
-
-        @Test
-        fun `commitArguments - should add --amend when amending`() {
-            // WHEN
-            val arguments = GitCliGitViewDataSource.commitArguments(messageFile = Path.of("/tmp/message.txt"), amend = true)
-
-            // THEN
-            arguments.last() shouldBe "--amend"
         }
 
         @Test
@@ -825,7 +816,7 @@ class GitCliGitViewDataSourceTest {
             val writeRunner = RecordingWriteRunner()
 
             // WHEN
-            val result = runBlocking { dataSource(writeRunner = writeRunner).commit(message = "- subject\n\n# body", amend = false) }
+            val result = runBlocking { dataSource(writeRunner = writeRunner).commit(message = "- subject\n\n# body") }
 
             // THEN
             val messageFile = Path.of(writeRunner.calls.single().second[2])
@@ -848,7 +839,7 @@ class GitCliGitViewDataSourceTest {
             }
 
             // WHEN
-            val result = runBlocking { dataSource(processRunner = processRunner).commit(message = "m", amend = false) }
+            val result = runBlocking { dataSource(processRunner = processRunner).commit(message = "m") }
 
             // THEN
             result shouldBe GitViewResult.Success(value = 2)
@@ -860,7 +851,7 @@ class GitCliGitViewDataSourceTest {
             val processRunner = GitViewProcessRunner { _, _ -> processOutput(exitCode = 128, stderr = "fatal: bad object") }
 
             // WHEN
-            val result = runBlocking { dataSource(processRunner = processRunner).commit(message = "m", amend = false) }
+            val result = runBlocking { dataSource(processRunner = processRunner).commit(message = "m") }
 
             // THEN
             result shouldBe GitViewResult.Success(value = 0)
@@ -869,7 +860,7 @@ class GitCliGitViewDataSourceTest {
         @Test
         fun `commit - should return the last output line on failure`() {
             // WHEN
-            val result = runBlocking { dataSource(writeRunner = RecordingWriteRunner(success = false)).commit(message = "m", amend = false) }
+            val result = runBlocking { dataSource(writeRunner = RecordingWriteRunner(success = false)).commit(message = "m") }
 
             // THEN
             result shouldBe GitViewResult.Failure(message = "fatal: boom")
@@ -2358,6 +2349,82 @@ class GitCliGitViewDataSourceTest {
                 result shouldBe GitViewResult.Failure(message = "fatal: tag 'v1.0.0' already exists")
                 writeRunner.calls shouldContainExactly listOf(GitCommand.TAG to listOf("v1.0.0", hash))
             }
+        }
+    }
+
+    @Nested
+    inner class AliasPushGuard {
+        private fun remoteProcess(): GitViewProcessRunner {
+            return GitViewProcessRunner { _, _ -> processOutput(exitCode = 0, stderr = "") }
+        }
+
+        @Test
+        fun `pushBranches - should refuse a target that is a separate local review branch`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = remoteProcess(), writeRunner = writeRunner).pushBranches(
+                    remote = "origin",
+                    branches = listOf(
+                        GitPushBranch(
+                            local = "diffy/pr9__feature",
+                            remoteBranch = "diffy/pr9__feature",
+                            setUpstream = false
+                        )
+                    ),
+                    pushAllTags = false
+                )
+            }
+
+            // THEN
+            val failure = result.shouldBeInstanceOf<GitViewResult.Failure>()
+            assertSoftly {
+                failure.message.contains("diffy/pr9__feature") shouldBe true
+                writeRunner.calls.shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `pushBranches - should allow a separate local review branch to update the pull request branch`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = remoteProcess(), writeRunner = writeRunner).pushBranches(
+                    remote = "origin",
+                    branches = listOf(
+                        GitPushBranch(
+                            local = "diffy/pr9__feature",
+                            remoteBranch = "feature",
+                            setUpstream = false
+                        )
+                    ),
+                    pushAllTags = false
+                )
+            }
+
+            // THEN
+            result.shouldBeInstanceOf<GitViewResult.Success<GitPushOutcome>>()
+            writeRunner.calls.first().first shouldBe GitCommand.PUSH
+        }
+
+        @Test
+        fun `push - should refuse a target that is a separate local review branch`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = remoteProcess(), writeRunner = writeRunner)
+                    .push(remote = "origin", branch = "diffy/pr9__feature", setUpstream = true)
+            }
+
+            // THEN
+            result.shouldBeInstanceOf<GitViewResult.Failure>()
+            writeRunner.calls.shouldBeEmpty()
         }
     }
 }

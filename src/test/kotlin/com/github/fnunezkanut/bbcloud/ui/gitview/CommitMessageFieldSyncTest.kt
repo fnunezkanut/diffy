@@ -41,7 +41,7 @@ class CommitMessageFieldSyncTest {
 
         @Test
         fun `fromField - should ignore a text the sync already took from the view model`() {
-            // GIVEN a sync that applied the amend prefill
+            // GIVEN a sync that applied an external prefill
             val sync = CommitMessageFieldSync(initial = "")
             val prefill = sync.fromState(message = "previous message")
 
@@ -128,11 +128,11 @@ class CommitMessageFieldSyncTest {
         }
 
         @Test
-        fun `fromState - should apply the amend prefill once`() {
+        fun `fromState - should apply an external prefill once`() {
             // GIVEN an empty field
             val sync = CommitMessageFieldSync(initial = "")
 
-            // WHEN the view model prefills the amended message
+            // WHEN the view model supplies a message
             val prefill = sync.fromState(message = "previous message")
             val echoed = sync.fromState(message = "previous message")
 

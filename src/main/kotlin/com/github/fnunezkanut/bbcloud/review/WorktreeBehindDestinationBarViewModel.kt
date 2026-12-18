@@ -2,9 +2,14 @@ package com.github.fnunezkanut.bbcloud.review
 
 import androidx.compose.runtime.snapshotFlow
 import com.github.fnunezkanut.bbcloud.bitbucket.ItemCount
+import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestPathMatcher
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestState
+import com.github.fnunezkanut.bbcloud.git.DiffyPrBranchSyncService
 import com.github.fnunezkanut.bbcloud.git.DiffyPullRequestBranchDiffService
+import com.github.fnunezkanut.bbcloud.git.MergeConflictCheckResult
 import com.github.fnunezkanut.bbcloud.git.ProjectGitRepositoryLookup
+import com.github.fnunezkanut.bbcloud.git.SyncNowBlockReason
+import com.github.fnunezkanut.bbcloud.git.SyncNowOutcome
 import com.github.fnunezkanut.bbcloud.ui.air.AirPullRequestRebaser
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.DiffyPullRequestReviewBarRefresh
 import com.intellij.dvcs.repo.Repository
@@ -14,6 +19,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.ui.EditorNotifications
 import git4idea.repo.GitRepository
@@ -28,7 +34,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -60,7 +68,12 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
         val isAncestor: (repository: GitRepository, ancestorRevision: String, descendantRevision: String) -> Boolean,
         val currentRepository: () -> GitRepository?,
         val requestReload: () -> Unit,
+        val checkMergeConflicts: (oursRevision: String, theirsRevision: String) -> MergeConflictCheckResult,
+        val syncNow: suspend (state: BehindDestinationBarUiState) -> SyncNowOutcome,
+        val notifySyncOutcome: (state: BehindDestinationBarUiState, outcome: SyncNowOutcome) -> Unit,
+        val hasUnsavedDocuments: () -> Boolean,
         val gitDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        val edtDispatcher: CoroutineContext? = null,
         val awaitingBitbucketTimeout: Duration = AWAITING_BITBUCKET_TIMEOUT,
         val reloadDebounce: Duration = REBASE_RELOAD_DEBOUNCE,
         val retryDelays: List<Duration> = RELOAD_RETRY_DELAYS
@@ -69,16 +82,25 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
     /** The revisions that decide a rebase phase. A repeated key runs git once. */
     private data class AncestryKey(val head: String?, val sourceRemote: String?, val destinationRemote: String?)
 
+    /** The revisions that decide whether the destination merges cleanly. A repeated key runs git once. */
+    private data class MergeCheckKey(val head: String?, val destinationRemote: String?)
+
     private var dependencies: Dependencies = productionDependencies(project)
     private val mutableState = MutableStateFlow<BehindDestinationBarUiState?>(null)
     private val mutableVisible = MutableStateFlow(false)
     private val mutableRebaseProgress = MutableStateFlow(RebaseProgress.None)
+    private val mutableMergeability = MutableStateFlow(MergeConflictCheckResult.Unknown)
+    private val mutableSyncPhase = MutableStateFlow(SyncNowPhase.Idle)
     private val started = AtomicBoolean(false)
     private val reloadLock = Any()
     private val ancestryLock = Any()
+    private val mergeCheckLock = Any()
+    private val syncLock = Any()
     private var reloadJob: Job? = null
     private var ancestryJob: Job? = null
     private var awaitingJob: Job? = null
+    private var mergeCheckJob: Job? = null
+    private var syncAwaitingJob: Job? = null
     private var lastVisible = false
 
     /** Whether git reports a rebase in the work tree right now. */
@@ -100,6 +122,10 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
     @Volatile
     private var lastAncestryKey: AncestryKey? = null
 
+    /** The tips of the last merge check, so the same revisions do not run git again. */
+    @Volatile
+    private var lastMergeCheckKey: MergeCheckKey? = null
+
     /** Set when the remote tips moved while a git operation was running, so that the reload is not lost. */
     @Volatile
     private var reloadAfterRebase = false
@@ -115,6 +141,15 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
      * counting the pushed commits again. [RebaseProgress.None] lets the bar offer the rebase link.
      */
     val rebaseProgress: StateFlow<RebaseProgress> = mutableRebaseProgress.asStateFlow()
+
+    /**
+     * Whether the local `<remote>/<destination>` merges into the work tree HEAD without conflicts. [Unknown] while the
+     * `git merge-tree` check runs, so the "Sync now" link is only offered for a proven clean merge.
+     */
+    val destinationMergeability: StateFlow<MergeConflictCheckResult> = mutableMergeability.asStateFlow()
+
+    /** Whether a sync runs or waits for Bitbucket to count the pushed merge. */
+    val syncPhase: StateFlow<SyncNowPhase> = mutableSyncPhase.asStateFlow()
 
     /** Whether the bar is shown right now. */
     fun isVisible(): Boolean {
@@ -164,11 +199,17 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
             isRebasedLocally = rebasedLocally,
             isAwaitingBitbucket = awaitingBitbucket
         )
-        if (mutableRebaseProgress.value == progress) {
+        val previous = mutableRebaseProgress.value
+        if (previous == progress) {
             return
         }
         mutableRebaseProgress.value = progress
         LOG.debug("The rebase progress of the work tree is now $progress")
+        val wasAwaiting = previous == RebaseProgress.AwaitingPush || previous == RebaseProgress.AwaitingBitbucket
+        val isSettled = progress == RebaseProgress.None || progress == RebaseProgress.Rebasing
+        if (wasAwaiting && isSettled && mutableSyncPhase.value == SyncNowPhase.Synced) {
+            setSyncPhase(SyncNowPhase.Idle)
+        }
     }
 
     /** Calls [onBannerChanged] whenever the banner state changes, starting with its current value. */
@@ -199,6 +240,11 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
             }
             rebasedLocally = false
             stopAwaitingBitbucket()
+            resetMergeCheck()
+            if (mutableSyncPhase.value != SyncNowPhase.Running) {
+                cancelSyncAwaiting()
+                setSyncPhase(SyncNowPhase.Idle)
+            }
             publishRebaseProgress()
             dependencies.currentRepository()?.let { repository -> refreshAncestry(repository = repository) }
         }
@@ -234,6 +280,11 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
             LOG.info("Rebase onto latest with AI ignored: no behind-destination state")
             return
         }
+        val phase = mutableSyncPhase.value
+        if (phase != SyncNowPhase.Idle) {
+            LOG.info("Rebase onto latest with AI ignored for pull request #${current.pullRequestId}: sync phase is $phase")
+            return
+        }
         val progress = mutableRebaseProgress.value
         if (progress != RebaseProgress.None) {
             LOG.info("Rebase onto latest with AI ignored for pull request #${current.pullRequestId}: rebase progress is $progress")
@@ -245,6 +296,114 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
         }
         LOG.info("Rebase onto latest with AI clicked for pull request #${current.pullRequestId}")
         dependencies.rebaseWithAi(current)
+    }
+
+    /**
+     * Merges the latest remote destination branch into the work tree and pushes it (the "Sync now" link). Called on
+     * the EDT. The work tree is checked again by the service, so a stale link cannot overwrite uncommitted work.
+     */
+    fun syncNow() {
+        val current = mutableState.value
+        if (current == null) {
+            LOG.info("Sync now ignored: no behind-destination state")
+            return
+        }
+        val phase = mutableSyncPhase.value
+        if (phase != SyncNowPhase.Idle) {
+            LOG.info("Sync now ignored for pull request #${current.pullRequestId}: sync phase is $phase")
+            return
+        }
+        val progress = mutableRebaseProgress.value
+        if (progress != RebaseProgress.None) {
+            LOG.info("Sync now ignored for pull request #${current.pullRequestId}: rebase progress is $progress")
+            return
+        }
+        if (dependencies.isRedBarVisible()) {
+            LOG.info("Sync now ignored for pull request #${current.pullRequestId}: the local branches are behind Bitbucket")
+            return
+        }
+        val mergeability = mutableMergeability.value
+        if (mergeability != MergeConflictCheckResult.Clean) {
+            LOG.info("Sync now ignored for pull request #${current.pullRequestId}: mergeability is $mergeability")
+            return
+        }
+        if (dependencies.hasUnsavedDocuments()) {
+            LOG.info("Sync now ignored for pull request #${current.pullRequestId}: the work tree has unsaved documents")
+            dependencies.notifySyncOutcome(current, SyncNowOutcome.NotReady(SyncNowBlockReason.UnsavedDocuments))
+            return
+        }
+        LOG.info("Sync now clicked for pull request #${current.pullRequestId}")
+        setSyncPhase(SyncNowPhase.Running)
+        coroutineScope.launch {
+            try {
+                val outcome = try {
+                    dependencies.syncNow(current)
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (exception: Exception) {
+                    LOG.warn("Sync now failed for pull request #${current.pullRequestId}", exception)
+                    SyncNowOutcome.CheckFailed
+                }
+                withContext(dependencies.edtDispatcher ?: Dispatchers.EDT) {
+                    completeSync(state = current, outcome = outcome)
+                }
+            } finally {
+                if (mutableSyncPhase.value == SyncNowPhase.Running) {
+                    setSyncPhase(SyncNowPhase.Idle)
+                }
+            }
+        }
+    }
+
+    /** Applies the outcome of a finished sync, re-checks the revisions and tells the user. Called on the EDT. */
+    private fun completeSync(state: BehindDestinationBarUiState, outcome: SyncNowOutcome) {
+        val current = mutableState.value
+        val isSamePullRequest = current != null &&
+            current.pullRequestId == state.pullRequestId &&
+            current.sourceBranch == state.sourceBranch &&
+            current.destinationBranch == state.destinationBranch
+        if (outcome is SyncNowOutcome.Pushed && isSamePullRequest) {
+            setSyncPhase(SyncNowPhase.Synced)
+            startSyncAwaitingTimeout()
+            scheduleReload(pullRequestId = state.pullRequestId)
+        } else {
+            setSyncPhase(SyncNowPhase.Idle)
+        }
+        if (isSamePullRequest) {
+            lastMergeCheckKey = null
+            dependencies.currentRepository()?.let { repository -> refreshAncestry(repository = repository) }
+        }
+        dependencies.notifySyncOutcome(state, outcome)
+    }
+
+    /** Waits for Bitbucket to count the pushed merge, then lets the link be offered again if the bar is still shown. */
+    private fun startSyncAwaitingTimeout() {
+        synchronized(syncLock) {
+            syncAwaitingJob?.cancel()
+            syncAwaitingJob = coroutineScope.launch {
+                delay(dependencies.awaitingBitbucketTimeout)
+                if (mutableSyncPhase.value == SyncNowPhase.Synced) {
+                    setSyncPhase(SyncNowPhase.Idle)
+                }
+            }
+        }
+        LOG.debug("The sync was pushed; waiting for Bitbucket to count the commits again")
+    }
+
+    /** Ends the wait for Bitbucket. The caller changes the phase. */
+    private fun cancelSyncAwaiting() {
+        synchronized(syncLock) {
+            syncAwaitingJob?.cancel()
+            syncAwaitingJob = null
+        }
+    }
+
+    private fun setSyncPhase(phase: SyncNowPhase) {
+        if (mutableSyncPhase.value == phase) {
+            return
+        }
+        mutableSyncPhase.value = phase
+        LOG.debug("The sync phase of the work tree is now $phase")
     }
 
     /**
@@ -277,6 +436,7 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
         lastObservedRemoteTips = remoteTips
         val tipsMoved = previous != null && previous != remoteTips
         launchAncestryCheck(repository = repository, tips = tips)
+        launchMergeCheck(tips = tips)
         if (dependencies.isRepositoryRebasing(repository)) {
             if (tipsMoved) {
                 reloadAfterRebase = true
@@ -302,6 +462,7 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
         }
         val tips = dependencies.readTips(repository, source, destination)
         launchAncestryCheck(repository = repository, tips = tips)
+        launchMergeCheck(tips = tips)
     }
 
     /**
@@ -351,6 +512,61 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
             ancestry = ancestry,
             remoteSourceMoved = previousKey != null && previousKey.sourceRemote != key.sourceRemote
         )
+    }
+
+    /**
+     * Checks whether the remote destination merges into HEAD without conflicts, on [dependencies.gitDispatcher]
+     * because `git merge-tree` blocks. The same revisions run git once, and a stale result is dropped.
+     */
+    private fun launchMergeCheck(tips: ObservedBranchTips) {
+        if (mutableState.value == null) {
+            return
+        }
+        val key = MergeCheckKey(head = tips.headRevision, destinationRemote = tips.destinationRemote)
+        synchronized(mergeCheckLock) {
+            if (lastMergeCheckKey == key) {
+                return
+            }
+            lastMergeCheckKey = key
+            mergeCheckJob?.cancel()
+            mutableMergeability.value = MergeConflictCheckResult.Unknown
+            mergeCheckJob = coroutineScope.launch(dependencies.gitDispatcher) {
+                checkMergeability(key = key)
+            }
+        }
+    }
+
+    /** Runs the merge check for [key] and publishes it when those revisions are still current. */
+    private fun checkMergeability(key: MergeCheckKey) {
+        val head = key.head
+        val destination = key.destinationRemote
+        val result = if (head.isNullOrBlank() || destination.isNullOrBlank()) {
+            MergeConflictCheckResult.Unknown
+        } else {
+            try {
+                dependencies.checkMergeConflicts(head, destination)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                LOG.debug("Could not check whether the destination merges cleanly", exception)
+                MergeConflictCheckResult.Unknown
+            }
+        }
+        if (lastMergeCheckKey != key) {
+            return
+        }
+        mutableMergeability.value = result
+        LOG.debug("The merge check of the work tree is now $result")
+    }
+
+    /** Cancels the merge check and clears its result, so a stale `Clean` cannot offer the link. */
+    private fun resetMergeCheck() {
+        synchronized(mergeCheckLock) {
+            mergeCheckJob?.cancel()
+            mergeCheckJob = null
+            lastMergeCheckKey = null
+        }
+        mutableMergeability.value = MergeConflictCheckResult.Unknown
     }
 
     /** Applies a fresh ancestry result. A force push that dropped the destination ends the wait for Bitbucket. */
@@ -430,11 +646,20 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
         if (mutableState.value == newState) {
             return
         }
+        val previous = mutableState.value
         mutableState.value = newState
         if (newState == null) {
             cancelPendingReload()
             stopAwaitingBitbucket()
+            resetMergeCheck()
+            if (mutableSyncPhase.value != SyncNowPhase.Running) {
+                cancelSyncAwaiting()
+                setSyncPhase(SyncNowPhase.Idle)
+            }
             publishRebaseProgress()
+        } else if (previous == null || previous.pullRequestId != newState.pullRequestId) {
+            resetMergeCheck()
+            dependencies.currentRepository()?.let { repository -> refreshAncestry(repository = repository) }
         }
         refreshVisibility()
     }
@@ -453,6 +678,8 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
 
     override fun dispose() {
         cancelPendingReload()
+        resetMergeCheck()
+        cancelSyncAwaiting()
         lastAncestryKey = null
         synchronized(ancestryLock) {
             ancestryJob?.cancel()
@@ -515,8 +742,36 @@ class WorktreeBehindDestinationBarViewModel(private val project: Project, privat
                             WorktreePullRequestPageReloader.getInstance(project).requestReload()
                         }
                     }
-                }
+                },
+                checkMergeConflicts = { oursRevision, theirsRevision ->
+                    DiffyPrBranchSyncService.getInstance(project).checkDestinationConflicts(
+                        oursRevision = oursRevision,
+                        theirsRevision = theirsRevision
+                    )
+                },
+                syncNow = { state ->
+                    DiffyPrBranchSyncService.getInstance(project).mergeDestinationOnUserRequest(
+                        sourceBranch = state.sourceBranch,
+                        destinationBranch = state.destinationBranch
+                    )
+                },
+                notifySyncOutcome = { state, outcome ->
+                    SyncNowNotifier.notify(project = project, state = state, outcome = outcome)
+                },
+                hasUnsavedDocuments = { projectHasUnsavedDocuments(project) }
             )
+        }
+
+        /** Whether any unsaved document belongs to [project]. Read on the EDT. */
+        private fun projectHasUnsavedDocuments(project: Project): Boolean {
+            val basePath = project.basePath ?: return false
+            val normalizedBase = PullRequestPathMatcher.normalize(basePath)
+            val documentManager = FileDocumentManager.getInstance()
+            return documentManager.unsavedDocuments.any { document ->
+                val path = documentManager.getFile(document)?.path ?: return@any false
+                val normalized = PullRequestPathMatcher.normalize(path)
+                normalized == normalizedBase || normalized.startsWith("$normalizedBase/")
+            }
         }
 
         /** Re-collects the editor notifications, because the platform no longer refreshes a single provider. */

@@ -13,6 +13,7 @@ import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.git.DiffyMainBranchAutoUpdateService
 import com.github.fnunezkanut.bbcloud.git.MainBranchAutoUpdateControl
 import com.github.fnunezkanut.bbcloud.settings.DiffySettings
+import com.github.fnunezkanut.bbcloud.ui.air.AirChatBridge
 import com.intellij.openapi.diagnostic.logger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -35,10 +36,15 @@ class DiffySettingsViewModel(
     private val chooseWorkspace: (slugs: List<String>, preselectedSlug: String) -> String?,
     private val confirmReset: () -> Boolean,
     /** Resolved when used, so unit tests never touch the IDE application. */
-    private val mainBranchAutoUpdate: () -> MainBranchAutoUpdateControl = { DiffyMainBranchAutoUpdateService.getInstance() }
+    private val mainBranchAutoUpdate: () -> MainBranchAutoUpdateControl = { DiffyMainBranchAutoUpdateService.getInstance() },
+    /** Resolved when Settings opens, so unit tests never touch the IDE application. */
+    private val airPluginAvailability: () -> Boolean = { AirChatBridge.isAvailable() }
 ) {
     val state: MutableState<SettingsUiState> = mutableStateOf(
-        SettingsUiState(pluginVersionFooter = SetupFooterText.build(resolvePluginVersion()))
+        SettingsUiState(
+            pluginVersionFooter = SetupFooterText.build(resolvePluginVersion()),
+            isAirPluginAvailable = airPluginAvailability()
+        )
     )
 
     // True while this view model owns the active OAuth login, so it does not react to its own finish as "external".
@@ -118,6 +124,28 @@ class DiffySettingsViewModel(
         LOG.info("User changed 'Auto-update main branches' on Settings: enabled=$enabled")
         DiffySettings.getInstance().autoUpdateMainBranches = enabled
         mainBranchAutoUpdate().onSettingChanged(enabled = enabled)
+    }
+
+    /** Persists the "Use a separate local branch for pull request work trees" choice at once. */
+    fun onSeparatePullRequestWorktreeBranchChanged(enabled: Boolean) {
+        LOG.info("User changed 'Use a separate local branch for pull request work trees' on Settings: enabled=$enabled")
+        DiffySettings.getInstance().separatePullRequestWorktreeBranch = enabled
+    }
+
+    /** Whether new pull request work trees use their own local branch ("Use a separate local branch..." on Settings). */
+    fun isSeparatePullRequestWorktreeBranchEnabled(): Boolean {
+        return DiffySettings.getInstance().separatePullRequestWorktreeBranch
+    }
+
+    /** Persists the "Copy files listed in .worktreeinclude into new work trees" choice at once. */
+    fun onCopyWorktreeIncludeFilesChanged(enabled: Boolean) {
+        LOG.info("User changed 'Copy .worktreeinclude files into new work trees' on Settings: enabled=$enabled")
+        DiffySettings.getInstance().copyWorktreeIncludeFiles = enabled
+    }
+
+    /** Whether new work trees receive the local files matched by the source clone's `.worktreeinclude`. */
+    fun isCopyWorktreeIncludeFilesEnabled(): Boolean {
+        return DiffySettings.getInstance().copyWorktreeIncludeFiles
     }
 
     /**

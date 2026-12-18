@@ -7,9 +7,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.MultiParagraphIntrinsics
+import androidx.compose.ui.text.resolveDefaults
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Text
+import kotlin.math.ceil
 
 private const val ELLIPSIS = "…"
 
@@ -32,13 +38,26 @@ fun middleEllipsize(text: String, keep: Int): String {
 /** A single-line text that collapses its middle into an ellipsis when it does not fit, keeping the end visible. */
 @Composable
 fun MiddleEllipsisText(text: String, color: Color, modifier: Modifier = Modifier) {
-    val measurer = rememberTextMeasurer()
-    val style = JewelTheme.defaultTextStyle.copy(color = color)
+    val density = LocalDensity.current
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    val layoutDirection = LocalLayoutDirection.current
+    val style = resolveDefaults(
+        style = JewelTheme.defaultTextStyle.copy(color = color),
+        direction = layoutDirection
+    )
     BoxWithConstraints(modifier = modifier) {
         val maxWidth = constraints.maxWidth
-        val shown = remember(text, maxWidth, style) {
+        val shown = remember(text, maxWidth, style, density, fontFamilyResolver, layoutDirection) {
             fun fits(candidate: String): Boolean {
-                return measurer.measure(text = candidate, style = style, softWrap = false, maxLines = 1).size.width <= maxWidth
+                val intrinsics = MultiParagraphIntrinsics(
+                    annotatedString = AnnotatedString(candidate),
+                    style = style,
+                    placeholders = emptyList(),
+                    density = density,
+                    fontFamilyResolver = fontFamilyResolver,
+                    softWrap = false
+                )
+                return ceil(intrinsics.maxIntrinsicWidth).toInt() <= maxWidth
             }
             if (!constraints.hasBoundedWidth || fits(candidate = text)) {
                 text

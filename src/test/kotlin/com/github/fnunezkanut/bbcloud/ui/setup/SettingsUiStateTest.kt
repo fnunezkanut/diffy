@@ -53,4 +53,24 @@ class SettingsUiStateTest {
             ).hasStoredButNotWorkingCredentials shouldBe false
         }
     }
+
+    @Test
+    fun `showAirPluginBanner - should be true only when Air is unavailable`() {
+        assertSoftly {
+            // Default state assumes Air is available, so existing test/preview constructions show no banner.
+            SettingsUiState(pluginVersionFooter = "x").showAirPluginBanner shouldBe false
+
+            // Air missing or disabled.
+            SettingsUiState(
+                pluginVersionFooter = "x",
+                isAirPluginAvailable = false
+            ).showAirPluginBanner shouldBe true
+
+            // Air installed and enabled.
+            SettingsUiState(
+                pluginVersionFooter = "x",
+                isAirPluginAvailable = true
+            ).showAirPluginBanner shouldBe false
+        }
+    }
 }

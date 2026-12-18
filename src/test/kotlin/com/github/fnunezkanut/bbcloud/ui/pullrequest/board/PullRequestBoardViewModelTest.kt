@@ -247,7 +247,7 @@ class PullRequestBoardViewModelTest {
     }
 
     @Test
-    fun `moves to Draft - should call MarkAsDraft from PendingReview and RequiresChanges`() {
+    fun `drops to Draft - should call MarkAsDraft from PendingReview and RequiresChanges`() {
         // GIVEN one ordinary open card and one with requested changes
         val reviewer = PullRequestReviewer(
             uuid = "{reviewer}",
@@ -276,8 +276,8 @@ class PullRequestBoardViewModelTest {
                 PullRequestBoardColumn.RequiresChanges
             }
 
-            // WHEN the hover action requests a draft
-            viewModel.onMoveRequested(
+            // WHEN the card is dropped on Draft
+            viewModel.onCardDropped(
                 card = cardIn(viewModel = viewModel, column = sourceColumn),
                 target = PullRequestBoardColumn.Draft
             )
@@ -320,12 +320,12 @@ class PullRequestBoardViewModelTest {
         val pendingReview = cardIn(viewModel = viewModel, column = PullRequestBoardColumn.PendingReview)
         val resolved = cardIn(viewModel = viewModel, column = PullRequestBoardColumn.Resolved)
 
-        // WHEN invalid drops and a closed card are submitted
+        // WHEN invalid, closed-card and pending-move drops are submitted
         viewModel.onCardDropped(card = draft, target = PullRequestBoardColumn.RequiresChanges)
         viewModel.onCardDropped(card = draft, target = PullRequestBoardColumn.Resolved)
         viewModel.onCardDropped(card = pendingReview, target = PullRequestBoardColumn.RequiresChanges)
         viewModel.onCardDropped(card = resolved, target = PullRequestBoardColumn.Draft)
-        viewModel.onMoveRequested(card = draft.copy(isMovePending = true), target = PullRequestBoardColumn.PendingReview)
+        viewModel.onCardDropped(card = draft.copy(isMovePending = true), target = PullRequestBoardColumn.PendingReview)
 
         // THEN no details read or write starts
         assertSoftly {
@@ -355,7 +355,7 @@ class PullRequestBoardViewModelTest {
         val draft = cardIn(viewModel = viewModel, column = PullRequestBoardColumn.Draft)
 
         // WHEN the move is requested
-        viewModel.onMoveRequested(card = draft, target = PullRequestBoardColumn.PendingReview)
+        viewModel.onCardDropped(card = draft, target = PullRequestBoardColumn.PendingReview)
 
         // THEN the card returns to Draft and the failure is delegated
         assertSoftly {
@@ -386,7 +386,7 @@ class PullRequestBoardViewModelTest {
         val draft = cardIn(viewModel = viewModel, column = PullRequestBoardColumn.Draft)
 
         // WHEN the move is requested
-        viewModel.onMoveRequested(card = draft, target = PullRequestBoardColumn.PendingReview)
+        viewModel.onCardDropped(card = draft, target = PullRequestBoardColumn.PendingReview)
 
         // THEN no failure balloon appears and the listing reloads
         assertSoftly {
@@ -412,7 +412,7 @@ class PullRequestBoardViewModelTest {
             )
         )
         viewModel.onListingChanged(listing = staleListing, isNotConfigured = false)
-        viewModel.onMoveRequested(
+        viewModel.onCardDropped(
             card = cardIn(viewModel = viewModel, column = PullRequestBoardColumn.Draft),
             target = PullRequestBoardColumn.PendingReview
         )

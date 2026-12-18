@@ -113,9 +113,15 @@ internal fun sidebarRowBackground(highlighted: Boolean, contextMenuOpen: Boolean
  * Rename Branch sits directly above Delete Branch. It is hidden for `main` and `master`; for every other local
  * branch it is shown disabled while a merge, rebase, cherry-pick or revert is in progress, while another branch
  * write runs, and for a branch checked out by a pull request work tree.
+ * Right-clicking a linked PR work tree row offers Open Directory (folder icon, hidden when the folder is missing) and
+ * Remove PR Work Tree (delete icon). A missing PR work tree row offers only Remove PR Work Tree. The `diffy/pr<N>`
+ * branch row under that work tree offers Remove PR Work Tree directly below Attach/Detach to Work Tree.
  * Right-clicking a branch under Remotes offers Checkout, Copy Branch Name,
  * Delete and Create Pull Request. Right-clicking a stash offers Apply Stash and Delete Stash.
  * Rows with a context menu use the IDE's inactive tree selection fill while the menu is open.
+ * When the repository has at least one linked work tree, a "Cleanup All Work Trees" button sits at the bottom of the
+ * sidebar; it removes every linked work tree (the work tree of this window last, closing it) after one confirmation
+ * that warns about uncommitted changes.
  */
 @Composable
 internal fun GitViewSidebar(
@@ -136,10 +142,13 @@ internal fun GitViewSidebar(
     onStashClick: (GitStashEntry) -> Unit,
     onStashDelete: (GitStashEntry) -> Unit,
     onOpenWorktreeDirectory: (Path) -> Unit,
+    onRemovePullRequestWorktree: (LocalWorktreeNode) -> Unit,
+    onCleanupWorktrees: () -> Unit,
     userHome: Path
 ) {
     val state = viewModel.state.value
     val content = filteredSidebar(state = state)
+    val cleanupTargets = cleanupWorktreeTargets(state = state)
     val collapsed = state.collapsedSidebarSections
     val missingOnRemote = localBranchesMissingOnRemote(refs = state.refs)
     val syncBadges = branchSyncBadges(refs = state.refs, remoteNames = state.remoteNames)
@@ -227,6 +236,9 @@ internal fun GitViewSidebar(
                             collapsed = nodeCollapsed,
                             onToggle = { viewModel.toggleWorktreeNode(path = path) },
                             onOpenWorktreeDirectory = onOpenWorktreeDirectory,
+                            removeOffered = pullRequestWorktreeRemovalOffered(node = node),
+                            removeEnabled = pullRequestWorktreeRemovalEnabled(state = state),
+                            onRemovePullRequestWorktree = { onRemovePullRequestWorktree(node) },
                             userHome = userHome
                         )
                     }
@@ -266,6 +278,12 @@ internal fun GitViewSidebar(
                                 detachWorktree = branchShowsDetach(ref = ref, state = state),
                                 detachWorktreeEnabled = worktreeDetachEnabled(ref = ref, state = state),
                                 onDetachWorktree = { onDetachWorktree(ref) },
+                                removePullRequestWorktree = pullRequestWorktreeRemovalOfferedForBranch(
+                                    node = node,
+                                    ref = ref
+                                ),
+                                removePullRequestWorktreeEnabled = pullRequestWorktreeRemovalEnabled(state = state),
+                                onRemovePullRequestWorktree = { onRemovePullRequestWorktree(node) },
                                 onSelect = { viewModel.jumpToCommit(hash = ref.targetHash) },
                                 onCheckout = { trigger -> onLocalBranchCheckout(ref, trigger) }
                             )
@@ -372,6 +390,9 @@ internal fun GitViewSidebar(
                     }
                 }
             }
+        }
+        if (cleanupTargets.isNotEmpty()) {
+            WorktreeCleanupBar(onClick = onCleanupWorktrees)
         }
     }
 }
@@ -583,62 +604,93 @@ internal fun worktreeFolderIcon(isMainWorktree: Boolean, isMissing: Boolean): Ic
     return if (isMissing) DiffyPluginIcons.worktreeLinkedMissing else DiffyPluginIcons.worktreeLinked
 }
 
-/** A worktree of the Local section: its folder name, the pull request tag and a home-relative path when possible. */
+/**
+ * The title of a worktree row: `PR #<n>` for a Diffy PR work tree, whose folder name only repeats the repository slug
+ * and the number, otherwise the folder name.
+ */
+internal fun worktreeRowLabel(node: LocalWorktreeNode): String {
+    val pullRequestId = node.location.pullRequestId ?: return node.folderName
+    return DiffyBundle.message("gitView.sidebar.worktree.prTag", pullRequestId)
+}
+
+/** A worktree of the Local section: its folder name (or `PR #<n>` for a PR work tree) and a home-relative path when possible. */
 @Composable
-private fun WorktreeNodeRow(node: LocalWorktreeNode, collapsed: Boolean, onToggle: () -> Unit, onOpenWorktreeDirectory: (Path) -> Unit, userHome: Path) {
+private fun WorktreeNodeRow(
+    node: LocalWorktreeNode,
+    collapsed: Boolean,
+    onToggle: () -> Unit,
+    onOpenWorktreeDirectory: (Path) -> Unit,
+    removeOffered: Boolean,
+    removeEnabled: Boolean,
+    onRemovePullRequestWorktree: () -> Unit,
+    userHome: Path
+) {
     val muted = node.location.isMissing
-    SidebarContextMenuArea(
-        items = {
-            if (node.location.isMissing) {
-                emptyList()
-            } else {
-                listOf(
-                    ContextMenuItem(label = DiffyBundle.message("gitView.sidebar.worktree.openDirectory")) {
-                        onOpenWorktreeDirectory(node.location.path)
+    CompositionLocalProvider(LocalContextMenuRepresentation provides ContextMenuRepresentation) {
+        SidebarContextMenuArea(
+            items = {
+                buildList {
+                    if (!node.location.isMissing) {
+                        add(
+                            ContextMenuItemOption(
+                                icon = AllIconsKeys.Nodes.Folder,
+                                actionType = null,
+                                label = DiffyBundle.message("gitView.sidebar.worktree.openDirectory"),
+                                action = { onOpenWorktreeDirectory(node.location.path) }
+                            )
+                        )
+                    }
+                    if (removeOffered) {
+                        add(
+                            ContextMenuItemOption(
+                                icon = AllIconsKeys.General.Delete,
+                                actionType = null,
+                                enabled = removeEnabled,
+                                label = DiffyBundle.message("gitView.sidebar.worktree.removePullRequest"),
+                                action = onRemovePullRequestWorktree
+                            )
+                        )
+                    }
+                }
+            },
+            enabled = !node.location.isMissing || removeOffered
+        ) { contextMenuOpen ->
+            DiffyTooltip(tooltip = { Text(text = worktreeTooltipLine(location = node.location)) }) {
+                SidebarRow(
+                    depth = 1,
+                    text = worktreeRowLabel(node = node),
+                    bold = node.isCurrent,
+                    muted = muted,
+                    onClick = onToggle,
+                    contextMenuOpen = contextMenuOpen,
+                    leading = {
+                        Icon(key = if (collapsed) AllIconsKeys.General.ChevronRight else AllIconsKeys.General.ChevronDown, contentDescription = null)
+                        Icon(
+                            key = worktreeFolderIcon(
+                                isMainWorktree = node.location.isMainWorktree,
+                                isMissing = node.location.isMissing
+                            ),
+                            contentDescription = null
+                        )
+                    },
+                    trailing = {
+                        if (node.isBare) {
+                            Text(text = DiffyBundle.message("gitView.sidebar.worktree.bare"), color = contextHelpForeground(), maxLines = 1)
+                        }
+                        MiddleEllipsisText(
+                            text = worktreeDisplayPath(path = node.location.path, userHome = userHome),
+                            color = contextHelpForeground(),
+                            modifier = Modifier.weight(weight = 1f, fill = false)
+                        )
+                        if (node.location.isMissing) {
+                            Icon(key = AllIconsKeys.General.Warning, contentDescription = DiffyBundle.message("gitView.worktree.missing"))
+                        }
+                        if (node.location.isGitLocked) {
+                            Icon(key = AllIconsKeys.Nodes.Locked, contentDescription = DiffyBundle.message("gitView.worktree.gitLocked"))
+                        }
                     }
                 )
             }
-        },
-        enabled = !node.location.isMissing
-    ) { contextMenuOpen ->
-        DiffyTooltip(tooltip = { Text(text = worktreeTooltipLine(location = node.location)) }) {
-            SidebarRow(
-                depth = 1,
-                text = node.folderName,
-                bold = node.isCurrent,
-                muted = muted,
-                onClick = onToggle,
-                contextMenuOpen = contextMenuOpen,
-                leading = {
-                    Icon(key = if (collapsed) AllIconsKeys.General.ChevronRight else AllIconsKeys.General.ChevronDown, contentDescription = null)
-                    Icon(
-                        key = worktreeFolderIcon(
-                            isMainWorktree = node.location.isMainWorktree,
-                            isMissing = node.location.isMissing
-                        ),
-                        contentDescription = null
-                    )
-                },
-                trailing = {
-                    node.location.pullRequestId?.let { id ->
-                        Text(text = DiffyBundle.message("gitView.sidebar.worktree.prTag", id), color = contextHelpForeground(), maxLines = 1)
-                    }
-                    if (node.isBare) {
-                        Text(text = DiffyBundle.message("gitView.sidebar.worktree.bare"), color = contextHelpForeground(), maxLines = 1)
-                    }
-                    MiddleEllipsisText(
-                        text = worktreeDisplayPath(path = node.location.path, userHome = userHome),
-                        color = contextHelpForeground(),
-                        modifier = Modifier.weight(weight = 1f, fill = false)
-                    )
-                    if (node.location.isMissing) {
-                        Icon(key = AllIconsKeys.General.Warning, contentDescription = DiffyBundle.message("gitView.worktree.missing"))
-                    }
-                    if (node.location.isGitLocked) {
-                        Icon(key = AllIconsKeys.Nodes.Locked, contentDescription = DiffyBundle.message("gitView.worktree.gitLocked"))
-                    }
-                }
-            )
         }
     }
 }
@@ -685,6 +737,9 @@ private fun LocalBranchRow(
     onCreatePullRequest: () -> Unit,
     onAttachWorktree: () -> Unit,
     onDetachWorktree: () -> Unit,
+    removePullRequestWorktree: Boolean,
+    removePullRequestWorktreeEnabled: Boolean,
+    onRemovePullRequestWorktree: () -> Unit,
     onSelect: () -> Unit,
     onCheckout: (LocalBranchCheckoutTrigger) -> Unit
 ) {
@@ -755,6 +810,17 @@ private fun LocalBranchRow(
                                 enabled = attachWorktreeEnabled,
                                 label = DiffyBundle.message("gitView.sidebar.branch.attachWorktree"),
                                 action = onAttachWorktree
+                            )
+                        )
+                    }
+                    if (removePullRequestWorktree) {
+                        add(
+                            ContextMenuItemOption(
+                                icon = AllIconsKeys.General.Delete,
+                                actionType = null,
+                                enabled = removePullRequestWorktreeEnabled,
+                                label = DiffyBundle.message("gitView.sidebar.worktree.removePullRequest"),
+                                action = onRemovePullRequestWorktree
                             )
                         )
                     }

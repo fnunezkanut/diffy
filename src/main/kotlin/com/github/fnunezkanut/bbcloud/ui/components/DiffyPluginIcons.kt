@@ -47,6 +47,16 @@ internal object DiffyPluginIcons {
         iconClass = DiffyPluginIcons::class.java
     )
 
+    /**
+     * The chain-link glyph shared by the comment composer's Markdown link button and Visual Git's local/upstream
+     * name-mapping row. It reuses the vendored Markdown plugin SVG and its `_dark` variant.
+     */
+    val linkChain: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/expui/commentToolbar/link.svg",
+        newUiPath = "icons/expui/commentToolbar/link.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
     /** The Bitbucket glyph of the Remotes header in Visual Git: a bucket with a diamond. It is drawn for this plugin. */
     val remoteBitbucket: IntelliJIconKey = IntelliJIconKey(
         oldUiPath = "icons/expui/gitview/remoteBitbucket.svg",
