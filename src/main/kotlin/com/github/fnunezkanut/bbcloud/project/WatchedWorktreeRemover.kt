@@ -23,11 +23,15 @@ internal class WatchedWorktreeRemover(
         return when (
             val result = removeWorktree(sourceCheckoutRoot, worktreePath, workTreeDirectory)
         ) {
-            WorktreeRemovalResult.Success -> WatchedWorktreeRemovalOutcome.Removed
-            is WorktreeRemovalResult.Failed -> WatchedWorktreeRemovalOutcome.RemovalFailed(
-                output = result.output,
-                cause = result.cause
-            )
+            WorktreeRemovalResult.Success -> {
+                WatchedWorktreeRemovalOutcome.Removed
+            }
+            is WorktreeRemovalResult.Failed -> {
+                WatchedWorktreeRemovalOutcome.RemovalFailed(
+                    output = result.output,
+                    cause = result.cause
+                )
+            }
         }
     }
 }

@@ -60,20 +60,26 @@ class PullRequestInlineCommentIndex private constructor(private val anchorsByPat
                     val endLine = root.inlineLineEnd ?: startLine
                     val side = root.inlineSide
                     val anchor = when {
-                        startLine != null && endLine != null && side != null -> InlineCommentAnchor(
-                            startLine = startLine,
-                            endLine = endLine,
-                            side = side,
-                            thread = thread
-                        )
-                        startLine == null -> InlineCommentAnchor(
-                            startLine = 1,
-                            endLine = 1,
-                            side = InlineCommentSide.AFTER,
-                            thread = thread,
-                            isFileScoped = true
-                        )
-                        else -> return@forEach
+                        startLine != null && endLine != null && side != null -> {
+                            InlineCommentAnchor(
+                                startLine = startLine,
+                                endLine = endLine,
+                                side = side,
+                                thread = thread
+                            )
+                        }
+                        startLine == null -> {
+                            InlineCommentAnchor(
+                                startLine = 1,
+                                endLine = 1,
+                                side = InlineCommentSide.AFTER,
+                                thread = thread,
+                                isFileScoped = true
+                            )
+                        }
+                        else -> {
+                            return@forEach
+                        }
                     }
                     getOrPut(normalizedPath) { mutableListOf() }.add(anchor)
                 }

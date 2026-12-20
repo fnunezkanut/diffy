@@ -441,7 +441,7 @@ private fun CardSendToAirButton(comment: PullRequestComment, host: CommentThread
     val label = DiffyBundle.message("main.branch.comments.actions.sendToAir")
     DiffyTooltip(tooltip = { Text(text = label) }) {
         DiffyCompactOutlinedIconButton(
-            icon = DiffyPluginIcons.sendToAir,
+            icon = DiffyPluginIcons.aiSparkle,
             contentDescription = label,
             outlineColor = ActionButtonOutlines.blue(),
             enabled = !comment.isDeleted && !host.isUpdating(commentId = comment.id),

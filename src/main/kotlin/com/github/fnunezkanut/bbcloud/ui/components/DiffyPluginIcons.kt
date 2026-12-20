@@ -48,6 +48,16 @@ internal object DiffyPluginIcons {
     )
 
     /**
+     * The Squash button glyph: three commit circles on the left joined by lines into one larger circle on the right.
+     * It is drawn for this plugin and is not copied from the JetBrains icons. `_dark` variants use lighter tints.
+     */
+    val gitViewSquash: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/gitViewSquash.svg",
+        newUiPath = "icons/expui/toolbar/gitViewSquash.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /**
      * The chain-link glyph shared by the comment composer's Markdown link button and Visual Git's local/upstream
      * name-mapping row. It reuses the vendored Markdown plugin SVG and its `_dark` variant.
      */
@@ -124,17 +134,16 @@ internal object DiffyPluginIcons {
         iconClass = DiffyPluginIcons::class.java
     )
 
-    /** The Send to Air glyph. It is drawn for this plugin and is not copied from the JetBrains Air plugin. */
-    val sendToAir: IntelliJIconKey = IntelliJIconKey(
-        oldUiPath = "icons/sendToAir.svg",
-        newUiPath = "icons/sendToAir.svg",
-        iconClass = DiffyPluginIcons::class.java
-    )
-
-    /** The Review with AI glyph: a magnifying glass with a sparkle. It is drawn for this plugin and is not copied from JetBrains icons. */
-    val reviewWithAi: IntelliJIconKey = IntelliJIconKey(
-        oldUiPath = "icons/reviewWithAi.svg",
-        newUiPath = "icons/reviewWithAi.svg",
+    /**
+     * The AI action glyph: a plugin green four-point star with a plugin purple dot in its bottom-right corner. It
+     * marks every action that hands work to an AI agent (Explain this PR, Review this PR, Send this comment to Air,
+     * Rebase onto latest with AI and the Checks card's Rebase with AI). It is drawn for this plugin and is not
+     * copied from any vendor logo. `_dark` variants use a lighter green #5FB870 and purple #B57EDC for contrast on
+     * dark themes. `@20x20` and `@32x32` variants are drawn on their own grids for future toolbar and 32 px uses.
+     */
+    val aiSparkle: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/aiSparkle.svg",
+        newUiPath = "icons/aiSparkle.svg",
         iconClass = DiffyPluginIcons::class.java
     )
 

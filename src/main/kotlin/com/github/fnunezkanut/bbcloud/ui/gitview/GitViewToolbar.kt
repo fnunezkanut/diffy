@@ -60,7 +60,8 @@ private data class ToolbarButton(
  * call the IntelliJ git actions and hide when the action is missing. Commit, Push and Branch are native Diffy buttons; Push opens the Visual Git dialog and
  * stays visible as long as the repository has a remote and a local branch. Branch opens the Diffy New Branch dialog
  * and is disabled without a commit or while a git operation runs. Stashing is done from the pending files header
- * (Stash selected).
+ * (Stash selected). Squash appears while two or more commits are selected; it is dimmed with a reason tooltip when the
+ * selection cannot be squashed.
  */
 @Composable
 internal fun GitViewToolbar(
@@ -71,12 +72,59 @@ internal fun GitViewToolbar(
     pullTooltip: String?,
     branchEnabled: Boolean,
     branchDisabledTooltip: String?,
+    squashAvailability: SquashAvailability,
     onPushClicked: () -> Unit,
     onPullClicked: () -> Unit,
     onCommitClicked: () -> Unit,
-    onBranchClicked: () -> Unit
+    onBranchClicked: () -> Unit,
+    onSquashClicked: () -> Unit
 ) {
     val commitTooltip = if (uncommittedCount > 0) DiffyBundle.message("gitView.toolbar.commit.tooltip.count", uncommittedCount) else null
+    val historyButtons = buildList<ToolbarButton> {
+        add(
+            ToolbarButton(
+                icon = AllIconsKeys.Vcs.Branch,
+                name = "branch",
+                action = null,
+                onClick = onBranchClicked,
+                tooltip = branchDisabledTooltip,
+                enabled = branchEnabled
+            )
+        )
+        add(
+            ToolbarButton(
+                icon = AllIconsKeys.Vcs.Merge,
+                name = "merge",
+                action = GitViewPlatformAction.MERGE,
+                onClick = null
+            )
+        )
+        if (squashAvailability !is SquashAvailability.Hidden) {
+            add(
+                ToolbarButton(
+                    icon = DiffyPluginIcons.gitViewSquash,
+                    name = "squash",
+                    action = null,
+                    onClick = onSquashClicked,
+                    tooltip = when (squashAvailability) {
+                        is SquashAvailability.Ready -> {
+                            DiffyBundle.message(
+                                "gitView.toolbar.squash.tooltip.count",
+                                squashAvailability.plan.commits.size
+                            )
+                        }
+                        is SquashAvailability.Blocked -> {
+                            squashBlockerTooltip(blocker = squashAvailability.blocker)
+                        }
+                        SquashAvailability.Hidden -> {
+                            null
+                        }
+                    },
+                    enabled = squashAvailability is SquashAvailability.Ready
+                )
+            )
+        }
+    }
     val groups = listOf(
         listOf(
             ToolbarButton(
@@ -105,17 +153,7 @@ internal fun GitViewToolbar(
             ),
             ToolbarButton(icon = AllIconsKeys.Vcs.Fetch, name = "fetch", action = GitViewPlatformAction.FETCH, onClick = null)
         ),
-        listOf(
-            ToolbarButton(
-                icon = AllIconsKeys.Vcs.Branch,
-                name = "branch",
-                action = null,
-                onClick = onBranchClicked,
-                tooltip = branchDisabledTooltip,
-                enabled = branchEnabled
-            ),
-            ToolbarButton(icon = AllIconsKeys.Vcs.Merge, name = "merge", action = GitViewPlatformAction.MERGE, onClick = null)
-        )
+        historyButtons
     )
     Row(
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),

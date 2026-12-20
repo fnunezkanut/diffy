@@ -103,48 +103,62 @@ internal fun WorktreeBehindDestinationBar(
                         )
                     }
                     when (syncNowLinkMode) {
-                        SyncNowLinkMode.Link -> SyncNowLink(
-                            onClick = onSyncNow,
-                            tooltip = DiffyBundle.message(
-                                "worktree.behindDestinationBar.syncNow.tooltip",
-                                state.destinationBranch,
-                                state.sourceBranch
+                        SyncNowLinkMode.Link -> {
+                            SyncNowLink(
+                                onClick = onSyncNow,
+                                tooltip = DiffyBundle.message(
+                                    "worktree.behindDestinationBar.syncNow.tooltip",
+                                    state.destinationBranch,
+                                    state.sourceBranch
+                                )
                             )
-                        )
-                        SyncNowLinkMode.InProgress -> SyncInProgressText(
-                            tooltip = DiffyBundle.message(
-                                "worktree.behindDestinationBar.syncInProgress.tooltip",
-                                state.destinationBranch,
-                                state.sourceBranch
+                        }
+                        SyncNowLinkMode.InProgress -> {
+                            SyncInProgressText(
+                                tooltip = DiffyBundle.message(
+                                    "worktree.behindDestinationBar.syncInProgress.tooltip",
+                                    state.destinationBranch,
+                                    state.sourceBranch
+                                )
                             )
-                        )
-                        SyncNowLinkMode.AwaitingBitbucket -> SyncInProgressText(
-                            tooltip = DiffyBundle.message(
-                                "worktree.behindDestinationBar.syncAwaitingBitbucket.tooltip",
-                                state.destinationBranch
+                        }
+                        SyncNowLinkMode.AwaitingBitbucket -> {
+                            SyncInProgressText(
+                                tooltip = DiffyBundle.message(
+                                    "worktree.behindDestinationBar.syncAwaitingBitbucket.tooltip",
+                                    state.destinationBranch
+                                )
                             )
-                        )
-                        SyncNowLinkMode.Hidden -> Unit
+                        }
+                        SyncNowLinkMode.Hidden -> {}
                     }
                 }
                 when (rebaseLinkMode) {
-                    RebaseLinkMode.Link -> RebaseWithAiLink(onClick = onRebaseWithAi)
-                    RebaseLinkMode.InProgress -> RebaseInProgressText(
-                        tooltip = DiffyBundle.message("worktree.behindDestinationBar.rebaseInProgress.tooltip")
-                    )
-                    RebaseLinkMode.AwaitingPush -> RebaseInProgressText(
-                        tooltip = DiffyBundle.message(
-                            "worktree.behindDestinationBar.awaitingPush.tooltip",
-                            state.destinationBranch
+                    RebaseLinkMode.Link -> {
+                        RebaseWithAiLink(onClick = onRebaseWithAi)
+                    }
+                    RebaseLinkMode.InProgress -> {
+                        RebaseInProgressText(
+                            tooltip = DiffyBundle.message("worktree.behindDestinationBar.rebaseInProgress.tooltip")
                         )
-                    )
-                    RebaseLinkMode.AwaitingBitbucket -> RebaseInProgressText(
-                        tooltip = DiffyBundle.message(
-                            "worktree.behindDestinationBar.awaitingBitbucket.tooltip",
-                            state.destinationBranch
+                    }
+                    RebaseLinkMode.AwaitingPush -> {
+                        RebaseInProgressText(
+                            tooltip = DiffyBundle.message(
+                                "worktree.behindDestinationBar.awaitingPush.tooltip",
+                                state.destinationBranch
+                            )
                         )
-                    )
-                    RebaseLinkMode.Hidden -> Unit
+                    }
+                    RebaseLinkMode.AwaitingBitbucket -> {
+                        RebaseInProgressText(
+                            tooltip = DiffyBundle.message(
+                                "worktree.behindDestinationBar.awaitingBitbucket.tooltip",
+                                state.destinationBranch
+                            )
+                        )
+                    }
+                    RebaseLinkMode.Hidden -> {}
                 }
             }
         }
@@ -160,7 +174,7 @@ private fun RebaseWithAiLink(onClick: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(LINK_ICON_GAP)
         ) {
             Icon(
-                key = DiffyPluginIcons.sendToAir,
+                key = DiffyPluginIcons.aiSparkle,
                 contentDescription = null,
                 modifier = Modifier.clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand)
             )

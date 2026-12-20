@@ -28,6 +28,12 @@ interface GitViewPullRequestSource {
 
     /** Opens [prNumber] in its own PR work tree window, or focuses that window. Returns at once; the work runs in the background. */
     fun openPullRequest(workspace: String, repoSlug: String, prNumber: Long)
+
+    /**
+     * The repository's Bitbucket `mainbranch` name, or null when it is not configured, not signed in or the lookup
+     * fails. Called off the EDT.
+     */
+    suspend fun loadMainBranchName(workspace: String, repoSlug: String): String?
 }
 
 /** No pull requests: used for repositories without a Bitbucket remote and as the default in tests. */
@@ -41,5 +47,9 @@ internal object NoGitViewPullRequests : GitViewPullRequestSource {
     }
 
     override fun openPullRequest(workspace: String, repoSlug: String, prNumber: Long) {
+    }
+
+    override suspend fun loadMainBranchName(workspace: String, repoSlug: String): String? {
+        return null
     }
 }

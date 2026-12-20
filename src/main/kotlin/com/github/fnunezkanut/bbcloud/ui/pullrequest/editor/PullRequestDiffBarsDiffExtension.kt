@@ -294,16 +294,20 @@ class PullRequestDiffBarsDiffExtension : DiffExtension() {
                 } else {
                     val diffCommentService = DiffyPullRequestDiffCommentService.getInstance(project)
                     when (commentScope) {
-                        ReviewBarCommentScope.FileScoped -> diffCommentService.openFileScopedComposer(
-                            editor = editor,
-                            relativePath = relativePath,
-                            pullRequestId = pullRequestId
-                        )
-                        ReviewBarCommentScope.PullRequestLevel -> diffCommentService.openPullRequestLevelComposer(
-                            editor = editor,
-                            relativePath = relativePath,
-                            pullRequestId = pullRequestId
-                        )
+                        ReviewBarCommentScope.FileScoped -> {
+                            diffCommentService.openFileScopedComposer(
+                                editor = editor,
+                                relativePath = relativePath,
+                                pullRequestId = pullRequestId
+                            )
+                        }
+                        ReviewBarCommentScope.PullRequestLevel -> {
+                            diffCommentService.openPullRequestLevelComposer(
+                                editor = editor,
+                                relativePath = relativePath,
+                                pullRequestId = pullRequestId
+                            )
+                        }
                     }
                 }
             }

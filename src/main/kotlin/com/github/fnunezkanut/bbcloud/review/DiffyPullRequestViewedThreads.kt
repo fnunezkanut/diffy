@@ -14,7 +14,6 @@ import com.intellij.openapi.diagnostic.logger
 
 /** Persists viewed state for comment threads across projects for the current IDE user. */
 @Service(Service.Level.APP)
-// State name kept as "BbCloud..." so existing user settings keep loading.
 @State(
     name = "BbCloudViewedThreads",
     storages = [Storage(value = "bbcloud-viewed-threads.xml", roamingType = RoamingType.DISABLED)]

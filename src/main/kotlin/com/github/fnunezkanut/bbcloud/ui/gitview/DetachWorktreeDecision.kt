@@ -41,12 +41,18 @@ fun detachWorktreeDecision(ref: GitRefEntry, states: Map<String, BranchWorktreeS
         .filter { worktree -> !worktree.isMainWorktree }
         .distinctBy { worktree -> worktree.path.toAbsolutePath().normalize() }
     return when {
-        linked.isEmpty() -> DetachWorktreeDecision.NotApplicable
-        linked.all { worktree -> worktree.isMissing } -> DetachWorktreeDecision.PruneOnly(
-            branchName = ref.shortName,
-            worktrees = linked
-        )
-        else -> DetachWorktreeDecision.Remove(branchName = ref.shortName, worktrees = linked)
+        linked.isEmpty() -> {
+            DetachWorktreeDecision.NotApplicable
+        }
+        linked.all { worktree -> worktree.isMissing } -> {
+            DetachWorktreeDecision.PruneOnly(
+                branchName = ref.shortName,
+                worktrees = linked
+            )
+        }
+        else -> {
+            DetachWorktreeDecision.Remove(branchName = ref.shortName, worktrees = linked)
+        }
     }
 }
 

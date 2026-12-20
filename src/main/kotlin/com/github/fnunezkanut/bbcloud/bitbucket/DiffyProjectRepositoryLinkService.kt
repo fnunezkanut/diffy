@@ -66,15 +66,21 @@ class DiffyProjectRepositoryLinkService(
         )
         thisLogger().debug("Repository check for ${resolved.workspace}/${resolved.repoSlug} returned $checkResult")
         return when (checkResult) {
-            is RepositoryCheckResult.Exists -> ProjectRepositoryStatus.Found(
-                repositoryWebUrl = repositoryWebUrl,
-                avatarUrl = AvatarUrlUpgrader.upgrade(checkResult.avatarUrl)
-            )
-            RepositoryCheckResult.NotFound -> ProjectRepositoryStatus.NotFound(repositoryWebUrl)
-            is RepositoryCheckResult.Failed -> ProjectRepositoryStatus.CheckFailed(
-                repositoryWebUrl = repositoryWebUrl,
-                cause = checkResult.cause
-            )
+            is RepositoryCheckResult.Exists -> {
+                ProjectRepositoryStatus.Found(
+                    repositoryWebUrl = repositoryWebUrl,
+                    avatarUrl = AvatarUrlUpgrader.upgrade(checkResult.avatarUrl)
+                )
+            }
+            RepositoryCheckResult.NotFound -> {
+                ProjectRepositoryStatus.NotFound(repositoryWebUrl)
+            }
+            is RepositoryCheckResult.Failed -> {
+                ProjectRepositoryStatus.CheckFailed(
+                    repositoryWebUrl = repositoryWebUrl,
+                    cause = checkResult.cause
+                )
+            }
         }
     }
 }

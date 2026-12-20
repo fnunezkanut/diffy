@@ -30,13 +30,19 @@ private const val MAX_CHIP_CHARS = 40
 private fun chipColor(chip: RefChip): Color {
     val dark = JewelTheme.isDark
     return when (chip.tint) {
-        RefChipTint.TRUNK -> if (dark) Color(0xFF2E5A37) else Color(0xFFDDF0E1)
-        RefChipTint.SELECTED -> if (dark) Color(0xFF4E2D5E) else Color(0xFFEADCF2)
-        RefChipTint.DEFAULT -> when (chip.kind) {
-            RefChipKind.HEAD, RefChipKind.LOCAL_BRANCH -> if (dark) Color(0xFF2B4F8F) else Color(0xFFD4E2FA)
-            RefChipKind.TAG -> if (dark) Color(0xFF3A4A6B) else Color(0xFFE1E6F2)
-            RefChipKind.REMOTE_BRANCH -> if (dark) Color(0xFF1F5A5F) else Color(0xFFD2EFF0)
-            RefChipKind.REMOTE_HEAD -> if (dark) Color(0xFF45484D) else Color(0xFFE6E6E6)
+        RefChipTint.TRUNK -> {
+            if (dark) Color(0xFF2E5A37) else Color(0xFFDDF0E1)
+        }
+        RefChipTint.SELECTED -> {
+            if (dark) Color(0xFF4E2D5E) else Color(0xFFEADCF2)
+        }
+        RefChipTint.DEFAULT -> {
+            when (chip.kind) {
+                RefChipKind.HEAD, RefChipKind.LOCAL_BRANCH -> if (dark) Color(0xFF2B4F8F) else Color(0xFFD4E2FA)
+                RefChipKind.TAG -> if (dark) Color(0xFF3A4A6B) else Color(0xFFE1E6F2)
+                RefChipKind.REMOTE_BRANCH -> if (dark) Color(0xFF1F5A5F) else Color(0xFFD2EFF0)
+                RefChipKind.REMOTE_HEAD -> if (dark) Color(0xFF45484D) else Color(0xFFE6E6E6)
+            }
         }
     }
 }

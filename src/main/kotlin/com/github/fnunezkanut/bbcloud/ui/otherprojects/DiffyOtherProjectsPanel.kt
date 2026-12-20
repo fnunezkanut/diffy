@@ -896,19 +896,27 @@ class DiffyOtherProjectsPanel(
                         prNumber = worktree.prNumber
                     )
                 ) {
-                    is PullRequestOpenCheckResult.StillOpen -> checkResult.details
-                    is PullRequestOpenCheckResult.NotOpen -> return@withModalProgress WatchedWorktreeOpen.Failed(
-                        failureKey = "workspace.watchedProjects.worktree.open.failed.prNotOpen",
-                        failureArgs = arrayOf(worktree.prNumber, checkResult.state)
-                    )
-                    PullRequestOpenCheckResult.NotFound -> return@withModalProgress WatchedWorktreeOpen.Failed(
-                        failureKey = "workspace.watchedProjects.worktree.open.failed.prNotFound",
-                        failureArgs = arrayOf(worktree.prNumber)
-                    )
-                    is PullRequestOpenCheckResult.Failed -> return@withModalProgress WatchedWorktreeOpen.Failed(
-                        failureKey = "workspace.watchedProjects.worktree.open.failed.prStateCheckFailed",
-                        failureArgs = arrayOf(worktree.prNumber)
-                    )
+                    is PullRequestOpenCheckResult.StillOpen -> {
+                        checkResult.details
+                    }
+                    is PullRequestOpenCheckResult.NotOpen -> {
+                        return@withModalProgress WatchedWorktreeOpen.Failed(
+                            failureKey = "workspace.watchedProjects.worktree.open.failed.prNotOpen",
+                            failureArgs = arrayOf(worktree.prNumber, checkResult.state)
+                        )
+                    }
+                    PullRequestOpenCheckResult.NotFound -> {
+                        return@withModalProgress WatchedWorktreeOpen.Failed(
+                            failureKey = "workspace.watchedProjects.worktree.open.failed.prNotFound",
+                            failureArgs = arrayOf(worktree.prNumber)
+                        )
+                    }
+                    is PullRequestOpenCheckResult.Failed -> {
+                        return@withModalProgress WatchedWorktreeOpen.Failed(
+                            failureKey = "workspace.watchedProjects.worktree.open.failed.prStateCheckFailed",
+                            failureArgs = arrayOf(worktree.prNumber)
+                        )
+                    }
                 }
 
                 if (!java.nio.file.Files.isDirectory(worktree.worktreePath)) {
@@ -1638,18 +1646,22 @@ private fun WorkspaceRootContent(
 ) {
     Box(modifier = Modifier.fillMaxSize().padding(8.dp)) {
         when (card) {
-            ViewCard.NotConfigured -> NotConfiguredContent(onGoToSettings = onGoToSettings)
-            ViewCard.Content -> Column(modifier = Modifier.fillMaxSize()) {
-                if (headerState != null) {
-                    WorkspaceHeader(
-                        state = headerState,
-                        onRefreshRequested = onRefreshRequested,
-                        excludeContent = excludeContent ?: {},
-                        onOpenBoardRequested = onOpenBoardRequested
-                    )
-                }
-                Box(modifier = Modifier.weight(1f)) {
-                    content()
+            ViewCard.NotConfigured -> {
+                NotConfiguredContent(onGoToSettings = onGoToSettings)
+            }
+            ViewCard.Content -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (headerState != null) {
+                        WorkspaceHeader(
+                            state = headerState,
+                            onRefreshRequested = onRefreshRequested,
+                            excludeContent = excludeContent ?: {},
+                            onOpenBoardRequested = onOpenBoardRequested
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        content()
+                    }
                 }
             }
         }

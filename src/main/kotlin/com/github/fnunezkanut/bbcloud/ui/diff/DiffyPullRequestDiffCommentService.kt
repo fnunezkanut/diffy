@@ -1029,16 +1029,22 @@ class DiffyPullRequestDiffCommentService(private val project: Project) : Disposa
 
     private fun clearComposerSessions(fileEditor: FileEditor) {
         val editor = when (fileEditor) {
-            is TextEditor -> fileEditor.editor as? EditorEx
-            is DiffEditorViewerFileEditor -> when (val viewer = fileEditor.editorViewer) {
-                is DiffRequestProcessor -> {
-                    PullRequestCommentableDiffViewer.from(viewer = viewer.activeViewer)?.editorFor(side = InlineCommentSide.AFTER)
-                }
-                else -> {
-                    PullRequestCommentableDiffViewer.from(viewer = viewer)?.editorFor(side = InlineCommentSide.AFTER)
+            is TextEditor -> {
+                fileEditor.editor as? EditorEx
+            }
+            is DiffEditorViewerFileEditor -> {
+                when (val viewer = fileEditor.editorViewer) {
+                    is DiffRequestProcessor -> {
+                        PullRequestCommentableDiffViewer.from(viewer = viewer.activeViewer)?.editorFor(side = InlineCommentSide.AFTER)
+                    }
+                    else -> {
+                        PullRequestCommentableDiffViewer.from(viewer = viewer)?.editorFor(side = InlineCommentSide.AFTER)
+                    }
                 }
             }
-            else -> null
+            else -> {
+                null
+            }
         } ?: return
         composerSessions.values
             .filter { composerSession -> composerSession.editor === editor }

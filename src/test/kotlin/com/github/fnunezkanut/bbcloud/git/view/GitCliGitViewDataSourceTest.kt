@@ -6,6 +6,7 @@ import com.intellij.openapi.project.Project
 import git4idea.commands.GitCommand
 import io.kotest.assertions.assertSoftly
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
@@ -60,6 +61,250 @@ class GitCliGitViewDataSourceTest {
             writeRunner = writeRunner,
             ioDispatcher = Dispatchers.Unconfined
         )
+    }
+
+    @Nested
+    inner class CommitAuthorSettings {
+        private fun authorProcessRunner(localOutput: GitProcessOutput): GitViewProcessRunner {
+            return GitViewProcessRunner { _, arguments ->
+                when (arguments) {
+                    listOf("config", "--get", "user.name") -> {
+                        processOutput(exitCode = 0, stderr = "", stdout = "Jane Doe\n")
+                    }
+                    listOf("config", "--get", "user.email") -> {
+                        processOutput(exitCode = 0, stderr = "", stdout = "jane@example.com\n")
+                    }
+                    else -> {
+                        localOutput
+                    }
+                }
+            }
+        }
+
+        @Test
+        fun `loadCommitAuthor - should flag a repository override when local config sets the identity`() {
+            // GIVEN
+            val processRunner = authorProcessRunner(
+                localOutput = processOutput(exitCode = 0, stderr = "", stdout = "user.email work@example.com\n")
+            )
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = processRunner).loadCommitAuthor() }
+
+            // THEN
+            result shouldBe GitViewResult.Success(
+                value = GitCommitAuthor(name = "Jane Doe", email = "jane@example.com", repositoryOverride = true)
+            )
+        }
+
+        @Test
+        fun `loadCommitAuthor - should not flag an override when local config has no identity`() {
+            // GIVEN
+            val processRunner = authorProcessRunner(localOutput = processOutput(exitCode = 1, stderr = ""))
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = processRunner).loadCommitAuthor() }
+
+            // THEN
+            result shouldBe GitViewResult.Success(
+                value = GitCommitAuthor(name = "Jane Doe", email = "jane@example.com", repositoryOverride = false)
+            )
+        }
+
+        @Test
+        fun `loadCommitAuthor - should keep the author when the local read fails`() {
+            // GIVEN
+            val processRunner = authorProcessRunner(localOutput = processOutput(exitCode = 128, stderr = "boom"))
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = processRunner).loadCommitAuthor() }
+
+            // THEN
+            result shouldBe GitViewResult.Success(
+                value = GitCommitAuthor(name = "Jane Doe", email = "jane@example.com", repositoryOverride = false)
+            )
+        }
+
+        @Test
+        fun `loadCommitAuthorSettings - should split local and inherited values from show-scope output`() {
+            // GIVEN
+            val output = "global\tuser.name Jane Doe\nglobal\tuser.email jane@example.com\n" +
+                "local\tuser.email work@example.com\n"
+            val processRunner = GitViewProcessRunner { _, _ -> processOutput(exitCode = 0, stderr = "", stdout = output) }
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = processRunner).loadCommitAuthorSettings() }
+
+            // THEN
+            result shouldBe GitViewResult.Success(
+                value = GitCommitAuthorSettings(
+                    repositoryName = null,
+                    repositoryEmail = "work@example.com",
+                    inheritedName = "Jane Doe",
+                    inheritedEmail = "jane@example.com"
+                )
+            )
+        }
+
+        @Test
+        fun `loadCommitAuthorSettings - should fall back to per-scope reads when show-scope is unsupported`() {
+            // GIVEN
+            val calls = mutableListOf<List<String>>()
+            val processRunner = GitViewProcessRunner { _, arguments ->
+                calls += arguments
+                when {
+                    "--show-scope" in arguments -> {
+                        processOutput(exitCode = 129, stderr = "unknown option")
+                    }
+                    "--local" in arguments && arguments.last() == "user.name" -> {
+                        processOutput(exitCode = 1, stderr = "")
+                    }
+                    "--local" in arguments -> {
+                        processOutput(exitCode = 0, stderr = "", stdout = "work@example.com\n")
+                    }
+                    "--global" in arguments && arguments.last() == "user.name" -> {
+                        processOutput(exitCode = 0, stderr = "", stdout = "Jane Doe\n")
+                    }
+                    else -> {
+                        processOutput(exitCode = 1, stderr = "")
+                    }
+                }
+            }
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = processRunner).loadCommitAuthorSettings() }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(
+                    value = GitCommitAuthorSettings(
+                        repositoryName = null,
+                        repositoryEmail = "work@example.com",
+                        inheritedName = "Jane Doe",
+                        inheritedEmail = ""
+                    )
+                )
+                calls.filter { arguments -> "--global" in arguments }.forEach { arguments ->
+                    arguments shouldContain "--includes"
+                }
+            }
+        }
+
+        @Test
+        fun `loadCommitAuthorSettings - should return empty settings when no identity is configured`() {
+            // GIVEN
+            val processRunner = GitViewProcessRunner { _, _ -> processOutput(exitCode = 1, stderr = "") }
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = processRunner).loadCommitAuthorSettings() }
+
+            // THEN
+            result shouldBe GitViewResult.Success(
+                value = GitCommitAuthorSettings(
+                    repositoryName = null,
+                    repositoryEmail = null,
+                    inheritedName = "",
+                    inheritedEmail = ""
+                )
+            )
+        }
+
+        @Test
+        fun `setRepositoryCommitAuthor - should replace both local keys`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(writeRunner = writeRunner).setRepositoryCommitAuthor(
+                    name = " Jane Doe ",
+                    email = " jane@example.com "
+                )
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(value = Unit)
+                writeRunner.calls shouldContainExactly listOf(
+                    GitCommand.CONFIG to listOf("--local", "--replace-all", "user.name", "Jane Doe"),
+                    GitCommand.CONFIG to listOf("--local", "--replace-all", "user.email", "jane@example.com")
+                )
+            }
+        }
+
+        @Test
+        fun `setRepositoryCommitAuthor - should stop after the first failure`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner(success = false)
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(writeRunner = writeRunner).setRepositoryCommitAuthor(
+                    name = "Jane Doe",
+                    email = "jane@example.com"
+                )
+            }
+
+            // THEN
+            result shouldBe GitViewResult.Failure(message = "fatal: boom")
+            writeRunner.calls shouldHaveSize 1
+        }
+
+        @Test
+        fun `setRepositoryCommitAuthor - should reject values with line breaks without running git`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(writeRunner = writeRunner).setRepositoryCommitAuthor(
+                    name = "Jane\nDoe",
+                    email = "jane@example.com"
+                )
+            }
+
+            // THEN
+            result shouldBe GitViewResult.Failure(message = "Invalid name or email")
+            writeRunner.calls.shouldBeEmpty()
+        }
+
+        @Test
+        fun `clearRepositoryCommitAuthor - should unset both local keys and treat a missing key as success`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner(
+                results = listOf(
+                    GitCommandResult(success = false, combinedOutput = "", exitCode = 5),
+                    GitCommandResult(success = false, combinedOutput = "", exitCode = 5)
+                )
+            )
+
+            // WHEN
+            val result = runBlocking { dataSource(writeRunner = writeRunner).clearRepositoryCommitAuthor() }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(value = Unit)
+                writeRunner.calls shouldContainExactly listOf(
+                    GitCommand.CONFIG to listOf("--local", "--unset-all", "user.name"),
+                    GitCommand.CONFIG to listOf("--local", "--unset-all", "user.email")
+                )
+            }
+        }
+
+        @Test
+        fun `clearRepositoryCommitAuthor - should fail on other exit codes`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner(
+                results = listOf(GitCommandResult(success = false, combinedOutput = "fatal: locked", exitCode = 128))
+            )
+
+            // WHEN
+            val result = runBlocking { dataSource(writeRunner = writeRunner).clearRepositoryCommitAuthor() }
+
+            // THEN
+            result shouldBe GitViewResult.Failure(message = "fatal: locked")
+            writeRunner.calls shouldHaveSize 1
+        }
     }
 
     @Nested
@@ -330,6 +575,181 @@ class GitCliGitViewDataSourceTest {
     }
 
     @Nested
+    inner class MainBranchMerges {
+        @Test
+        fun `firstParentMergeCountArguments - should count first-parent merges of the ref in the day window`() {
+            // WHEN
+            val arguments = GitCliGitViewDataSource.firstParentMergeCountArguments(
+                refName = "refs/remotes/origin/main",
+                sinceDays = 365
+            )
+
+            // THEN
+            arguments shouldContainExactly listOf(
+                "rev-list",
+                "--count",
+                "--first-parent",
+                "--merges",
+                "--since=365.days.ago",
+                "refs/remotes/origin/main",
+                "--"
+            )
+        }
+
+        @Test
+        fun `loadFirstParentMergeCount - should parse the count`() {
+            // GIVEN
+            val processRunner = GitViewProcessRunner { _, _ -> processOutput(exitCode = 0, stderr = "", stdout = "12\n") }
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = processRunner).loadFirstParentMergeCount(
+                    refName = "refs/remotes/origin/main",
+                    sinceDays = 365
+                )
+            }
+
+            // THEN
+            result shouldBe GitViewResult.Success(value = 12)
+        }
+
+        @Test
+        fun `loadFirstParentMergeCount - should fail on a non-number`() {
+            // GIVEN
+            val processRunner = GitViewProcessRunner { _, _ -> processOutput(exitCode = 0, stderr = "", stdout = "many\n") }
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = processRunner).loadFirstParentMergeCount(
+                    refName = "refs/remotes/origin/main",
+                    sinceDays = 365
+                )
+            }
+
+            // THEN
+            result shouldBe GitViewResult.Failure(message = "git rev-list returned no merge count")
+        }
+
+        @Test
+        fun `loadFirstParentMergeCount - should fail when git fails`() {
+            // GIVEN
+            val processRunner = GitViewProcessRunner { _, _ -> processOutput(exitCode = 128, stderr = "fatal: bad revision\n") }
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = processRunner).loadFirstParentMergeCount(
+                    refName = "refs/remotes/origin/main",
+                    sinceDays = 365
+                )
+            }
+
+            // THEN
+            result shouldBe GitViewResult.Failure(message = "fatal: bad revision")
+        }
+
+        @Test
+        fun `loadFirstParentMergeCount - should fail without running git for an invalid ref`() {
+            // GIVEN
+            val calls = mutableListOf<List<String>>()
+            val processRunner = GitViewProcessRunner { _, arguments ->
+                calls += arguments
+                processOutput(exitCode = 0, stderr = "", stdout = "1\n")
+            }
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = processRunner).loadFirstParentMergeCount(refName = "-x", sinceDays = 365)
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Failure(message = "Invalid revision")
+                calls shouldHaveSize 0
+            }
+        }
+
+        @Test
+        fun `mergeBaseArguments - should list both refs and end with a double dash`() {
+            // WHEN
+            val arguments = GitCliGitViewDataSource.mergeBaseArguments(first = "aaa", second = "bbb")
+
+            // THEN
+            arguments shouldContainExactly listOf("merge-base", "aaa", "bbb", "--")
+        }
+
+        @Test
+        fun `loadMergeBase - should return the trimmed hash`() {
+            // GIVEN
+            val processRunner = GitViewProcessRunner { _, _ ->
+                processOutput(exitCode = 0, stderr = "", stdout = "abc123\n")
+            }
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = processRunner).loadMergeBase(first = "aaa", second = "bbb") }
+
+            // THEN
+            result shouldBe GitViewResult.Success(value = "abc123")
+        }
+
+        @Test
+        fun `loadMergeBase - should return null when the histories have no common ancestor`() {
+            // GIVEN
+            val processRunner = GitViewProcessRunner { _, _ -> processOutput(exitCode = 1, stderr = "") }
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = processRunner).loadMergeBase(first = "aaa", second = "bbb") }
+
+            // THEN
+            result shouldBe GitViewResult.Success(value = null)
+        }
+
+        @Test
+        fun `loadMergeBase - should fail on another exit code`() {
+            // GIVEN
+            val processRunner = GitViewProcessRunner { _, _ -> processOutput(exitCode = 128, stderr = "fatal: bad revision\n") }
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = processRunner).loadMergeBase(first = "aaa", second = "bbb") }
+
+            // THEN
+            result shouldBe GitViewResult.Failure(message = "fatal: bad revision")
+        }
+
+        @Test
+        fun `loadMergeBase - should fail on a timeout`() {
+            // GIVEN
+            val processRunner = GitViewProcessRunner { _, _ ->
+                GitProcessOutput(exitCode = 1, stdout = ByteArray(0), stderr = "", timedOut = true)
+            }
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = processRunner).loadMergeBase(first = "aaa", second = "bbb") }
+
+            // THEN
+            result shouldBe GitViewResult.Failure(message = "git merge-base timed out")
+        }
+
+        @Test
+        fun `loadMergeBase - should fail without running git for an invalid ref`() {
+            // GIVEN
+            val calls = mutableListOf<List<String>>()
+            val processRunner = GitViewProcessRunner { _, arguments ->
+                calls += arguments
+                processOutput(exitCode = 0, stderr = "", stdout = "abc123\n")
+            }
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = processRunner).loadMergeBase(first = "aaa", second = "-x") }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Failure(message = "Invalid revision")
+                calls shouldHaveSize 0
+            }
+        }
+    }
+
+    @Nested
     inner class RemoteOnlyCommits {
         @Test
         fun `remoteOnlyArguments - should list remote branch commits that no local branch contains`() {
@@ -464,7 +884,7 @@ class GitCliGitViewDataSourceTest {
     @Nested
     inner class LogArguments {
         @Test
-        fun `logArguments - should list all refs except stash with remotes`() {
+        fun `logArguments - should list local and remote branches, tags and HEAD with remotes`() {
             // WHEN
             val arguments = GitCliGitViewDataSource.logArguments(
                 scope = HistoryScope(includeRemotes = true),
@@ -474,7 +894,19 @@ class GitCliGitViewDataSourceTest {
             )
 
             // THEN
-            arguments.take(4) shouldContainExactly listOf("log", "--exclude=refs/stash", "--all", "--date-order")
+            assertSoftly {
+                arguments.take(7) shouldContainExactly listOf(
+                    "log",
+                    "--ignore-missing",
+                    "--branches",
+                    "--remotes",
+                    "--tags",
+                    "HEAD",
+                    "--date-order"
+                )
+                arguments.contains("--all") shouldBe false
+                arguments.none { argument -> argument.startsWith("--exclude") } shouldBe true
+            }
         }
 
         @Test
@@ -489,8 +921,16 @@ class GitCliGitViewDataSourceTest {
 
             // THEN
             assertSoftly {
-                arguments.take(5) shouldContainExactly listOf("log", "--branches", "--tags", "HEAD", "--date-order")
+                arguments.take(6) shouldContainExactly listOf(
+                    "log",
+                    "--ignore-missing",
+                    "--branches",
+                    "--tags",
+                    "HEAD",
+                    "--date-order"
+                )
                 arguments.contains("--topo-order") shouldBe false
+                arguments.contains("--remotes") shouldBe false
                 arguments.contains("--skip=1000") shouldBe true
                 arguments.contains("--max-count=500") shouldBe true
             }
@@ -508,7 +948,14 @@ class GitCliGitViewDataSourceTest {
 
             // THEN
             assertSoftly {
-                arguments.take(5) shouldContainExactly listOf("log", "--branches", "--tags", "HEAD", "--topo-order")
+                arguments.take(6) shouldContainExactly listOf(
+                    "log",
+                    "--ignore-missing",
+                    "--branches",
+                    "--tags",
+                    "HEAD",
+                    "--topo-order"
+                )
                 arguments.contains("--date-order") shouldBe false
             }
         }
@@ -524,7 +971,15 @@ class GitCliGitViewDataSourceTest {
             )
 
             // THEN
-            arguments.take(4) shouldContainExactly listOf("log", "--exclude=refs/stash", "--all", "--topo-order")
+            arguments.take(7) shouldContainExactly listOf(
+                "log",
+                "--ignore-missing",
+                "--branches",
+                "--remotes",
+                "--tags",
+                "HEAD",
+                "--topo-order"
+            )
         }
     }
 
@@ -1223,6 +1678,122 @@ class GitCliGitViewDataSourceTest {
                 results.forEach { result -> result shouldBe GitViewResult.Failure(message = "Invalid branch name") }
                 writeRunner.calls.shouldBeEmpty()
                 reads shouldBe 0
+            }
+        }
+    }
+
+    @Nested
+    inner class RebaseBackups {
+        @Test
+        fun `stashApplyCommitArguments - should apply the backup commit`() {
+            // WHEN
+            val arguments = GitCliGitViewDataSource.stashApplyCommitArguments(commitHash = "a".repeat(40))
+
+            // THEN
+            arguments shouldContainExactly listOf("apply", "a".repeat(40))
+        }
+
+        @Test
+        fun `loadRebaseBackups - should list the backup namespace`() {
+            // GIVEN
+            var arguments: List<String>? = null
+            val processRunner = GitViewProcessRunner { _, received ->
+                arguments = received
+                processOutput(exitCode = 0, stderr = "")
+            }
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = processRunner).loadRebaseBackups() }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(value = emptyList())
+                arguments shouldContainExactly listOf(
+                    "for-each-ref",
+                    "--format=%(refname)%00%(objectname)",
+                    "refs/diffy/backups/"
+                )
+            }
+        }
+
+        @Test
+        fun `resolveRebaseBackupRef - should refuse a foreign ref without running git`() {
+            // GIVEN
+            var reads = 0
+            val processRunner = GitViewProcessRunner { _, _ ->
+                reads++
+                processOutput(exitCode = 0, stderr = "")
+            }
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(processRunner = processRunner).resolveRebaseBackupRef(ref = "refs/heads/main")
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Failure(message = "Invalid rebase backup")
+                reads shouldBe 0
+            }
+        }
+
+        @Test
+        fun `resetHard - should refuse an invalid hash without running git`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking { dataSource(writeRunner = writeRunner).resetHard(commitHash = "HEAD") }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Failure(message = "Invalid rebase backup")
+                writeRunner.calls.shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `resetHard - should run git reset hard on a valid hash`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking { dataSource(writeRunner = writeRunner).resetHard(commitHash = "a".repeat(40)) }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(value = Unit)
+                writeRunner.calls shouldContainExactly listOf(GitCommand.RESET to listOf("--hard", "a".repeat(40)))
+            }
+        }
+
+        @Test
+        fun `applyStashCommit - should refuse an invalid hash without running git`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking { dataSource(writeRunner = writeRunner).applyStashCommit(commitHash = "nope") }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Failure(message = "Invalid rebase backup")
+                writeRunner.calls.shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `createRebaseBackup - should refuse an invalid pull request id without running git`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking { dataSource(writeRunner = writeRunner).createRebaseBackup(pullRequestId = 0) }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Failure(message = "Invalid rebase backup")
+                writeRunner.calls.shouldBeEmpty()
             }
         }
     }
@@ -2426,5 +2997,409 @@ class GitCliGitViewDataSourceTest {
             result.shouldBeInstanceOf<GitViewResult.Failure>()
             writeRunner.calls.shouldBeEmpty()
         }
+    }
+
+    @Nested
+    inner class Hunks {
+        private val oldBlob = "1111111111111111111111111111111111111111"
+        private val newBlob = "2222222222222222222222222222222222222222"
+        private val writtenBlob = "3333333333333333333333333333333333333333"
+
+        private val hunk = GitDiffHunk(
+            oldStart = 1,
+            oldCount = 3,
+            newStart = 1,
+            newCount = 3,
+            heading = "",
+            lines = listOf(
+                GitDiffLine(kind = GitDiffLineKind.CONTEXT, raw = "one", text = "one"),
+                GitDiffLine(kind = GitDiffLineKind.REMOVED, raw = "two", text = "two"),
+                GitDiffLine(kind = GitDiffLineKind.ADDED, raw = "TWO", text = "TWO"),
+                GitDiffLine(kind = GitDiffLineKind.CONTEXT, raw = "three", text = "three")
+            )
+        )
+
+        private fun diffOutput(old: String, new: String, mode: String = "100644"): String {
+            return "diff --git a/file.txt b/file.txt\n"
+                .plus("index $old..$new $mode\n")
+                .plus("--- a/file.txt\n")
+                .plus("+++ b/file.txt\n")
+                .plus("@@ -1,3 +1,3 @@\n")
+                .plus(" one\n")
+                .plus("-two\n")
+                .plus("+TWO\n")
+                .plus(" three\n")
+        }
+
+        private fun indexOutput(blob: String, mode: String = "100644"): String {
+            return "$mode $blob 0\tfile.txt\u0000"
+        }
+
+        private fun output(text: String): GitProcessOutput {
+            return GitProcessOutput(exitCode = 0, stdout = text.toByteArray(Charsets.ISO_8859_1), stderr = "", timedOut = false)
+        }
+
+        private fun hunkDataSource(processRunner: GitViewProcessRunner, writeRunner: GitCommandRunner = RecordingWriteRunner()): GitCliGitViewDataSource {
+            return GitCliGitViewDataSource(
+                project = null,
+                root = root,
+                processRunner = processRunner,
+                writeRunner = writeRunner,
+                ioDispatcher = Dispatchers.Unconfined
+            )
+        }
+
+        @Test
+        fun `file diff arguments - should be a literal single-file diff`() {
+            // WHEN
+            val unstaged = GitCliGitViewDataSource.fileDiffArguments(path = "a.txt", originalPath = "old.txt", staged = false)
+            val staged = GitCliGitViewDataSource.fileDiffArguments(path = "a.txt", originalPath = "old.txt", staged = true)
+            val stagedSamePath = GitCliGitViewDataSource.fileDiffArguments(path = "a.txt", originalPath = "a.txt", staged = true)
+
+            // THEN
+            assertSoftly {
+                unstaged shouldContainExactly listOf(
+                    "diff",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--full-index",
+                    "--unified=3",
+                    "--src-prefix=a/",
+                    "--dst-prefix=b/",
+                    "--no-renames",
+                    "--",
+                    ":(literal)a.txt"
+                )
+                staged shouldContainExactly listOf(
+                    "diff",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--full-index",
+                    "--unified=3",
+                    "--src-prefix=a/",
+                    "--dst-prefix=b/",
+                    "--cached",
+                    "-M",
+                    "--",
+                    ":(literal)old.txt",
+                    ":(literal)a.txt"
+                )
+                stagedSamePath.takeLast(2) shouldContainExactly listOf("--", ":(literal)a.txt")
+            }
+        }
+
+        @Test
+        fun `index arguments - should be literal and NUL separated`() {
+            // WHEN / THEN
+            assertSoftly {
+                GitCliGitViewDataSource.indexEntryArguments(path = "a b.txt") shouldContainExactly
+                    listOf("ls-files", "-s", "-z", "--", ":(literal)a b.txt")
+                GitCliGitViewDataSource.catFileBlobArguments(blobId = oldBlob) shouldContainExactly
+                    listOf("cat-file", "blob", oldBlob)
+                GitCliGitViewDataSource.hashObjectArguments(file = Path.of("/tmp/blob")) shouldContainExactly
+                    listOf("hash-object", "-w", "--no-filters", "--", "/tmp/blob")
+                GitCliGitViewDataSource.updateIndexCacheInfoParameters(mode = "100644", blobId = oldBlob, path = "a,b.txt") shouldContainExactly
+                    listOf("--cacheinfo", "100644,$oldBlob,a,b.txt")
+                GitCliGitViewDataSource.checkAttrFilterArguments(path = "a.txt") shouldContainExactly
+                    listOf("check-attr", "-z", "filter", "--", "a.txt")
+            }
+        }
+
+        @Test
+        fun `load file diff - should parse the output`() {
+            // GIVEN
+            val processRunner = HunkProcessRunner(answers = mapOf("diff" to output(diffOutput(old = oldBlob, new = newBlob))))
+
+            // WHEN
+            val result = runBlocking {
+                hunkDataSource(processRunner = processRunner).loadFileDiff(path = "file.txt", originalPath = null, staged = false)
+            }
+
+            // THEN
+            val diff = result.shouldBeInstanceOf<GitViewResult.Success<GitFileDiff>>().value
+            assertSoftly {
+                diff.hunks shouldHaveSize 1
+                diff.oldBlobId shouldBe oldBlob
+                processRunner.calls.single().take(1) shouldContainExactly listOf("diff")
+            }
+        }
+
+        @Test
+        fun `load file diff - should report a too large output`() {
+            // GIVEN
+            val huge = GitProcessOutput(
+                exitCode = 0,
+                stdout = ByteArray(GitCliGitViewDataSource.MAX_DIFF_BYTES + 1),
+                stderr = "",
+                timedOut = false
+            )
+            val processRunner = HunkProcessRunner(answers = mapOf("diff" to huge))
+
+            // WHEN
+            val result = runBlocking {
+                hunkDataSource(processRunner = processRunner).loadFileDiff(path = "file.txt", originalPath = null, staged = false)
+            }
+
+            // THEN
+            result.shouldBeInstanceOf<GitViewResult.Success<GitFileDiff>>().value.tooLarge shouldBe true
+        }
+
+        @Test
+        fun `load untracked file diff - should read the content`() {
+            // GIVEN
+            val tempDir = Files.createTempDirectory("diffy-hunk-test")
+            try {
+                Files.writeString(tempDir.resolve("new.txt"), "one\ntwo\n")
+                val dataSource = GitCliGitViewDataSource(
+                    project = null,
+                    root = tempDir,
+                    processRunner = HunkProcessRunner(answers = emptyMap()),
+                    writeRunner = RecordingWriteRunner(),
+                    ioDispatcher = Dispatchers.Unconfined
+                )
+
+                // WHEN
+                val result = runBlocking { dataSource.loadUntrackedFileDiff(path = "new.txt") }
+
+                // THEN
+                val diff = result.shouldBeInstanceOf<GitViewResult.Success<GitFileDiff>>().value
+                assertSoftly {
+                    diff.isNewFile shouldBe true
+                    diff.hunks.single().lines.map { line -> line.text } shouldContainExactly listOf("one", "two")
+                }
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        @Test
+        fun `load untracked file diff - should mark binary content`() {
+            // GIVEN
+            val tempDir = Files.createTempDirectory("diffy-hunk-test")
+            try {
+                Files.write(tempDir.resolve("image.bin"), byteArrayOf(1, 0, 2))
+                val dataSource = GitCliGitViewDataSource(
+                    project = null,
+                    root = tempDir,
+                    processRunner = HunkProcessRunner(answers = emptyMap()),
+                    writeRunner = RecordingWriteRunner(),
+                    ioDispatcher = Dispatchers.Unconfined
+                )
+
+                // WHEN
+                val result = runBlocking { dataSource.loadUntrackedFileDiff(path = "image.bin") }
+
+                // THEN
+                result.shouldBeInstanceOf<GitViewResult.Success<GitFileDiff>>().value.isBinary shouldBe true
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        @Test
+        fun `load untracked file diff - should refuse a path outside the root`() {
+            // WHEN
+            val result = runBlocking {
+                hunkDataSource(processRunner = HunkProcessRunner(answers = emptyMap()))
+                    .loadUntrackedFileDiff(path = "../outside.txt")
+            }
+
+            // THEN
+            result.shouldBeInstanceOf<GitViewResult.Failure>()
+        }
+
+        @Test
+        fun `filter attribute - should be true only for a filter value`() {
+            // GIVEN
+            val processRunner = HunkProcessRunner(
+                answers = mapOf("check-attr" to output("a.txt\u0000filter\u0000unspecified\u0000"))
+            )
+            val lfsRunner = HunkProcessRunner(
+                answers = mapOf("check-attr" to output("a.txt\u0000filter\u0000lfs\u0000"))
+            )
+
+            // WHEN
+            val plain = runBlocking { hunkDataSource(processRunner = processRunner).hasFilterAttribute(path = "a.txt") }
+            val lfs = runBlocking { hunkDataSource(processRunner = lfsRunner).hasFilterAttribute(path = "a.txt") }
+
+            // THEN
+            plain shouldBe GitViewResult.Success(value = false)
+            lfs shouldBe GitViewResult.Success(value = true)
+        }
+
+        @Test
+        fun `stage hunk - should patch the index blob and update the index`() {
+            // GIVEN
+            val processRunner = HunkProcessRunner(
+                answers = mapOf(
+                    "diff" to output(diffOutput(old = oldBlob, new = newBlob)),
+                    "ls-files" to output(indexOutput(blob = oldBlob)),
+                    "cat-file" to output("one\ntwo\nthree\n"),
+                    "hash-object" to output("$writtenBlob\n")
+                )
+            )
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking { hunkDataSource(processRunner = processRunner, writeRunner = writeRunner).stageHunk(path = "file.txt", hunk = hunk) }
+
+            // THEN
+            result shouldBe GitViewResult.Success(value = HunkWriteOutcome.Applied)
+            val call = writeRunner.calls.single()
+            assertSoftly {
+                call.first shouldBe GitCommand.UPDATE_INDEX
+                call.second shouldContainExactly listOf("--cacheinfo", "100644,$writtenBlob,file.txt")
+            }
+            val tempBlob = Path.of(processRunner.calls.single { call -> call.first() == "hash-object" }.last())
+            Files.exists(tempBlob) shouldBe false
+        }
+
+        @Test
+        fun `unstage hunk - should revert the index blob`() {
+            // GIVEN
+            val processRunner = HunkProcessRunner(
+                answers = mapOf(
+                    "diff" to output(diffOutput(old = oldBlob, new = newBlob)),
+                    "ls-files" to output(indexOutput(blob = newBlob)),
+                    "cat-file" to output("one\nTWO\nthree\n"),
+                    "hash-object" to output("$writtenBlob\n")
+                )
+            )
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking {
+                hunkDataSource(processRunner = processRunner, writeRunner = writeRunner)
+                    .unstageHunk(path = "file.txt", originalPath = null, hunk = hunk)
+            }
+
+            // THEN
+            result shouldBe GitViewResult.Success(value = HunkWriteOutcome.Applied)
+            val diffArguments = processRunner.calls.single { call -> call.first() == "diff" }
+            diffArguments.shouldContain("--cached")
+            diffArguments.shouldContain("-M")
+        }
+
+        @Test
+        fun `stage hunk - should be changed when the index blob differs`() {
+            // GIVEN
+            val processRunner = HunkProcessRunner(
+                answers = mapOf(
+                    "diff" to output(diffOutput(old = oldBlob, new = newBlob)),
+                    "ls-files" to output(indexOutput(blob = writtenBlob))
+                )
+            )
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking { hunkDataSource(processRunner = processRunner, writeRunner = writeRunner).stageHunk(path = "file.txt", hunk = hunk) }
+
+            // THEN
+            result shouldBe GitViewResult.Success(value = HunkWriteOutcome.Changed)
+            writeRunner.calls.shouldBeEmpty()
+        }
+
+        @Test
+        fun `stage hunk - should be changed for a symlink index entry`() {
+            // GIVEN
+            val processRunner = HunkProcessRunner(
+                answers = mapOf(
+                    "diff" to output(diffOutput(old = oldBlob, new = newBlob, mode = "120000")),
+                    "ls-files" to output(indexOutput(blob = oldBlob, mode = "120000"))
+                )
+            )
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking { hunkDataSource(processRunner = processRunner, writeRunner = writeRunner).stageHunk(path = "file.txt", hunk = hunk) }
+
+            // THEN
+            result shouldBe GitViewResult.Success(value = HunkWriteOutcome.Changed)
+            writeRunner.calls.shouldBeEmpty()
+        }
+
+        @Test
+        fun `stage hunk - should be changed when the blob does not match`() {
+            // GIVEN
+            val processRunner = HunkProcessRunner(
+                answers = mapOf(
+                    "diff" to output(diffOutput(old = oldBlob, new = newBlob)),
+                    "ls-files" to output(indexOutput(blob = oldBlob)),
+                    "cat-file" to output("something else\n")
+                )
+            )
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking { hunkDataSource(processRunner = processRunner, writeRunner = writeRunner).stageHunk(path = "file.txt", hunk = hunk) }
+
+            // THEN
+            result shouldBe GitViewResult.Success(value = HunkWriteOutcome.Changed)
+            writeRunner.calls.shouldBeEmpty()
+        }
+
+        @Test
+        fun `stage hunk - should fail when hash-object prints an invalid id`() {
+            // GIVEN
+            val processRunner = HunkProcessRunner(
+                answers = mapOf(
+                    "diff" to output(diffOutput(old = oldBlob, new = newBlob)),
+                    "ls-files" to output(indexOutput(blob = oldBlob)),
+                    "cat-file" to output("one\ntwo\nthree\n"),
+                    "hash-object" to output("not a hash\n")
+                )
+            )
+
+            // WHEN
+            val result = runBlocking { hunkDataSource(processRunner = processRunner).stageHunk(path = "file.txt", hunk = hunk) }
+
+            // THEN
+            result.shouldBeInstanceOf<GitViewResult.Failure>()
+        }
+
+        @Test
+        fun `stage hunk - should fail when update-index fails`() {
+            // GIVEN
+            val processRunner = HunkProcessRunner(
+                answers = mapOf(
+                    "diff" to output(diffOutput(old = oldBlob, new = newBlob)),
+                    "ls-files" to output(indexOutput(blob = oldBlob)),
+                    "cat-file" to output("one\ntwo\nthree\n"),
+                    "hash-object" to output("$writtenBlob\n")
+                )
+            )
+            val writeRunner = RecordingWriteRunner(success = false)
+
+            // WHEN
+            val result = runBlocking { hunkDataSource(processRunner = processRunner, writeRunner = writeRunner).stageHunk(path = "file.txt", hunk = hunk) }
+
+            // THEN
+            result.shouldBeInstanceOf<GitViewResult.Failure>()
+        }
+
+        @Test
+        fun `stage hunk - should be changed when the hunk is gone from the diff`() {
+            // GIVEN
+            val processRunner = HunkProcessRunner(answers = mapOf("diff" to output("")))
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking { hunkDataSource(processRunner = processRunner, writeRunner = writeRunner).stageHunk(path = "file.txt", hunk = hunk) }
+
+            // THEN
+            result shouldBe GitViewResult.Success(value = HunkWriteOutcome.Changed)
+            writeRunner.calls.shouldBeEmpty()
+        }
+    }
+}
+
+private class HunkProcessRunner(private val answers: Map<String, GitProcessOutput>) : GitViewProcessRunner {
+    val calls = mutableListOf<List<String>>()
+
+    override fun run(workingDir: Path, arguments: List<String>): GitProcessOutput {
+        calls += arguments
+        return answers[arguments.first()] ?: GitProcessOutput(exitCode = 1, stdout = ByteArray(0), stderr = "unexpected", timedOut = false)
     }
 }

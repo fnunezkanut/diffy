@@ -7,6 +7,7 @@ import androidx.compose.foundation.ContextMenuArea
 import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalContextMenuRepresentation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -36,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +63,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -72,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.contextHelpForeground
 import com.github.fnunezkanut.bbcloud.ui.components.panelBackground
@@ -81,6 +85,8 @@ import kotlinx.datetime.TimeZone
 import org.jetbrains.jewel.bridge.retrieveColor
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.Orientation
+import org.jetbrains.jewel.ui.component.ContextMenuItemOption
+import org.jetbrains.jewel.ui.component.ContextMenuRepresentation
 import org.jetbrains.jewel.ui.component.Divider
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
@@ -104,19 +110,33 @@ private val WORKING_TREE_SELECTED_DARK = Color(0xFF5C4F1E)
 /**
  * The commit table: Graph, Date, Author, Commit and Description, with the "Uncommitted changes" row first. Clicking a
  * row highlights it, and the Uncommitted changes row also shows the changes view below. Up and Down move the highlight
- * and include that row. The next page loads when the last row becomes visible.
+ * and include that row. Shift+clicking a commit extends the selection from the last plain click to that row. The next
+ * page loads when the last row becomes visible.
  *
  * Every visible column has a trailing resize handle in the header. Widths persist as IDE-wide view preferences. The
  * Commit column shows the short hash while Show Commit Hashes is on; hiding it omits its width and handle but keeps
  * its saved size. The Author cell shows a 16 dp avatar (the matched Bitbucket user, or the default author icon) and
  * the author name, with a tooltip for `Name <email>` and, when it differs, the matched Bitbucket display name.
- * Right-clicking a row selects it and opens Copy Commit Hash / Copy Short Commit Hash / Create Tag for commit rows. Create
- * Tag is omitted during git operations and while another tag creation runs.
+ * Right-clicking a row selects it and opens Copy Commit Hash / Copy Short Commit Hash / Create Tag / Compare with
+ * main / Compare with main tip for commit rows. Create Tag is omitted during git operations and while another tag
+ * creation runs.
  */
 @Composable
-internal fun GitViewCommitTable(viewModel: GitViewViewModel, onCreateTagRequested: (GitTagTarget) -> Unit) {
+internal fun GitViewCommitTable(
+    viewModel: GitViewViewModel,
+    onCreateTagRequested: (GitTagTarget) -> Unit,
+    onCompareWithMainRequested: (CompareWithMainTarget, CompareWithMainMode) -> Unit,
+    onSquashRequested: () -> Unit
+) {
     val state = viewModel.state.value
     val showCommitHashes = state.showCommitHashes
+    val selectedHashes = remember(
+        state.commits,
+        state.highlightedCommitHash,
+        state.commitSelectionAnchorHash,
+        state.workingTreeSelected
+    ) { selectedCommitHashes(state = state) }
+    val shiftOnPress = remember { BooleanArray(size = 1) }
     val rows = remember(
         state.commits,
         state.graphRows,
@@ -192,134 +212,194 @@ internal fun GitViewCommitTable(viewModel: GitViewViewModel, onCreateTagRequeste
                         onResizeFinished = viewModel::commitTableLayoutResizeFinished
                     )
                     Divider(orientation = Orientation.Horizontal)
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(weight = 1f)
-                            .focusRequester(focusRequester)
-                            .focusable()
-                            .onKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                                val current = selectedRowIndex(rows = rows, state = state)
-                                val next = when (event.key) {
-                                    Key.DirectionDown -> (current + 1).coerceAtMost(rows.lastIndex)
-                                    Key.DirectionUp -> (current - 1).coerceAtLeast(0)
-                                    else -> return@onKeyEvent false
+                    CompositionLocalProvider(LocalContextMenuRepresentation provides ContextMenuRepresentation) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(weight = 1f)
+                                .focusRequester(focusRequester)
+                                .focusable()
+                                .onKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                                    val current = selectedRowIndex(rows = rows, state = state)
+                                    val next = when (event.key) {
+                                        Key.DirectionDown -> (current + 1).coerceAtMost(rows.lastIndex)
+                                        Key.DirectionUp -> (current - 1).coerceAtLeast(0)
+                                        else -> return@onKeyEvent false
+                                    }
+                                    rows.getOrNull(next)?.let { row -> selectRow(viewModel = viewModel, row = row) }
+                                    true
+                                },
+                            contentPadding = PaddingValues(bottom = if (hasHorizontalOverflow) 12.dp else 0.dp)
+                        ) {
+                            itemsIndexed(items = rows, key = { _, row -> row.graph.commitHash }) { rowIndex, row ->
+                                val highlighted = isRowHighlighted(
+                                    row = row,
+                                    state = state,
+                                    selectedHashes = selectedHashes
+                                )
+                                val rowBackground = when {
+                                    highlighted && row is CommitTableRow.WorkingTree -> workingTreeSelectedBackground
+                                    highlighted -> selectedBackground
+                                    rowIndex % 2 == 1 -> stripedBackground
+                                    else -> background
                                 }
-                                rows.getOrNull(next)?.let { row -> selectRow(viewModel = viewModel, row = row) }
-                                true
-                            },
-                        contentPadding = PaddingValues(bottom = if (hasHorizontalOverflow) 12.dp else 0.dp)
-                    ) {
-                        itemsIndexed(items = rows, key = { _, row -> row.graph.commitHash }) { rowIndex, row ->
-                            val highlighted = isRowHighlighted(row = row, state = state)
-                            val rowBackground = when {
-                                highlighted && row is CommitTableRow.WorkingTree -> workingTreeSelectedBackground
-                                highlighted -> selectedBackground
-                                rowIndex % 2 == 1 -> stripedBackground
-                                else -> background
-                            }
-                            ContextMenuArea(
-                                items = {
-                                    when (row) {
-                                        is CommitTableRow.WorkingTree -> emptyList()
-                                        is CommitTableRow.Commit -> buildList {
-                                            add(
-                                                ContextMenuItem(label = DiffyBundle.message("gitView.commits.copyHash"), onClick = {
-                                                    viewModel.copyCommitHash(commit = row.commit)
-                                                })
-                                            )
-                                            add(
-                                                ContextMenuItem(
-                                                    label = DiffyBundle.message("gitView.commits.copyShortHash"),
-                                                    onClick = {
-                                                        viewModel.copyShortCommitHash(commit = row.commit)
+                                ContextMenuArea(
+                                    items = {
+                                        when (row) {
+                                            is CommitTableRow.WorkingTree -> {
+                                                emptyList()
+                                            }
+                                            is CommitTableRow.Commit -> {
+                                                buildList<ContextMenuItem> {
+                                                    if (row.commit.hash in selectedHashes &&
+                                                        squashAvailability(state = state) is SquashAvailability.Ready
+                                                    ) {
+                                                        add(
+                                                            ContextMenuItemOption(
+                                                                icon = DiffyPluginIcons.gitViewSquash,
+                                                                actionType = null,
+                                                                label = DiffyBundle.message(
+                                                                    "gitView.commits.squashMenu",
+                                                                    selectedHashes.size
+                                                                ),
+                                                                action = onSquashRequested
+                                                            )
+                                                        )
                                                     }
-                                                )
-                                            )
-                                            if (tagCreationAvailable(state = state)) {
-                                                add(
-                                                    ContextMenuItem(label = DiffyBundle.message("gitView.tag.menu"), onClick = {
-                                                        onCreateTagRequested(commitTagTarget(commit = row.commit))
-                                                    })
-                                                )
+                                                    add(
+                                                        ContextMenuItemOption(
+                                                            icon = AllIconsKeys.Actions.Copy,
+                                                            actionType = null,
+                                                            label = DiffyBundle.message("gitView.commits.copyHash"),
+                                                            action = { viewModel.copyCommitHash(commit = row.commit) }
+                                                        )
+                                                    )
+                                                    add(
+                                                        ContextMenuItemOption(
+                                                            icon = AllIconsKeys.Actions.Copy,
+                                                            actionType = null,
+                                                            label = DiffyBundle.message("gitView.commits.copyShortHash"),
+                                                            action = { viewModel.copyShortCommitHash(commit = row.commit) }
+                                                        )
+                                                    )
+                                                    if (tagCreationAvailable(state = state)) {
+                                                        add(
+                                                            ContextMenuItemOption(
+                                                                icon = AllIconsKeys.Nodes.Tag,
+                                                                actionType = null,
+                                                                label = DiffyBundle.message("gitView.tag.menu"),
+                                                                action = {
+                                                                    onCreateTagRequested(commitTagTarget(commit = row.commit))
+                                                                }
+                                                            )
+                                                        )
+                                                    }
+                                                    addCompareWithMainItems(
+                                                        onCompare = { mode ->
+                                                            onCompareWithMainRequested(
+                                                                commitCompareTarget(commit = row.commit),
+                                                                mode
+                                                            )
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(height = ROW_HEIGHT)
-                                        .background(color = rowBackground)
-                                        .pointerInput(row.graph.commitHash) {
-                                            awaitPointerEventScope {
-                                                while (true) {
-                                                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                                                    if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                                        focusRequester.requestFocus()
-                                                        if (!isRowHighlighted(row = row, state = viewModel.state.value)) {
-                                                            selectRow(viewModel = viewModel, row = row)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(height = ROW_HEIGHT)
+                                            .background(color = rowBackground)
+                                            .pointerInput(row.graph.commitHash) {
+                                                awaitPointerEventScope {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                                        if (event.type == PointerEventType.Press) {
+                                                            shiftOnPress[0] = event.keyboardModifiers.isShiftPressed
+                                                            if (event.buttons.isSecondaryPressed) {
+                                                                focusRequester.requestFocus()
+                                                                if (
+                                                                    !isRowHighlighted(
+                                                                        row = row,
+                                                                        state = viewModel.state.value,
+                                                                        selectedHashes = selectedHashes
+                                                                    )
+                                                                ) {
+                                                                    selectRow(viewModel = viewModel, row = row)
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
-                                        }
-                                        .clickable {
-                                            focusRequester.requestFocus()
-                                            selectRow(viewModel = viewModel, row = row)
-                                        },
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    GraphCell(
-                                        row = row,
-                                        width = graphWidthDp.dp,
-                                        background = rowBackground
-                                    )
-                                    when (row) {
-                                        is CommitTableRow.WorkingTree -> WorkingTreeCells(
-                                            pendingCount = row.pendingCount,
-                                            layout = layout,
-                                            descriptionWidthDp = descriptionWidthDp,
-                                            showCommitHashes = showCommitHashes
-                                        )
-                                        is CommitTableRow.Commit -> CommitCells(
+                                            .clickable {
+                                                focusRequester.requestFocus()
+                                                val shift = shiftOnPress[0]
+                                                shiftOnPress[0] = false
+                                                if (shift && row is CommitTableRow.Commit) {
+                                                    viewModel.extendCommitSelection(hash = row.commit.hash)
+                                                } else {
+                                                    selectRow(viewModel = viewModel, row = row)
+                                                }
+                                            },
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        GraphCell(
                                             row = row,
-                                            dateText = formatter.format(
-                                                instant = row.commit.authorTime,
-                                                now = now,
-                                                timeZone = zone
-                                            ),
-                                            state = state,
-                                            selectedSegment = selectedSegment,
-                                            layout = layout,
-                                            descriptionWidthDp = descriptionWidthDp,
-                                            showCommitHashes = showCommitHashes,
-                                            viewModel = viewModel,
-                                            avatarBitmaps = avatarBitmaps
+                                            width = graphWidthDp.dp,
+                                            background = rowBackground
                                         )
+                                        when (row) {
+                                            is CommitTableRow.WorkingTree -> {
+                                                WorkingTreeCells(
+                                                    pendingCount = row.pendingCount,
+                                                    layout = layout,
+                                                    descriptionWidthDp = descriptionWidthDp,
+                                                    showCommitHashes = showCommitHashes
+                                                )
+                                            }
+                                            is CommitTableRow.Commit -> {
+                                                CommitCells(
+                                                    row = row,
+                                                    dateText = formatter.format(
+                                                        instant = row.commit.authorTime,
+                                                        now = now,
+                                                        timeZone = zone
+                                                    ),
+                                                    state = state,
+                                                    selectedSegment = selectedSegment,
+                                                    layout = layout,
+                                                    descriptionWidthDp = descriptionWidthDp,
+                                                    showCommitHashes = showCommitHashes,
+                                                    viewModel = viewModel,
+                                                    avatarBitmaps = avatarBitmaps
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if (state.canLoadMore) {
-                            item(key = LOAD_MORE_KEY) {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth().padding(all = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (state.loadingMore) {
-                                        Text(
-                                            text = DiffyBundle.message("gitView.commits.loadingMore"),
-                                            color = contextHelpForeground()
-                                        )
-                                    } else {
-                                        Link(
-                                            text = DiffyBundle.message("gitView.commits.loadMore"),
-                                            onClick = viewModel::loadMore
-                                        )
+                            if (state.canLoadMore) {
+                                item(key = LOAD_MORE_KEY) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().padding(all = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (state.loadingMore) {
+                                            Text(
+                                                text = DiffyBundle.message("gitView.commits.loadingMore"),
+                                                color = contextHelpForeground()
+                                            )
+                                        } else {
+                                            Link(
+                                                text = DiffyBundle.message("gitView.commits.loadMore"),
+                                                onClick = viewModel::loadMore
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -351,16 +431,20 @@ private fun GraphCell(row: CommitTableRow, width: Dp, background: Color) {
     }
 }
 
-private fun isRowHighlighted(row: CommitTableRow, state: GitViewUiState): Boolean {
+private fun isRowHighlighted(row: CommitTableRow, state: GitViewUiState, selectedHashes: Set<String>): Boolean {
     return when (row) {
         is CommitTableRow.WorkingTree -> state.workingTreeSelected
-        is CommitTableRow.Commit -> row.commit.hash == state.highlightedCommitHash
+        is CommitTableRow.Commit -> row.commit.hash in selectedHashes
     }
 }
 
-/** The index of the selected row, or -1 when none is (including a selected working tree row that is not listed). */
+/** The index of the lead row, or -1 when none is. Up and Down continue from the last clicked commit of a range. */
 private fun selectedRowIndex(rows: List<CommitTableRow>, state: GitViewUiState): Int {
-    return rows.indexOfFirst { row -> isRowHighlighted(row = row, state = state) }
+    if (state.workingTreeSelected) {
+        return rows.indexOfFirst { row -> row is CommitTableRow.WorkingTree }
+    }
+    val leadHash = state.highlightedCommitHash ?: return -1
+    return rows.indexOfFirst { row -> row is CommitTableRow.Commit && row.commit.hash == leadHash }
 }
 
 private fun selectRow(viewModel: GitViewViewModel, row: CommitTableRow) {

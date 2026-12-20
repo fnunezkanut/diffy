@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none">
+  <!-- Diffy AI sparkle: a four-point star with concave arc sides in plugin green #59A869, and a dot in plugin purple #8E44AD nested in the bottom-right corner -->
+  <path d="M10 1.5A10.129 10.129 0 0 0 18.5 10A10.129 10.129 0 0 0 10 18.5A10.129 10.129 0 0 0 1.5 10A10.129 10.129 0 0 0 10 1.5Z" fill="#59A869"/>
+  <circle cx="16" cy="16" r="2.5" fill="#8E44AD"/>
+</svg>

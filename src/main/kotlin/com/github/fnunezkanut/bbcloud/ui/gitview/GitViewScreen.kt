@@ -19,6 +19,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.git.RebaseBackupEntry
+import com.github.fnunezkanut.bbcloud.git.view.GitDiffHunk
 import com.github.fnunezkanut.bbcloud.git.view.GitRefEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitStashEntry
 import com.github.fnunezkanut.bbcloud.git.view.HistoryOrder
@@ -44,6 +46,9 @@ class GitViewScreenActions(
     val onWorktreePillClicked: () -> Unit,
     val onOpenFile: (String) -> Unit,
     val onShowDiff: (String) -> Unit,
+    val onStageHunkRequested: (path: String, hunk: GitDiffHunk) -> Unit,
+    val onUnstageHunkRequested: (path: String, hunk: GitDiffHunk) -> Unit,
+    val onDiscardHunkRequested: (path: String, hunk: GitDiffHunk) -> Unit,
     val onDiscardRequested: (paths: List<String>, skippedNewFiles: Int) -> Unit,
     val onRemoveRequested: (paths: List<String>, keptFiles: Int) -> Unit,
     val onShowCommitDiff: (String) -> Unit,
@@ -53,6 +58,7 @@ class GitViewScreenActions(
     val onCreateTagRequested: (GitTagTarget) -> Unit,
     val onDeleteTagRequested: (GitRefEntry) -> Unit,
     val onCreatePullRequestRequested: (GitRefEntry) -> Unit,
+    val onCompareWithMainRequested: (CompareWithMainTarget, CompareWithMainMode) -> Unit,
     val onAttachWorktreeRequested: (GitRefEntry) -> Unit,
     val onDetachWorktreeRequested: (GitRefEntry) -> Unit,
     val onLocalBranchCheckout: (GitRefEntry, LocalBranchCheckoutTrigger) -> Unit,
@@ -60,10 +66,16 @@ class GitViewScreenActions(
     val onRemoteBranchDeleteRequested: (GitRefEntry) -> Unit,
     val onStashClicked: (GitStashEntry) -> Unit,
     val onStashDeleteRequested: (GitStashEntry) -> Unit,
+    val onRebaseBackupSelect: (RebaseBackupEntry) -> Unit,
+    val onRebaseBackupOpen: (RebaseBackupEntry) -> Unit,
+    val onRebaseBackupRollback: (RebaseBackupEntry) -> Unit,
     val onStashRequested: () -> Unit,
+    val onCommitAuthorSettingsRequested: () -> Unit,
     val onOpenWorktreeDirectory: (Path) -> Unit,
     val onRemovePullRequestWorktreeRequested: (LocalWorktreeNode) -> Unit,
     val onCleanupWorktrees: () -> Unit,
+    val onSquashClicked: () -> Unit,
+    val onUndoSquashClicked: () -> Unit,
     val repositoryChoices: () -> GitViewRepositoryChoices
 )
 
@@ -72,7 +84,8 @@ class GitViewScreenActions(
  * [GitViewHeader] (renamed local branch banner, toolbar, branch header, messages), [GitViewSidebarPane] (repository selector for multiple repositories,
  * sidebar filter and area 1, hosted by the `Diffy - Visual Git` tool window), [GitViewHistoryPane] (area 2), [GitViewFilesPane] (area 3),
  * [GitViewCommitPane] (area 4), [GitViewCommitFilesPane] and [GitViewCommitDetailPane]
- * (shown instead of areas 3 and 4 while a commit is selected). [GitViewRepositoryPane] arranges the tab panels with
+ * (shown instead of areas 3 and 4 while a commit is selected). [GitViewHunksPane] sits next to the pending files inside
+ * the changes card. [GitViewRepositoryPane] arranges the tab panels with
  * Swing splitters and hides the bottom area when it has no content; the sidebar is never part of the tab.
  */
 
@@ -99,10 +112,12 @@ fun GitViewHeader(viewModel: GitViewViewModel, actions: GitViewScreenActions) {
                     pullTooltip = pullTooltip(state = state),
                     branchEnabled = branchCreationAvailable(state = state),
                     branchDisabledTooltip = branchDisabledTooltip(state = state),
+                    squashAvailability = squashAvailability(state = state),
                     onPushClicked = actions.onPushClicked,
                     onPullClicked = actions.onPullClicked,
                     onCommitClicked = viewModel::showChangesView,
-                    onBranchClicked = { actions.onNewBranchRequested(null) }
+                    onBranchClicked = { actions.onNewBranchRequested(null) },
+                    onSquashClicked = actions.onSquashClicked
                 )
             },
             options = {
@@ -114,7 +129,12 @@ fun GitViewHeader(viewModel: GitViewViewModel, actions: GitViewScreenActions) {
             GitViewBranchHeader(state = state, actions = actions, onPrune = viewModel::pruneMissingWorktrees)
             Divider(orientation = Orientation.Horizontal)
         }
-        MessageBanner(state = state, onRetry = viewModel::onRefreshClicked, onDismiss = viewModel::dismissMessages)
+        MessageBanner(
+            state = state,
+            onRetry = viewModel::onRefreshClicked,
+            onDismiss = viewModel::dismissMessages,
+            onUndoSquash = actions.onUndoSquashClicked
+        )
     }
 }
 
@@ -214,6 +234,7 @@ fun GitViewSidebarPane(viewModel: GitViewViewModel, actions: GitViewScreenAction
                 onCreateTag = actions.onCreateTagRequested,
                 onDeleteTag = actions.onDeleteTagRequested,
                 onCreatePullRequest = actions.onCreatePullRequestRequested,
+                onCompareWithMain = actions.onCompareWithMainRequested,
                 onAttachWorktree = actions.onAttachWorktreeRequested,
                 onDetachWorktree = actions.onDetachWorktreeRequested,
                 onLocalBranchCheckout = actions.onLocalBranchCheckout,
@@ -221,6 +242,9 @@ fun GitViewSidebarPane(viewModel: GitViewViewModel, actions: GitViewScreenAction
                 onRemoteBranchDelete = actions.onRemoteBranchDeleteRequested,
                 onStashClick = actions.onStashClicked,
                 onStashDelete = actions.onStashDeleteRequested,
+                onRebaseBackupSelect = actions.onRebaseBackupSelect,
+                onRebaseBackupOpen = actions.onRebaseBackupOpen,
+                onRebaseBackupRollback = actions.onRebaseBackupRollback,
                 onOpenWorktreeDirectory = actions.onOpenWorktreeDirectory,
                 onRemovePullRequestWorktree = actions.onRemovePullRequestWorktreeRequested,
                 onCleanupWorktrees = actions.onCleanupWorktrees,
@@ -234,7 +258,12 @@ fun GitViewSidebarPane(viewModel: GitViewViewModel, actions: GitViewScreenAction
 @Composable
 fun GitViewHistoryPane(viewModel: GitViewViewModel, actions: GitViewScreenActions) {
     Column(modifier = Modifier.fillMaxSize().background(color = panelBackground())) {
-        GitViewCommitTable(viewModel = viewModel, onCreateTagRequested = actions.onCreateTagRequested)
+        GitViewCommitTable(
+            viewModel = viewModel,
+            onCreateTagRequested = actions.onCreateTagRequested,
+            onCompareWithMainRequested = actions.onCompareWithMainRequested,
+            onSquashRequested = actions.onSquashClicked
+        )
     }
 }
 
@@ -243,6 +272,14 @@ fun GitViewHistoryPane(viewModel: GitViewViewModel, actions: GitViewScreenAction
 fun GitViewFilesPane(viewModel: GitViewViewModel, actions: GitViewScreenActions) {
     Box(modifier = Modifier.fillMaxSize().background(color = panelBackground())) {
         GitViewFileList(viewModel = viewModel, actions = actions)
+    }
+}
+
+/** The hunks of the selected pending file, next to the pending files inside the changes card. */
+@Composable
+fun GitViewHunksPane(viewModel: GitViewViewModel, actions: GitViewScreenActions) {
+    Box(modifier = Modifier.fillMaxSize().background(color = panelBackground())) {
+        GitViewHunkList(viewModel = viewModel, actions = actions)
     }
 }
 
@@ -262,8 +299,16 @@ fun GitViewCommitDetailPane(viewModel: GitViewViewModel) {
     }
 }
 
+/** The summary of a Shift+click range: how many commits are selected and the oldest and newest short hashes. */
 @Composable
-private fun MessageBanner(state: GitViewUiState, onRetry: () -> Unit, onDismiss: () -> Unit) {
+fun GitViewCommitSelectionPane(viewModel: GitViewViewModel) {
+    Box(modifier = Modifier.fillMaxSize().background(color = panelBackground())) {
+        GitViewCommitSelectionSummary(viewModel = viewModel)
+    }
+}
+
+@Composable
+private fun MessageBanner(state: GitViewUiState, onRetry: () -> Unit, onDismiss: () -> Unit, onUndoSquash: () -> Unit) {
     val error = state.errorMessage
     val info = state.infoMessage
     if (error == null && info == null) {
@@ -276,6 +321,9 @@ private fun MessageBanner(state: GitViewUiState, onRetry: () -> Unit, onDismiss:
     ) {
         Icon(key = if (error != null) AllIconsKeys.General.Error else AllIconsKeys.General.Information, contentDescription = null)
         Text(text = error ?: info.orEmpty(), modifier = Modifier.weight(weight = 1f))
+        if (squashUndoAvailable(state = state)) {
+            Link(text = DiffyBundle.message("gitView.squash.undo"), onClick = onUndoSquash)
+        }
         if (error != null) {
             Link(text = DiffyBundle.message("gitView.error.retry"), onClick = onRetry)
         }
@@ -294,7 +342,8 @@ private fun HistoryOptions(viewModel: GitViewViewModel, state: GitViewUiState) {
         if (state.loading || state.backgroundFetchInProgress || state.stagingInProgress || state.stashApplyInProgress ||
             state.stashDeletionInProgress || state.stashInProgress || state.tagDeletionInProgress ||
             state.remoteBranchDeletionInProgress || state.branchCheckoutInProgress || state.pushInProgress ||
-            state.tagCreationInProgress
+            state.tagCreationInProgress || state.commitAuthorUpdateInProgress ||
+            state.squashInProgress || state.squashUndoInProgress
         ) {
             CircularProgressIndicator()
         }
@@ -330,8 +379,8 @@ private fun HistoryOptions(viewModel: GitViewViewModel, state: GitViewUiState) {
 
 /** Area 4: the commit panel below the pending files; empty when there is nothing to commit. */
 @Composable
-fun GitViewCommitPane(viewModel: GitViewViewModel) {
+fun GitViewCommitPane(viewModel: GitViewViewModel, actions: GitViewScreenActions) {
     if (commitPanelVisible(state = viewModel.state.value)) {
-        GitViewCommitPanel(viewModel = viewModel)
+        GitViewCommitPanel(viewModel = viewModel, onAuthorSettings = actions.onCommitAuthorSettingsRequested)
     }
 }

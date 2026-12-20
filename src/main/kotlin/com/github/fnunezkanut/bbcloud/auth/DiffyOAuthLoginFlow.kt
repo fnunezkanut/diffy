@@ -119,27 +119,39 @@ open class DiffyOAuthLoginFlow(
     /** Publishes the terminal outcome to the result page for any result that came through a real callback. */
     private fun publishOutcomeFor(result: OAuthLoginResult, server: OAuthCallbackServer) {
         val page = when (result) {
-            is OAuthLoginResult.Success -> OAuthResultPage(success = true, message = "")
-            is OAuthLoginResult.Denied -> OAuthResultPage(
-                success = false,
-                message = DiffyBundle.message("setup.authentication.oauth.error.denied")
-            )
-            is OAuthLoginResult.InvalidCallback -> OAuthResultPage(
-                success = false,
-                message = DiffyBundle.message("setup.authentication.oauth.error.invalidCallback")
-            )
-            is OAuthLoginResult.ClientRejected -> OAuthResultPage(
-                success = false,
-                message = DiffyBundle.message("setup.authentication.oauth.error.clientRejected")
-            )
-            is OAuthLoginResult.ExchangeFailed -> OAuthResultPage(
-                success = false,
-                message = DiffyBundle.message("setup.authentication.oauth.error.exchangeFailed")
-            )
+            is OAuthLoginResult.Success -> {
+                OAuthResultPage(success = true, message = "")
+            }
+            is OAuthLoginResult.Denied -> {
+                OAuthResultPage(
+                    success = false,
+                    message = DiffyBundle.message("setup.authentication.oauth.error.denied")
+                )
+            }
+            is OAuthLoginResult.InvalidCallback -> {
+                OAuthResultPage(
+                    success = false,
+                    message = DiffyBundle.message("setup.authentication.oauth.error.invalidCallback")
+                )
+            }
+            is OAuthLoginResult.ClientRejected -> {
+                OAuthResultPage(
+                    success = false,
+                    message = DiffyBundle.message("setup.authentication.oauth.error.clientRejected")
+                )
+            }
+            is OAuthLoginResult.ExchangeFailed -> {
+                OAuthResultPage(
+                    success = false,
+                    message = DiffyBundle.message("setup.authentication.oauth.error.exchangeFailed")
+                )
+            }
             // These did not come through a callback, so the result page is never loaded.
             is OAuthLoginResult.PortUnavailable,
             is OAuthLoginResult.BrowserLaunchFailed,
-            is OAuthLoginResult.TimedOut -> return
+            is OAuthLoginResult.TimedOut -> {
+                return
+            }
         }
         server.publishOutcome(page = page)
     }

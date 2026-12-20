@@ -4,40 +4,58 @@
     <vendor>fnunezkanut</vendor>
     <description><![CDATA[
         <p>Seamless Bitbucket Cloud PR reviews inside your JetBrains IDE.</p>
-        <p>Helps you review Bitbucket Cloud pull requests without leaving your JetBrains IDE (and its excellent tooling) with help of <a href="https://github.com/fnunezkanut/diffy/blob/main/docs/worktrees.md">Work Trees</a>, inline comments and much more.</p>
+        <p>Review Bitbucket Cloud pull requests without leaving your JetBrains IDE and its tooling. Each PR opens in its own <a href="https://github.com/fnunezkanut/diffy/blob/main/docs/worktrees.md">work tree</a> window, with inline comments, diffs, and AI review.</p>
+        <p><b>Find and triage pull requests</b></p>
         <ul>
-            <li>🔐 <b>Secure sign-in</b>: OAuth to Bitbucket Cloud, with tokens stored by the IDE.</li>
-            <li>🪟 <b>Diffy - Bitbucket PR Review tool window</b>: triage pull requests from the IDE instead of the browser.</li>
+            <li>🪟 <b>Diffy - Bitbucket PR Review tool window</b>: triage pull requests from the IDE instead of the browser.
+                <ul>
+                    <li>📋 <b>Pull Requests tab</b>: PRs from the current repository, your own PRs, and your watched projects in one list. Filter by author, assignee, or project, or start a new PR.</li>
+                    <li>👀 <b>Watched Projects tab</b>: choose which repositories feed the Pull Requests tab, or clone a workspace repository over SSH with <b>Checkout Project</b>.</li>
+                    <li>🕘 <b>Recent Projects tab</b>: IDE recent projects and PR Work Trees in one list.</li>
+                    <li>🔔 <b>Notifications tab</b>: Bitbucket notifications captured by the <a href="https://github.com/fnunezkanut/diffy/tree/main/diffy-chrome-ext">Chrome</a> or <a href="https://github.com/fnunezkanut/diffy/tree/main/diffy-firefox-ext">Firefox</a> extension, newest first.</li>
+                </ul>
+            </li>
+            <li>🗂 <b>PR Kanban</b>: a <b><code>kanban.pr</code></b> board with Draft, Pending Review, Requires Changes, and Resolved columns. Drag cards between Draft and the review columns to change draft status.</li>
+        </ul>
+        <p><b>Review a pull request</b></p>
+        <ul>
             <li>🌳 <b>PR Work Trees</b>: each PR opens in its own window on a separate git <a href="https://github.com/fnunezkanut/diffy/blob/main/docs/worktrees.md">work tree</a>, leaving your main checkout untouched.</li>
-            <li>🌿 <b>Branch Work Trees</b>: in Visual Git, right-click a local branch and choose <b>Attach to Work Tree</b> to open it in its own <a href="https://github.com/fnunezkanut/diffy/blob/main/docs/worktrees.md">work tree</a> window.</li>
-            <li>📋 <b>Pull Requests tab</b>: PRs from the current repository, your own PRs, and your watched projects in one list. Filter by author, assignee, or project, or start a new PR.</li>
-            <li>👀 <b>Watched Projects tab</b>: choose which repositories feed the Pull Requests tab, or clone a workspace repository over SSH with <b>Checkout Project</b>.</li>
-            <li>🕘 <b>Recent Projects tab</b>: IDE recent projects and PR Work Trees in one list.</li>
             <li>🔖 <b>PR editor tab</b>: each PR opens as a <b><code>&lt;prNum&gt;.pr</code></b> tab with line-change stats and buttons to merge, approve, toggle draft, or decline.</li>
             <li>🕐 <b>Activity timeline</b>: commits, approvals, tasks, builds, and comment threads in time order. Comment on the PR or reply in any thread.</li>
-            <li>🤖 <b>Send this comment to Air</b>: copies a comment and its file location into the JetBrains Air chat. Requires the JetBrains Air plugin.</li>
-            <li>🔍 <b>Review this PR with AI</b>: starts an Air chat with a code review prompt that honors the target branch's <code>codereview.md</code>, skips points already raised in unresolved comments, and ends in a verdict. Requires the JetBrains Air plugin.</li>
-            <li>✨ <b>Explain this PR with AI</b>: starts an Air chat that explains the PR with Mermaid diagrams. Requires the JetBrains Air plugin.</li>
             <li>📁 <b>PR Changes tool window</b>: every file in the diff, opened in the editor or a diff view.</li>
-            <li>✏ <b>Modified File View and Diff View</b>: read and add line comments, see line counts, and mark files as reviewed.</li>
+            <li>✏ <b>Modified File View and Diff View</b>: read and add inline comments, see line counts, and mark files as reviewed.</li>
             <li>📝 <b>Rendered Markdown diff</b>: changed Markdown files render side by side, with optional line wrapping.</li>
-            <li>⑂ <b>Visual Git</b>: a <b><code>visual.git</code></b> tab and tool window with the commit graph, branches, remotes, tags, stashes, work trees, and staging of pending files.</li>
-            <li>🗂 <b>PR Kanban</b>: a <b><code>kanban.pr</code></b> board with Draft, Pending Review, Requires Changes, and Resolved columns. Drag cards between Draft and review columns to change draft status.</li>
+        </ul>
+        <p><b>AI review with JetBrains Air (requires the Air plugin)</b></p>
+        <ul>
+            <li>🤖 <b>Send this comment to Air</b>: copies a comment and its file location into the Air chat.</li>
+            <li>🔍 <b>Review this PR with AI</b>: starts an Air chat with a code review prompt that honors the target branch's <code>codereview.md</code>, skips points already raised in unresolved comments, and ends in a verdict.</li>
+            <li>✨ <b>Explain this PR with AI</b>: starts an Air chat that explains the PR with Mermaid diagrams.</li>
+        </ul>
+        <p><b>Git tools</b></p>
+        <ul>
+            <li>⑂ <b>Visual Git</b>: a <b><code>visual.git</code></b> tab and tool window with the commit graph, branches, remotes, tags, stashes, rebase backups (with rollback), and work trees. Stage, unstage, or discard whole files or single hunks, and squash commits.</li>
+            <li>🌿 <b>Branch Work Trees</b>: right-click a local branch in Visual Git and choose <b>Attach to Work Tree</b> to open it in its own <a href="https://github.com/fnunezkanut/diffy/blob/main/docs/worktrees.md">work tree</a> window.</li>
+            <li>📄 <b><code>.worktreeinclude</code> files</b>: new PR and branch work trees copy the local files it matches, such as run configurations and <code>.env</code> files.</li>
             <li>🆚 <b>Diff this file against main</b>: on a feature branch, right-click a file or its tab to compare it with main.</li>
             <li>🚀 <b>Create Pull Request</b>: set branches, title, description, and reviewers, then open the new PR in a work tree window.</li>
-            <li>🔔 <b>Notifications tab</b>: Bitbucket notifications captured by the <a href="https://github.com/fnunezkanut/diffy/tree/main/diffy-chrome-ext">Chrome</a> or <a href="https://github.com/fnunezkanut/diffy/tree/main/diffy-firefox-ext">Firefox</a> extension, newest first.</li>
-            <li>📄 <b>.worktreeinclude files</b>: new PR and branch work trees copy the local files matched by <code>.worktreeinclude</code>, such as run configurations and <code>.env</code> files.</li>
+        </ul>
+        <p><b>Sign-in</b></p>
+        <ul>
+            <li>🔐 <b>Secure sign-in</b>: OAuth to Bitbucket Cloud, with tokens stored by the IDE.</li>
         </ul>
     ]]></description>
 
     <change-notes><![CDATA[
         <ul>
-        <li>Added: new PR and branch work trees copy local files matched by the source clone's <code>.worktreeinclude</code>, such as run configurations and <code>.env</code> files. Enabled by default; existing work trees are untouched, committed files are never overwritten, and patterns come from the clone</li>
-        <li>Added: the Git tool window's Worktrees tab shows Bitbucket PR titles and an "Open Review" action for Diffy work trees, using the local PR cache and the experimental <code>Git4Idea.gitBranchReviewPresenter</code> API</li>
-        <li>Added: a Settings option to check PR work trees out on a <code>diffy/pr&lt;number&gt;__&lt;branch&gt;</code> local branch instead of your same-named branch. IDE push and pull work as usual; terminal pushes need <code>git push origin HEAD:&lt;branch&gt;</code>, and remote <code>diffy/...</code> branches are blocked. Removing a PR work tree cleans up its local branch when safe or after confirmation. If the PR branch is checked out elsewhere, Diffy offers to open that work tree</li>
-        <li>Added: "Remove PR Work Tree" in Visual Git's context menu for PR work trees and <code>diffy/pr</code> branches, with confirmation, background removal of the work tree, folder and local branch, and a folder icon for Open Directory</li>
-        <li>Changed: removing PR work trees from Watched Projects, Recent Projects, Remove all PR Work Trees and Prune Work Trees uses the same confirmed background cleanup, deleting local <code>diffy/pr</code> branches and warning about local-only commits</li>
-        <li>Changed: Visual Git's commit panel no longer has "Amend last commit"</li>
+        <li>Added: Visual Git can squash commits. Shift+click selects a range, and Squash (toolbar or right-click) combines them without touching your working tree. Main and protected branches cannot be squashed, and Undo squash restores the previous history</li>
+        <li>Added: Visual Git's pending files have a hunk panel to stage, unstage or discard single hunks</li>
+        <li>Added: Visual Git lists every git clone in a Multi-Project Workspace or in a project folder that holds several clones</li>
+        <li>Added: the cog next to the commit author in Visual Git sets a git name and email for this repository only</li>
+        <li>Added: Visual Git's Rebase Backups section lists the backups saved by &quot;Rebase onto latest with AI&quot;. Right-click &quot;Rollback to this backup&quot; to restore one. Backups of merged or declined pull requests are deleted automatically</li>
+        <li>Fixed: with Remote Branches ticked, Visual Git no longer draws unlabeled lanes for rebase backups</li>
+        <li>Fixed: Create pull request and the Pull Requests tab now work in branch work trees</li>
+        <li>Changed: all AI actions share one new icon</li>
         </ul>
     ]]></change-notes>
 
@@ -83,6 +101,8 @@
                 serviceImplementation="com.github.fnunezkanut.bbcloud.external.DiffyBrowserSnapshotCacheService"/>
         <applicationService
                 serviceImplementation="com.github.fnunezkanut.bbcloud.git.DiffyMainBranchAutoUpdateService"/>
+        <applicationService
+                serviceImplementation="com.github.fnunezkanut.bbcloud.git.DiffyRebaseBackupPruneService"/>
         <notificationGroup id="Diffy"
                            displayType="BALLOON"
                            key="notification.group.diffy"/>
@@ -103,6 +123,12 @@
                     doNotActivateOnStart="true"
                     icon="/icons/gitView.svg"
                     factoryClass="com.github.fnunezkanut.bbcloud.ui.gitview.GitViewSidebarToolWindowFactory"/>
+        <!-- Visual Git Compare with main: left-docked changed-files tree, made available on the first comparison. -->
+        <toolWindow id="Diffy - Branch Comparison"
+                    anchor="left"
+                    doNotActivateOnStart="true"
+                    icon="/icons/prChangesToolWindow.svg"
+                    factoryClass="com.github.fnunezkanut.bbcloud.ui.gitview.GitViewBranchComparisonToolWindowFactory"/>
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.review.DiffyPullRequestReviewState"/>
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.review.DiffyPullRequestViewedFiles"/>
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.review.DiffyWorktreePullRequestContext"/>
@@ -113,6 +139,7 @@
         <postStartupActivity implementation="com.github.fnunezkanut.bbcloud.review.DiffyWorktreePullRequestContextStartupActivity"/>
         <postStartupActivity implementation="com.github.fnunezkanut.bbcloud.external.DiffyBrowserSnapshotCacheStartupActivity"/>
         <postStartupActivity implementation="com.github.fnunezkanut.bbcloud.git.DiffyMainBranchAutoUpdateStartupActivity"/>
+        <postStartupActivity implementation="com.github.fnunezkanut.bbcloud.git.DiffyRebaseBackupPruneStartupActivity"/>
         <postStartupActivity implementation="com.github.fnunezkanut.bbcloud.ui.gitview.GitViewSidebarSwapStartupActivity"/>
         <postStartupActivity implementation="com.github.fnunezkanut.bbcloud.ui.gitview.GitViewPendingOpenStartupActivity"/>
         <projectService serviceImplementation="com.github.fnunezkanut.bbcloud.ui.diff.DiffyPullRequestDiffCommentService"/>

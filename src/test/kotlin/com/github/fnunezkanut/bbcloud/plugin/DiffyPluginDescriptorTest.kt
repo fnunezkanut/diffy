@@ -49,6 +49,7 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.external.DiffyBrowserSnapshotStore",
                 "com.github.fnunezkanut.bbcloud.external.DiffyBrowserSnapshotCacheService",
                 "com.github.fnunezkanut.bbcloud.git.DiffyMainBranchAutoUpdateService",
+                "com.github.fnunezkanut.bbcloud.git.DiffyRebaseBackupPruneService",
                 "com.github.fnunezkanut.bbcloud.review.DiffyPullRequestReviewState",
                 "com.github.fnunezkanut.bbcloud.review.DiffyPullRequestViewedFiles",
                 "com.github.fnunezkanut.bbcloud.review.DiffyPullRequestViewedThreads",
@@ -98,6 +99,7 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.external.DiffyBrowserSnapshotStore",
                 "com.github.fnunezkanut.bbcloud.external.DiffyBrowserSnapshotCacheService",
                 "com.github.fnunezkanut.bbcloud.git.DiffyMainBranchAutoUpdateService",
+                "com.github.fnunezkanut.bbcloud.git.DiffyRebaseBackupPruneService",
                 "com.github.fnunezkanut.bbcloud.review.DiffyPullRequestReviewState",
                 "com.github.fnunezkanut.bbcloud.review.DiffyPullRequestViewedFiles",
                 "com.github.fnunezkanut.bbcloud.review.DiffyWorktreePullRequestContext",
@@ -214,6 +216,26 @@ class DiffyPluginDescriptorTest {
     }
 
     @Test
+    fun `plugin xml - should register the Branch Comparison tool window`() {
+        // GIVEN
+        val descriptor = pluginDescriptor()
+
+        // WHEN
+        val extensions = descriptor.getElementsByTagName("extensions").item(0) as Element
+        val toolWindow = elements(extensions, "toolWindow")
+            .first { element -> element.getAttribute("id") == "Diffy - Branch Comparison" }
+
+        // THEN
+        assertSoftly {
+            toolWindow.getAttribute("anchor") shouldBe "left"
+            toolWindow.getAttribute("doNotActivateOnStart") shouldBe "true"
+            toolWindow.getAttribute("icon") shouldBe "/icons/prChangesToolWindow.svg"
+            toolWindow.getAttribute("factoryClass") shouldBe
+                "com.github.fnunezkanut.bbcloud.ui.gitview.GitViewBranchComparisonToolWindowFactory"
+        }
+    }
+
+    @Test
     fun `plugin xml - should register the post startup activities`() {
         // GIVEN
         val descriptor = pluginDescriptor()
@@ -229,6 +251,7 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.review.DiffyWorktreePullRequestContextStartupActivity",
                 "com.github.fnunezkanut.bbcloud.external.DiffyBrowserSnapshotCacheStartupActivity",
                 "com.github.fnunezkanut.bbcloud.git.DiffyMainBranchAutoUpdateStartupActivity",
+                "com.github.fnunezkanut.bbcloud.git.DiffyRebaseBackupPruneStartupActivity",
                 "com.github.fnunezkanut.bbcloud.ui.gitview.GitViewSidebarSwapStartupActivity",
                 "com.github.fnunezkanut.bbcloud.ui.gitview.GitViewPendingOpenStartupActivity",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.projectView.DiffyPullRequestProjectViewRefreshStartupActivity"

@@ -107,18 +107,22 @@ fun WatchedProjectsScreen(viewModel: WatchedProjectsViewModel) {
         }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (state.card) {
-                WatchedProjectsCard.Loading -> Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(text = DiffyBundle.message("workspace.watchedProjects.loading"))
+                WatchedProjectsCard.Loading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(text = DiffyBundle.message("workspace.watchedProjects.loading"))
+                    }
                 }
 
-                WatchedProjectsCard.Empty -> Unit
-                WatchedProjectsCard.Listing -> if (state.visibleRows.isEmpty()) {
-                    WatchedProjectsNoMatches(query = state.searchQuery)
-                } else {
-                    WatchedProjectsTable(viewModel = viewModel)
+                WatchedProjectsCard.Empty -> {}
+                WatchedProjectsCard.Listing -> {
+                    if (state.visibleRows.isEmpty()) {
+                        WatchedProjectsNoMatches(query = state.searchQuery)
+                    } else {
+                        WatchedProjectsTable(viewModel = viewModel)
+                    }
                 }
             }
         }

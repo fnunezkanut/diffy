@@ -17,7 +17,7 @@ internal class RebaseBackupWriter(
     private val clock: () -> Instant = { Clock.System.now() }
 ) {
     /** Blocking: call it off the EDT. */
-    fun create(project: Project?, workTree: Path, pullRequestId: Long): RebaseBackupResult {
+    fun create(project: Project?, workTree: Path, pullRequestId: Long, prune: Boolean = true): RebaseBackupResult {
         val revParse = run(project = project, workTree = workTree, command = GitCommand.REV_PARSE, parameters = listOf("--verify", "HEAD"))
         val headSha = GitCommandOutput.lastOutputLine(revParse.combinedOutput)
         if (!revParse.success || headSha == null || !isObjectId(value = headSha)) {
@@ -33,7 +33,9 @@ internal class RebaseBackupWriter(
         }
         LOG.debug("Wrote backup ref $headRef")
         val wipRef = createWipRef(project = project, workTree = workTree, pullRequestId = pullRequestId, headRef = headRef)
-        prune(project = project, workTree = workTree, pullRequestId = pullRequestId)
+        if (prune) {
+            prune(project = project, workTree = workTree, pullRequestId = pullRequestId)
+        }
         return RebaseBackupResult.Created(headSha = headSha, headRef = headRef, wipRef = wipRef)
     }
 

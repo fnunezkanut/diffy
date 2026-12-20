@@ -78,11 +78,17 @@ class PullRequestBoardUiStateTest {
                 listing = listing,
                 isNotConfigured = false,
                 filter = when (content) {
-                    PullRequestBoardContent.FilteredEmpty -> baseFilter().copy(excludeApprovedByMe = true)
-                    PullRequestBoardContent.CurrentProjectUnavailable -> baseFilter().copy(
-                        projectScope = PullRequestProjectScope.CurrentProject
-                    )
-                    else -> baseFilter()
+                    PullRequestBoardContent.FilteredEmpty -> {
+                        baseFilter().copy(excludeApprovedByMe = true)
+                    }
+                    PullRequestBoardContent.CurrentProjectUnavailable -> {
+                        baseFilter().copy(
+                            projectScope = PullRequestProjectScope.CurrentProject
+                        )
+                    }
+                    else -> {
+                        baseFilter()
+                    }
                 },
                 searchText = "",
                 isShowingOlderResolved = false,

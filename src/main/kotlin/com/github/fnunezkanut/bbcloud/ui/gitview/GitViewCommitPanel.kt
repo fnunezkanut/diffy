@@ -29,12 +29,17 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.git.view.GitCommitAuthor
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
+import com.github.fnunezkanut.bbcloud.ui.components.RoundedBadge
+import com.github.fnunezkanut.bbcloud.ui.components.actionButtonHoverBackground
 import com.github.fnunezkanut.bbcloud.ui.components.contextHelpForeground
 import com.github.fnunezkanut.bbcloud.ui.components.panelBackground
 import org.jetbrains.jewel.ui.component.Checkbox
 import org.jetbrains.jewel.ui.component.CircularProgressIndicator
 import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Icon
+import org.jetbrains.jewel.ui.component.IconButton
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextArea
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
@@ -46,7 +51,7 @@ private val COMMIT_MESSAGE_MIN_HEIGHT = 40.dp
  * checkbox and the Commit button. It commits what is staged and has no Cancel button.
  */
 @Composable
-internal fun GitViewCommitPanel(viewModel: GitViewViewModel) {
+internal fun GitViewCommitPanel(viewModel: GitViewViewModel, onAuthorSettings: () -> Unit) {
     val state = viewModel.state.value
     val field = remember { TextFieldState(initialText = state.commitMessage) }
     val sync = remember { CommitMessageFieldSync(initial = state.commitMessage) }
@@ -72,7 +77,11 @@ internal fun GitViewCommitPanel(viewModel: GitViewViewModel) {
         modifier = Modifier.fillMaxSize().background(color = panelBackground()).padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(space = 6.dp)
     ) {
-        AuthorRow(label = commitAuthorLabel(author = state.commitAuthor), known = state.commitAuthor != null)
+        AuthorRow(
+            author = state.commitAuthor,
+            settingsEnabled = commitAuthorSettingsAvailable(state = state),
+            onAuthorSettings = onAuthorSettings
+        )
         TextArea(
             state = field,
             modifier = Modifier
@@ -115,15 +124,42 @@ private fun commitShortcut(
 }
 
 @Composable
-private fun AuthorRow(label: String?, known: Boolean) {
+private fun AuthorRow(author: GitCommitAuthor?, settingsEnabled: Boolean, onAuthorSettings: () -> Unit) {
+    val label = commitAuthorLabel(author = author)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space = 6.dp)) {
         Icon(key = AllIconsKeys.General.User, contentDescription = null)
         if (label != null) {
             Text(text = label, fontWeight = FontWeight.Bold)
-        } else if (known) {
+            if (author?.repositoryOverride == true) {
+                RepositoryOverridePill()
+            }
+        } else if (author != null) {
             Text(text = DiffyBundle.message("gitView.commit.author.missing"), color = contextHelpForeground())
         }
+        if (author != null) {
+            DiffyTooltip(tooltip = { Text(text = DiffyBundle.message("gitView.commit.author.settings.tooltip")) }) {
+                IconButton(onClick = onAuthorSettings, enabled = settingsEnabled) {
+                    Icon(
+                        key = AllIconsKeys.General.Settings,
+                        contentDescription = DiffyBundle.message("gitView.commit.author.settings.tooltip")
+                    )
+                }
+            }
+        }
     }
+}
+
+/** A gray marker that the author comes from this repository's config rather than the global git identity. */
+@Composable
+private fun RepositoryOverridePill() {
+    val muted = contextHelpForeground()
+    RoundedBadge(
+        text = DiffyBundle.message("gitView.commit.author.repositoryOverride"),
+        fillColor = actionButtonHoverBackground(),
+        outlineColor = muted.copy(alpha = 0.45f),
+        contentColor = muted,
+        maxLines = 1
+    )
 }
 
 @Composable

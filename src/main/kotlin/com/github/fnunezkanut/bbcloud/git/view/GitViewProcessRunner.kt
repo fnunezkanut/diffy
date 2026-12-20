@@ -17,15 +17,31 @@ class GitProcessOutput(val exitCode: Int, val stdout: ByteArray, val stderr: Str
 
     val stdoutText: String
         get() = String(stdout, StandardCharsets.UTF_8)
+
+    /** One char per byte, so parsed diff output can be patched and written back without changing any byte. */
+    val stdoutLatin1: String
+        get() = String(stdout, StandardCharsets.ISO_8859_1)
 }
 
 /**
  * Runs read-only git commands for the git view and returns stdout unchanged. [com.github.fnunezkanut.bbcloud.git.GitCommandRunner]
  * merges stdout and stderr into one formatted string, which cannot be parsed reliably for NUL-separated output or file
  * contents, so the view reads through this seam instead. It is an interface so the data source can be unit tested.
+ *
+ * The writes that run here are `git hash-object -w --no-filters` (only adds a loose object) and `git commit-tree` with
+ * the environment overload (writes new commit objects for a squash). Neither changes a ref, the index or the working
+ * tree, so they can run before Git4Idea's ref and index updates.
  */
 fun interface GitViewProcessRunner {
     fun run(workingDir: Path, arguments: List<String>): GitProcessOutput
+
+    /**
+     * Runs git with extra [environment] variables, used for the author identity and date of `commit-tree`. The default
+     * ignores them so read-only test runners stay simple; [PlatformGitViewProcessRunner] applies them.
+     */
+    fun run(workingDir: Path, arguments: List<String>, environment: Map<String, String>): GitProcessOutput {
+        return run(workingDir = workingDir, arguments = arguments)
+    }
 }
 
 /**
@@ -35,12 +51,22 @@ fun interface GitViewProcessRunner {
  */
 class PlatformGitViewProcessRunner : GitViewProcessRunner {
     override fun run(workingDir: Path, arguments: List<String>): GitProcessOutput {
+        return execute(workingDir = workingDir, arguments = arguments, environment = emptyMap())
+    }
+
+    override fun run(workingDir: Path, arguments: List<String>, environment: Map<String, String>): GitProcessOutput {
+        return execute(workingDir = workingDir, arguments = arguments, environment = environment)
+    }
+
+    private fun execute(workingDir: Path, arguments: List<String>, environment: Map<String, String>): GitProcessOutput {
         val gitExecutable = GitExecutableManager.getInstance().pathToGit
         val commandLine = GeneralCommandLine(gitExecutable)
             .withParameters(listOf("--no-optional-locks", "-c", "core.quotepath=off", "-c", "color.ui=never") + arguments)
             .withWorkDirectory(workingDir.toFile())
             .withCharset(StandardCharsets.UTF_8)
-        commandLine.withEnvironment(backgroundEnvironment(parent = commandLine.parentEnvironment))
+        commandLine.withEnvironment(
+            backgroundEnvironment(parent = commandLine.parentEnvironment) + environment
+        )
         val started = TimeSource.Monotonic.markNow()
         LOG.debug("Running git ${arguments.firstOrNull()} in $workingDir")
         return try {

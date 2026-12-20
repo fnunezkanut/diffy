@@ -296,7 +296,7 @@ private fun ReviewWithAiButton(onClick: () -> Unit) {
     DiffyTooltip(tooltip = { Text(text = tooltip) }) {
         DiffyOutlinedActionButton(
             text = label,
-            icon = DiffyPluginIcons.reviewWithAi,
+            icon = DiffyPluginIcons.aiSparkle,
             outlineColor = ActionButtonOutlines.purple(),
             enabled = true,
             onClick = onClick
@@ -311,7 +311,7 @@ private fun ExplainWithAiButton(onClick: () -> Unit) {
     DiffyTooltip(tooltip = { Text(text = tooltip) }) {
         DiffyOutlinedActionButton(
             text = label,
-            icon = DiffyPluginIcons.sendToAir,
+            icon = DiffyPluginIcons.aiSparkle,
             outlineColor = ActionButtonOutlines.green(),
             enabled = true,
             onClick = onClick
@@ -576,7 +576,10 @@ private fun CheckRow(row: CheckRowState, viewModel: PullRequestOverviewViewModel
                 }
                 row.secondaryText?.let { text -> MessageText(text = htmlToPlain(text)) }
                 if (row.actions.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         row.actions.forEach { action ->
                             CheckActionLink(action = action, viewModel = viewModel)
                         }
@@ -589,17 +592,31 @@ private fun CheckRow(row: CheckRowState, viewModel: PullRequestOverviewViewModel
 
 @Composable
 private fun CheckActionLink(action: CheckRowAction, viewModel: PullRequestOverviewViewModel) {
-    Link(
-        text = DiffyBundle.message(checkActionLabelKey(action)),
-        onClick = {
-            viewModel.onCheckActionClicked(action)
-            when (action) {
-                is CheckRowAction.OpenConflictsInBrowser -> BrowserUtil.browse(action.url)
-                is CheckRowAction.OpenInBitbucket -> BrowserUtil.browse(action.url)
-                CheckRowAction.RebaseWithAi, is CheckRowAction.ScrollToSection -> Unit
-            }
+    val text = DiffyBundle.message(checkActionLabelKey(action))
+    val onClick: () -> Unit = {
+        viewModel.onCheckActionClicked(action)
+        when (action) {
+            is CheckRowAction.OpenConflictsInBrowser -> BrowserUtil.browse(action.url)
+            is CheckRowAction.OpenInBitbucket -> BrowserUtil.browse(action.url)
+            CheckRowAction.RebaseWithAi, is CheckRowAction.ScrollToSection -> Unit
         }
-    )
+    }
+    val icon = checkActionIconKey(action)
+    if (icon == null) {
+        Link(text = text, onClick = onClick)
+    } else {
+        IconLink(text = text, icon = icon, enabled = true, onClick = onClick)
+    }
+}
+
+/** The icon drawn in front of a Checks card action link; only AI actions have one. */
+internal fun checkActionIconKey(action: CheckRowAction): IconKey? {
+    return when (action) {
+        CheckRowAction.RebaseWithAi -> DiffyPluginIcons.aiSparkle
+        is CheckRowAction.OpenConflictsInBrowser -> null
+        is CheckRowAction.OpenInBitbucket -> null
+        is CheckRowAction.ScrollToSection -> null
+    }
 }
 
 private fun checkActionLabelKey(action: CheckRowAction): String {

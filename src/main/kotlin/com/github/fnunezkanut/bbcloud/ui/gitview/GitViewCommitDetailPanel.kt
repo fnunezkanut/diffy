@@ -64,12 +64,16 @@ internal fun GitViewCommitDetailPanel(viewModel: GitViewViewModel) {
                 SelectableText(text = parts.body)
             }
             when (detail) {
-                is CommitDetailState.Loading -> Text(text = DiffyBundle.message("gitView.commitDetail.loadingMessage"), color = contextHelpForeground())
-                is CommitDetailState.Failed -> Text(
-                    text = DiffyBundle.message("gitView.commitFiles.loadFailed", detail.message),
-                    color = contextHelpForeground()
-                )
-                else -> Unit
+                is CommitDetailState.Loading -> {
+                    Text(text = DiffyBundle.message("gitView.commitDetail.loadingMessage"), color = contextHelpForeground())
+                }
+                is CommitDetailState.Failed -> {
+                    Text(
+                        text = DiffyBundle.message("gitView.commitFiles.loadFailed", detail.message),
+                        color = contextHelpForeground()
+                    )
+                }
+                else -> {}
             }
             Spacer(modifier = Modifier.height(height = 12.dp))
             DetailGrid(commit = commit, state = state, onParentClicked = { hash -> viewModel.jumpToCommit(hash = hash) })

@@ -72,6 +72,32 @@ class ProjectRepositoryResolverTest {
     }
 
     @Test
+    fun `resolve - should use the git remote for a branch worktree under the configured root`() {
+        // GIVEN a branch work tree directly under the configured work tree root
+        val workTreeDirectory = "/p/.worktrees"
+        val basePath = "$workTreeDirectory/myrepo--feature-x"
+        var readRemoteUrlCalled = false
+        val readRemoteUrl: (Path) -> String? = {
+            readRemoteUrlCalled = true
+            "git@bitbucket.org:remote-workspace/myrepo.git"
+        }
+
+        // WHEN the repository is resolved
+        val result = ProjectRepositoryResolver.resolve(
+            projectBasePath = basePath,
+            configuredWorkspace = "my-workspace",
+            readRemoteUrl = readRemoteUrl,
+            workTreeDirectory = workTreeDirectory
+        )
+
+        // THEN the remote workspace and slug are used instead of the folder name
+        assertSoftly {
+            result shouldBe ResolvedProjectRepository(workspace = "remote-workspace", repoSlug = "myrepo")
+            readRemoteUrlCalled shouldBe true
+        }
+    }
+
+    @Test
     fun `resolve - should treat a worktree-looking folder outside the configured root as a normal checkout`() {
         // GIVEN a worktree-looking folder whose parent is not the configured worktree root
         val basePath = "/p/other/myrepo--pr-42"

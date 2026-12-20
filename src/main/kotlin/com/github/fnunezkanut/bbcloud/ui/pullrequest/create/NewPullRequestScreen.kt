@@ -129,18 +129,24 @@ private fun TitleCard(title: String, isSubmitting: Boolean, onTitleChanged: (Str
 private fun BranchesCard(state: NewPullRequestUiState, viewModel: NewPullRequestViewModel) {
     TitledCardBox(title = DiffyBundle.message("newPr.branches.label")) {
         when (state.branchesLoad) {
-            BranchesLoad.Loading -> Text(text = DiffyBundle.message("newPr.branches.loading"))
-            BranchesLoad.Failed -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(text = DiffyBundle.message("newPr.branches.failed"), color = MainPanelStatusSupport.errorForeground())
-                Link(text = DiffyBundle.message("newPr.branches.retry"), onClick = viewModel::onRetryBranchesClicked)
+            BranchesLoad.Loading -> {
+                Text(text = DiffyBundle.message("newPr.branches.loading"))
             }
-            BranchesLoad.Loaded -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                BranchSelectorRow(state = state, viewModel = viewModel)
-                if (state.sourceOptions.isEmpty()) {
-                    Text(text = DiffyBundle.message("newPr.branches.noSource"), color = MainPanelStatusSupport.warningForeground())
+            BranchesLoad.Failed -> {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(text = DiffyBundle.message("newPr.branches.failed"), color = MainPanelStatusSupport.errorForeground())
+                    Link(text = DiffyBundle.message("newPr.branches.retry"), onClick = viewModel::onRetryBranchesClicked)
                 }
-                if (state.isBranchListTruncated) {
-                    Text(text = DiffyBundle.message("newPr.branches.truncated"), color = JewelTheme.globalColors.text.info)
+            }
+            BranchesLoad.Loaded -> {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    BranchSelectorRow(state = state, viewModel = viewModel)
+                    if (state.sourceOptions.isEmpty()) {
+                        Text(text = DiffyBundle.message("newPr.branches.noSource"), color = MainPanelStatusSupport.warningForeground())
+                    }
+                    if (state.isBranchListTruncated) {
+                        Text(text = DiffyBundle.message("newPr.branches.truncated"), color = JewelTheme.globalColors.text.info)
+                    }
                 }
             }
         }
@@ -193,42 +199,50 @@ private fun LabeledBranchComboBox(label: String, options: List<String>, selected
 @Composable
 private fun ExistingPullRequestWarning(state: NewPullRequestUiState, viewModel: NewPullRequestViewModel) {
     when (val existing = state.existingPullRequest) {
-        is ExistingPullRequestCheck.Found -> Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(key = AllIconsKeys.General.BalloonWarning, contentDescription = null)
-            Text(text = DiffyBundle.message("newPr.existing.message"), color = MainPanelStatusSupport.warningForeground())
-            Link(
-                text = DiffyBundle.message("newPr.existing.link", existing.pullRequestId),
-                onClick = viewModel::onExistingPullRequestLinkClicked
+        is ExistingPullRequestCheck.Found -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(key = AllIconsKeys.General.BalloonWarning, contentDescription = null)
+                Text(text = DiffyBundle.message("newPr.existing.message"), color = MainPanelStatusSupport.warningForeground())
+                Link(
+                    text = DiffyBundle.message("newPr.existing.link", existing.pullRequestId),
+                    onClick = viewModel::onExistingPullRequestLinkClicked
+                )
+            }
+        }
+        ExistingPullRequestCheck.Checking -> {
+            Text(
+                text = DiffyBundle.message("newPr.existing.checking"),
+                color = JewelTheme.globalColors.text.info
             )
         }
-        ExistingPullRequestCheck.Checking -> Text(
-            text = DiffyBundle.message("newPr.existing.checking"),
-            color = JewelTheme.globalColors.text.info
-        )
-        else -> Unit
+        else -> {}
     }
 }
 
 @Composable
 private fun WorkingTreeWarning(state: NewPullRequestUiState, viewModel: NewPullRequestViewModel) {
     when (val workingTree = state.workingTree) {
-        is WorkingTreeCheck.BlockedUncommittedChanges -> Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(key = AllIconsKeys.General.BalloonWarning, contentDescription = null)
-            val branch = workingTree.currentBranch ?: DiffyBundle.message("newPr.workingTree.detached")
-            Text(text = DiffyBundle.message("newPr.workingTree.blocked", branch), color = MainPanelStatusSupport.warningForeground())
-            Link(text = DiffyBundle.message("newPr.workingTree.recheck"), onClick = viewModel::onRecheckWorkingTreeClicked)
+        is WorkingTreeCheck.BlockedUncommittedChanges -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(key = AllIconsKeys.General.BalloonWarning, contentDescription = null)
+                val branch = workingTree.currentBranch ?: DiffyBundle.message("newPr.workingTree.detached")
+                Text(text = DiffyBundle.message("newPr.workingTree.blocked", branch), color = MainPanelStatusSupport.warningForeground())
+                Link(text = DiffyBundle.message("newPr.workingTree.recheck"), onClick = viewModel::onRecheckWorkingTreeClicked)
+            }
         }
-        WorkingTreeCheck.Checking -> Text(
-            text = DiffyBundle.message("newPr.workingTree.checking"),
-            color = JewelTheme.globalColors.text.info
-        )
-        else -> Unit
+        WorkingTreeCheck.Checking -> {
+            Text(
+                text = DiffyBundle.message("newPr.workingTree.checking"),
+                color = JewelTheme.globalColors.text.info
+            )
+        }
+        else -> {}
     }
 }
 

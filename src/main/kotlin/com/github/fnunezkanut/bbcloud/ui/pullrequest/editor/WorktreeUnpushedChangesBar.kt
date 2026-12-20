@@ -105,18 +105,24 @@ private fun LinkWithTooltip(text: String, onClick: () -> Unit) {
 
 private fun messageFor(state: LocalBranchState, status: LocalFileStatus): String {
     return when (status) {
-        LocalFileStatus.Unpushed -> DiffyBundle.message(
-            "worktree.unpushedBar.unpushed",
-            state.sourceBranch,
-            state.commitsAheadOfRemote,
-            state.remoteName
-        )
-        LocalFileStatus.UnpushedAndUncommitted -> DiffyBundle.message(
-            "worktree.unpushedBar.both",
-            state.sourceBranch,
-            state.commitsAheadOfRemote,
-            state.remoteName
-        )
-        else -> DiffyBundle.message("worktree.unpushedBar.uncommitted")
+        LocalFileStatus.Unpushed -> {
+            DiffyBundle.message(
+                "worktree.unpushedBar.unpushed",
+                state.sourceBranch,
+                state.commitsAheadOfRemote,
+                state.remoteName
+            )
+        }
+        LocalFileStatus.UnpushedAndUncommitted -> {
+            DiffyBundle.message(
+                "worktree.unpushedBar.both",
+                state.sourceBranch,
+                state.commitsAheadOfRemote,
+                state.remoteName
+            )
+        }
+        else -> {
+            DiffyBundle.message("worktree.unpushedBar.uncommitted")
+        }
     }
 }

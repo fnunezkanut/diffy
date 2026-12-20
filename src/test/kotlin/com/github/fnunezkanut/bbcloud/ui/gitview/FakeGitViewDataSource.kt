@@ -1,14 +1,24 @@
 package com.github.fnunezkanut.bbcloud.ui.gitview
 
+import com.github.fnunezkanut.bbcloud.git.RebaseBackupEntry
+import com.github.fnunezkanut.bbcloud.git.RebaseBackupResult
 import com.github.fnunezkanut.bbcloud.git.WorktreeEntry
 import com.github.fnunezkanut.bbcloud.git.view.BranchMergeState
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitAuthor
+import com.github.fnunezkanut.bbcloud.git.view.GitCommitAuthorSettings
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitDetail
+import com.github.fnunezkanut.bbcloud.git.view.GitContainingRef
+import com.github.fnunezkanut.bbcloud.git.view.GitDiffHunk
+import com.github.fnunezkanut.bbcloud.git.view.GitFileDiff
 import com.github.fnunezkanut.bbcloud.git.view.GitLogCommit
 import com.github.fnunezkanut.bbcloud.git.view.GitPullOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitPushBranch
 import com.github.fnunezkanut.bbcloud.git.view.GitPushOutcome
+import com.github.fnunezkanut.bbcloud.git.view.GitPushRefStatus
 import com.github.fnunezkanut.bbcloud.git.view.GitRefEntry
+import com.github.fnunezkanut.bbcloud.git.view.GitRefUpdate
+import com.github.fnunezkanut.bbcloud.git.view.GitRefUpdateOutcome
+import com.github.fnunezkanut.bbcloud.git.view.GitSquashResult
 import com.github.fnunezkanut.bbcloud.git.view.GitStashEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitStatusBranchInfo
 import com.github.fnunezkanut.bbcloud.git.view.GitStatusEntry
@@ -17,6 +27,7 @@ import com.github.fnunezkanut.bbcloud.git.view.GitViewDataSource
 import com.github.fnunezkanut.bbcloud.git.view.GitViewResult
 import com.github.fnunezkanut.bbcloud.git.view.HistoryOrder
 import com.github.fnunezkanut.bbcloud.git.view.HistoryScope
+import com.github.fnunezkanut.bbcloud.git.view.HunkWriteOutcome
 import com.github.fnunezkanut.bbcloud.git.view.RemoteRenameOutcome
 import kotlinx.coroutines.CompletableDeferred
 import kotlin.time.Instant
@@ -75,6 +86,25 @@ internal data class RenameRemoteBranchCall(val remote: String, val oldBranch: St
 /** One recorded call to [FakeGitViewDataSource.createTag]. */
 internal data class CreateTagCall(val name: String, val commitHash: String)
 
+/** One recorded call to [FakeGitViewDataSource.squashCommits]. */
+internal data class SquashCommitsCall(
+    val branch: String,
+    val expectedTipHash: String,
+    val newestHash: String,
+    val oldestHash: String,
+    val baseHash: String,
+    val message: String
+)
+
+/** One recorded call to [FakeGitViewDataSource.forcePushWithLease]. */
+internal data class ForcePushCall(
+    val remote: String,
+    val localBranch: String,
+    val remoteBranch: String,
+    val expectedRemoteHash: String,
+    val isProtected: Boolean
+)
+
 /** An in-memory [GitViewDataSource] that serves [allCommits] in pages and records calls. */
 internal class FakeGitViewDataSource(
     var allCommits: List<GitLogCommit> = emptyList(),
@@ -98,11 +128,35 @@ internal class FakeGitViewDataSource(
     val pathsInRevisionCalls = mutableListOf<Pair<String, List<String>>>()
     var pathsInRevisionFailure: GitViewResult.Failure? = null
     var statusResult: GitViewResult<GitStatusSnapshot>? = null
+    val fileDiffResults = mutableMapOf<Pair<String, Boolean>, GitViewResult<GitFileDiff>>()
+    val fileDiffCalls = mutableListOf<Triple<String, String?, Boolean>>()
+    var fileDiffGate: CompletableDeferred<Unit>? = null
+    var untrackedDiffResult: GitViewResult<GitFileDiff> = GitViewResult.Success(value = GitFileDiff.EMPTY)
+    val untrackedDiffCalls = mutableListOf<String>()
+    var filterAttributeResult: GitViewResult<Boolean> = GitViewResult.Success(value = false)
+    val filterAttributeCalls = mutableListOf<String>()
+    var stageHunkResult: GitViewResult<HunkWriteOutcome> = GitViewResult.Success(value = HunkWriteOutcome.Applied)
+    val stageHunkCalls = mutableListOf<Pair<String, GitDiffHunk>>()
+    var unstageHunkResult: GitViewResult<HunkWriteOutcome> = GitViewResult.Success(value = HunkWriteOutcome.Applied)
+    val unstageHunkCalls = mutableListOf<Triple<String, String?, GitDiffHunk>>()
 
     /** The next this-many [loadStatus] calls fail; later calls use [statusResult] or the scripted entries. */
     var statusFailuresRemaining = 0
     var commitAuthor: GitViewResult<GitCommitAuthor> = GitViewResult.Success(GitCommitAuthor(name = "Test User", email = "test@example.com"))
+    var commitAuthorSettings: GitViewResult<GitCommitAuthorSettings> = GitViewResult.Success(
+        GitCommitAuthorSettings(
+            repositoryName = null,
+            repositoryEmail = null,
+            inheritedName = "Test User",
+            inheritedEmail = "test@example.com"
+        )
+    )
+    var setRepositoryCommitAuthorResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
+    val setRepositoryCommitAuthorCalls = mutableListOf<Pair<String, String>>()
+    var clearRepositoryCommitAuthorResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
+    var clearRepositoryCommitAuthorCalls = 0
     var commitResult: GitViewResult<Int> = GitViewResult.Success(1)
+    var commitGate: CompletableDeferred<Unit>? = null
     var pushResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
     val commitCalls = mutableListOf<String>()
     val pushCalls = mutableListOf<Triple<String, String, Boolean>>()
@@ -116,10 +170,22 @@ internal class FakeGitViewDataSource(
     var fetchGate: CompletableDeferred<Unit>? = null
     var fetchCalls = 0
 
+    var rebaseBackups: GitViewResult<List<RebaseBackupEntry>> = GitViewResult.Success(value = emptyList())
+    val resolvedRebaseBackupRefs = mutableMapOf<String, GitViewResult<String>>()
+    var createRebaseBackupResult: GitViewResult<RebaseBackupResult.Created>? = null
+    var resetHardResult: GitViewResult<Unit> = GitViewResult.Success(value = Unit)
+    var applyStashCommitResult: GitViewResult<Unit> = GitViewResult.Success(value = Unit)
+    val rebaseBackupCalls = mutableListOf<String>()
+
     val commitRequests = mutableListOf<Pair<Int, Int>>()
     val commitOrders = mutableListOf<HistoryOrder>()
     var firstParentHistory: GitViewResult<Set<String>> = GitViewResult.Success(value = emptySet())
     val firstParentHistoryRequests = mutableListOf<List<String>>()
+    val mergeCountCalls = mutableListOf<Pair<String, Int>>()
+    val mergeCounts = mutableMapOf<String, GitViewResult<Int>>()
+    val mergeBaseCalls = mutableListOf<Pair<String, String>>()
+    var mergeBaseResult: GitViewResult<String?> = GitViewResult.Success(value = null)
+    var refsResult: GitViewResult<List<GitRefEntry>>? = null
     var unpushedHashes: GitViewResult<Set<String>> = GitViewResult.Success(value = emptySet())
     val unpushedRequests = mutableListOf<List<String>>()
     var remoteOnlyHashes: GitViewResult<Set<String>> = GitViewResult.Success(value = emptySet())
@@ -127,6 +193,28 @@ internal class FakeGitViewDataSource(
     var commitDetails: Map<String, GitViewResult<GitCommitDetail>> = emptyMap()
     var defaultCommitDetail: GitViewResult<GitCommitDetail> = GitViewResult.Success(value = GitCommitDetail(message = "message", files = emptyList()))
     val commitDetailRequests = mutableListOf<String>()
+    var loadCommitMessagesResult: GitViewResult<Map<String, String>> = GitViewResult.Success(value = emptyMap())
+    var refsContainingResult: GitViewResult<List<GitContainingRef>> = GitViewResult.Success(value = emptyList())
+    var fetchRemoteBranchTipResult: GitViewResult<String?> = GitViewResult.Success(value = null)
+    var squashResult: GitViewResult<GitSquashResult> = GitViewResult.Success(
+        value = GitSquashResult(
+            squashCommitHash = "squashed",
+            newTipHash = "newtip",
+            previousTipHash = "oldtip",
+            rewritten = emptyMap()
+        )
+    )
+    var squashGate: CompletableDeferred<Unit>? = null
+    var updateRefsResult: GitViewResult<List<GitRefUpdateOutcome>>? = null
+    var forcePushResult: GitViewResult<GitPushRefStatus> = GitViewResult.Success(
+        value = GitPushRefStatus(localBranch = "branch", accepted = true, upToDate = false, summary = "forced")
+    )
+    val loadCommitMessagesCalls = mutableListOf<List<String>>()
+    val refsContainingCalls = mutableListOf<String>()
+    val fetchRemoteBranchTipCalls = mutableListOf<Pair<String, String>>()
+    val squashCalls = mutableListOf<SquashCommitsCall>()
+    val updateRefsCalls = mutableListOf<Pair<List<GitRefUpdate>, String>>()
+    val forcePushCalls = mutableListOf<ForcePushCall>()
     var deleteLocalBranchResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
     var deleteRemoteBranchResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
     var createBranchResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
@@ -239,6 +327,65 @@ internal class FakeGitViewDataSource(
         return commitDetails[hash] ?: defaultCommitDetail
     }
 
+    override suspend fun loadCommitMessages(hashes: List<String>): GitViewResult<Map<String, String>> {
+        loadCommitMessagesCalls += hashes
+        return loadCommitMessagesResult
+    }
+
+    override suspend fun loadRefsContaining(commitHash: String): GitViewResult<List<GitContainingRef>> {
+        refsContainingCalls += commitHash
+        return refsContainingResult
+    }
+
+    override suspend fun fetchRemoteBranchTip(remote: String, branch: String): GitViewResult<String?> {
+        fetchRemoteBranchTipCalls += remote to branch
+        return fetchRemoteBranchTipResult
+    }
+
+    override suspend fun squashCommits(
+        branch: String,
+        expectedTipHash: String,
+        newestHash: String,
+        oldestHash: String,
+        baseHash: String,
+        message: String
+    ): GitViewResult<GitSquashResult> {
+        squashCalls += SquashCommitsCall(
+            branch = branch,
+            expectedTipHash = expectedTipHash,
+            newestHash = newestHash,
+            oldestHash = oldestHash,
+            baseHash = baseHash,
+            message = message
+        )
+        squashGate?.await()
+        return squashResult
+    }
+
+    override suspend fun updateRefs(updates: List<GitRefUpdate>, reason: String): GitViewResult<List<GitRefUpdateOutcome>> {
+        updateRefsCalls += updates to reason
+        return updateRefsResult ?: GitViewResult.Success(
+            value = updates.map { update -> GitRefUpdateOutcome(fullName = update.fullName, updated = true, reason = null) }
+        )
+    }
+
+    override suspend fun forcePushWithLease(
+        remote: String,
+        localBranch: String,
+        remoteBranch: String,
+        expectedRemoteHash: String,
+        isProtected: Boolean
+    ): GitViewResult<GitPushRefStatus> {
+        forcePushCalls += ForcePushCall(
+            remote = remote,
+            localBranch = localBranch,
+            remoteBranch = remoteBranch,
+            expectedRemoteHash = expectedRemoteHash,
+            isProtected = isProtected
+        )
+        return forcePushResult
+    }
+
     override suspend fun loadRemoteNames(): GitViewResult<List<String>> {
         return GitViewResult.Success(value = listOf("origin"))
     }
@@ -258,12 +405,22 @@ internal class FakeGitViewDataSource(
     }
 
     override suspend fun loadRefs(remoteNames: List<String>): GitViewResult<List<GitRefEntry>> {
-        return GitViewResult.Success(value = refs)
+        return refsResult ?: GitViewResult.Success(value = refs)
     }
 
     override suspend fun loadFirstParentHistory(refNames: List<String>, limit: Int): GitViewResult<Set<String>> {
         firstParentHistoryRequests += refNames
         return firstParentHistory
+    }
+
+    override suspend fun loadFirstParentMergeCount(refName: String, sinceDays: Int): GitViewResult<Int> {
+        mergeCountCalls += refName to sinceDays
+        return mergeCounts[refName] ?: GitViewResult.Success(value = 0)
+    }
+
+    override suspend fun loadMergeBase(first: String, second: String): GitViewResult<String?> {
+        mergeBaseCalls += first to second
+        return mergeBaseResult
     }
 
     override suspend fun loadUnpushedHashes(remoteNames: List<String>, limit: Int): GitViewResult<Set<String>> {
@@ -278,6 +435,40 @@ internal class FakeGitViewDataSource(
 
     override suspend fun loadStashes(): GitViewResult<List<GitStashEntry>> {
         return GitViewResult.Success(value = emptyList())
+    }
+
+    override suspend fun loadRebaseBackups(): GitViewResult<List<RebaseBackupEntry>> {
+        return rebaseBackups
+    }
+
+    override suspend fun resolveRebaseBackupRef(ref: String): GitViewResult<String> {
+        rebaseBackupCalls += "resolve:$ref"
+        return resolvedRebaseBackupRefs[ref] ?: GitViewResult.Failure(message = "no such backup")
+    }
+
+    override suspend fun createRebaseBackup(pullRequestId: Long): GitViewResult<RebaseBackupResult.Created> {
+        rebaseBackupCalls += "create:$pullRequestId"
+        val configured = createRebaseBackupResult
+        if (configured != null) {
+            return configured
+        }
+        return GitViewResult.Success(
+            value = RebaseBackupResult.Created(
+                headSha = "9".repeat(40),
+                headRef = "refs/diffy/backups/pr-$pullRequestId/9999",
+                wipRef = null
+            )
+        )
+    }
+
+    override suspend fun resetHard(commitHash: String): GitViewResult<Unit> {
+        rebaseBackupCalls += "reset:$commitHash"
+        return resetHardResult
+    }
+
+    override suspend fun applyStashCommit(commitHash: String): GitViewResult<Unit> {
+        rebaseBackupCalls += "apply:$commitHash"
+        return applyStashCommitResult
     }
 
     override suspend fun resolveStash(selector: String): GitViewResult<String> {
@@ -312,6 +503,32 @@ internal class FakeGitViewDataSource(
             return GitViewResult.Failure(message = "status failed")
         }
         return statusResult ?: GitViewResult.Success(value = GitStatusSnapshot(branch = branchInfo, entries = statusEntries))
+    }
+
+    override suspend fun loadFileDiff(path: String, originalPath: String?, staged: Boolean): GitViewResult<GitFileDiff> {
+        fileDiffCalls += Triple(path, originalPath, staged)
+        fileDiffGate?.await()
+        return fileDiffResults[path to staged] ?: GitViewResult.Success(value = GitFileDiff.EMPTY)
+    }
+
+    override suspend fun loadUntrackedFileDiff(path: String): GitViewResult<GitFileDiff> {
+        untrackedDiffCalls += path
+        return untrackedDiffResult
+    }
+
+    override suspend fun hasFilterAttribute(path: String): GitViewResult<Boolean> {
+        filterAttributeCalls += path
+        return filterAttributeResult
+    }
+
+    override suspend fun stageHunk(path: String, hunk: GitDiffHunk): GitViewResult<HunkWriteOutcome> {
+        stageHunkCalls += path to hunk
+        return stageHunkResult
+    }
+
+    override suspend fun unstageHunk(path: String, originalPath: String?, hunk: GitDiffHunk): GitViewResult<HunkWriteOutcome> {
+        unstageHunkCalls += Triple(path, originalPath, hunk)
+        return unstageHunkResult
     }
 
     override suspend fun loadWorktrees(): GitViewResult<List<WorktreeEntry>> {
@@ -352,7 +569,22 @@ internal class FakeGitViewDataSource(
         return commitAuthor
     }
 
+    override suspend fun loadCommitAuthorSettings(): GitViewResult<GitCommitAuthorSettings> {
+        return commitAuthorSettings
+    }
+
+    override suspend fun setRepositoryCommitAuthor(name: String, email: String): GitViewResult<Unit> {
+        setRepositoryCommitAuthorCalls += name to email
+        return setRepositoryCommitAuthorResult
+    }
+
+    override suspend fun clearRepositoryCommitAuthor(): GitViewResult<Unit> {
+        clearRepositoryCommitAuthorCalls++
+        return clearRepositoryCommitAuthorResult
+    }
+
     override suspend fun commit(message: String): GitViewResult<Int> {
+        commitGate?.await()
         commitCalls += message
         return commitResult
     }

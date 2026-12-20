@@ -51,7 +51,8 @@ class GitViewSidebarTest {
             SidebarSection.LOCAL,
             SidebarSection.REMOTES,
             SidebarSection.TAGS,
-            SidebarSection.STASHES
+            SidebarSection.STASHES,
+            SidebarSection.REBASE_BACKUPS
         )
     }
 
@@ -242,14 +243,20 @@ class GitViewSidebarTest {
     }
 
     @Test
-    fun `local branch menu bundle - should contain the Checkout label`() {
+    fun `local branch menu bundle - should contain the action labels`() {
         // GIVEN
         val properties = Properties()
         val stream = checkNotNull(DiffyPluginIcons::class.java.getResourceAsStream("/messages/DiffyBundle.properties"))
         stream.use { properties.load(it) }
+        val labels = mapOf(
+            "gitView.sidebar.branch.checkout" to "Checkout",
+            "gitView.sidebar.branch.copyName" to "Copy Branch Name"
+        )
 
         // THEN
-        properties.getProperty("gitView.sidebar.branch.checkout") shouldBe "Checkout"
+        assertSoftly {
+            labels.forEach { (key, label) -> properties.getProperty(key) shouldBe label }
+        }
     }
 
     private fun svgRoot(path: String): Element {

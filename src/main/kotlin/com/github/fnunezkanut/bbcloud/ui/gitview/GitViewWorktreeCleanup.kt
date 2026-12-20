@@ -36,9 +36,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.jewel.ui.Orientation
-import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Divider
 import org.jetbrains.jewel.ui.component.Icon
+import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import java.nio.file.Files
@@ -76,7 +76,7 @@ internal fun cleanupWarningLines(dirty: List<WorktreeEntry>): List<String> {
 internal fun WorktreeCleanupBar(onClick: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Divider(orientation = Orientation.Horizontal)
-        DefaultButton(
+        OutlinedButton(
             onClick = onClick,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)
         ) {

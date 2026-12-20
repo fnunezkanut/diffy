@@ -132,6 +132,7 @@ class DiffyGitViewFileEditor(private val project: Project, private val file: Dif
 
     override fun selectNotify() {
         tabSelected = true
+        locator.requestScan(reason = "tab selected")
         pane?.setTabSelected(selected = true)
         if (skipNextSelectFetch) {
             skipNextSelectFetch = false

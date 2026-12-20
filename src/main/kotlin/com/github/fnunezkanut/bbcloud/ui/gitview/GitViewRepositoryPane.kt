@@ -19,17 +19,23 @@ import com.github.fnunezkanut.bbcloud.bitbucket.OkHttpBitbucketPullRequestClient
 import com.github.fnunezkanut.bbcloud.cache.DiffyPullRequestCache
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.git.CommitMessageParser
+import com.github.fnunezkanut.bbcloud.git.DiffyRebaseBackupPruneService
 import com.github.fnunezkanut.bbcloud.git.LastCommitMessageReader
 import com.github.fnunezkanut.bbcloud.git.LeftoverRefusal
 import com.github.fnunezkanut.bbcloud.git.PlatformGitCommandRunner
+import com.github.fnunezkanut.bbcloud.git.RebaseBackupEntry
 import com.github.fnunezkanut.bbcloud.git.view.BranchMergeState
 import com.github.fnunezkanut.bbcloud.git.view.GitCliGitViewDataSource
+import com.github.fnunezkanut.bbcloud.git.view.GitDiffHunk
 import com.github.fnunezkanut.bbcloud.git.view.GitLogCommit
 import com.github.fnunezkanut.bbcloud.git.view.GitRefEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitRefKind
 import com.github.fnunezkanut.bbcloud.git.view.GitStashEntry
+import com.github.fnunezkanut.bbcloud.git.view.GitViewResult
+import com.github.fnunezkanut.bbcloud.git.view.HunkWriteOutcome
 import com.github.fnunezkanut.bbcloud.git.view.PlatformGitViewProcessRunner
 import com.github.fnunezkanut.bbcloud.git.view.WorktreeLocation
+import com.github.fnunezkanut.bbcloud.git.view.hunkDiscardEdit
 import com.github.fnunezkanut.bbcloud.git.view.isRemoteHead
 import com.github.fnunezkanut.bbcloud.git.view.remoteBranchName
 import com.github.fnunezkanut.bbcloud.project.BranchWorktreeLayout
@@ -50,6 +56,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.application.edtWriteAction
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -65,11 +72,13 @@ import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.vcs.changes.ChangeListListener
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.platform.ide.progress.TaskCancellation
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.OnePixelSplitter
 import com.intellij.util.ui.JBUI
+import git4idea.config.GitSharedSettings
 import git4idea.repo.GitRepository
 import git4idea.repo.GitRepositoryChangeListener
 import git4idea.repo.GitRepositoryManager
@@ -81,6 +90,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.TimeZone
 import org.jetbrains.jewel.bridge.compose
 import java.awt.BorderLayout
 import java.awt.CardLayout
@@ -94,7 +104,9 @@ import java.nio.file.Path
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.ceil
+import kotlin.time.Clock
 
 /**
  * A host whose preferred size is exactly the last size assigned to it. Swing never asks [content] to measure itself,
@@ -165,8 +177,34 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         NoGitViewPullRequests
     }
 
+    private val rebaseBackupReconciler: GitViewRebaseBackupReconciler = if (repository.hasBitbucketRemote) {
+        GitViewRebaseBackupReconciler { backups ->
+            DiffyRebaseBackupPruneService.getInstance().reconcile(root = repository.root, backups = backups)
+        }
+    } else {
+        NoGitViewRebaseBackupReconciler
+    }
+
+    private val mainBranchResolver = GitViewMainBranchResolver(
+        repository = repository,
+        dataSource = dataSource,
+        pullRequestSource = pullRequestSource
+    )
+
+    private val branchComparisonRunner = GitViewBranchComparisonRunner(
+        project = project,
+        dataSource = dataSource,
+        mainBranchResolver = mainBranchResolver,
+        opener = GitViewCompareWithMainOpener(project = project, root = repository.root)
+    )
+
     private val worktreeAttacher: GitViewWorktreeAttacher = PlatformGitViewWorktreeAttacher(
         configurationService = { configurationService }
+    )
+
+    private val hunkMessages = GitViewHunkMessages(
+        changed = { DiffyBundle.message("gitView.hunks.changed") },
+        notSupported = { DiffyBundle.message("gitView.hunks.notSupported") }
     )
 
     private val viewModel = GitViewViewModel(
@@ -179,6 +217,10 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         commitMessages = GitViewCommitMessages(
             committed = { count -> DiffyBundle.message("gitView.commit.done", count) },
             committedAndPushed = { count, target -> DiffyBundle.message("gitView.commit.doneAndPushed", count, target) }
+        ),
+        commitAuthorMessages = GitViewCommitAuthorMessages(
+            overridden = { DiffyBundle.message("gitView.commit.author.done.overridden") },
+            inherited = { DiffyBundle.message("gitView.commit.author.done.inherited") }
         ),
         branchDeletionMessages = GitViewBranchDeletionMessages(
             progressTitle = { name -> DiffyBundle.message("gitView.branch.delete.progress", name) },
@@ -243,6 +285,42 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
             remoteFailed = { name, reason -> DiffyBundle.message("gitView.tag.delete.remoteFailed", name, reason) },
             cancelled = { DiffyBundle.message("gitView.tag.delete.cancelled") }
         ),
+        squashMessages = GitViewSquashMessages(
+            progressTitle = { count, branch -> DiffyBundle.message("gitView.squash.progress", count, branch) },
+            squashed = { count, shortHash -> DiffyBundle.message("gitView.squash.done", count, shortHash) },
+            squashedAndPushed = { count, shortHash, remote ->
+                DiffyBundle.message("gitView.squash.doneAndPushed", count, shortHash, remote)
+            },
+            tagsMoved = { count -> DiffyBundle.message("gitView.squash.tagsMoved", count) },
+            tagsFailed = { names -> DiffyBundle.message("gitView.squash.tagsFailed", names) },
+            remoteChanged = { remote -> DiffyBundle.message("gitView.squash.remoteChanged", remote) },
+            remoteGone = { count, shortHash, remote ->
+                DiffyBundle.message("gitView.squash.remoteGone", count, shortHash, remote)
+            },
+            pushRejected = { count, shortHash, remote, reason, previous ->
+                DiffyBundle.message("gitView.squash.pushRejected", count, shortHash, remote, reason, previous)
+            },
+            pushFailed = { count, shortHash, remote, previous ->
+                DiffyBundle.message("gitView.squash.pushFailed", count, shortHash, remote, previous)
+            },
+            failed = { reason -> DiffyBundle.message("gitView.squash.failed", reason) },
+            cancelled = { DiffyBundle.message("gitView.squash.cancelled") },
+            squashedPushCancelled = { count, shortHash ->
+                DiffyBundle.message("gitView.squash.pushCancelled", count, shortHash)
+            },
+            selectionChanged = { DiffyBundle.message("gitView.squash.selectionChanged") },
+            undoProgressTitle = { branch -> DiffyBundle.message("gitView.squash.undo.progress", branch) },
+            undone = { branch, previous -> DiffyBundle.message("gitView.squash.undo.done", branch, previous) },
+            undoneWithRemote = { branch, previous, remote ->
+                DiffyBundle.message("gitView.squash.undo.doneWithRemote", branch, previous, remote)
+            },
+            undoFailed = { reason -> DiffyBundle.message("gitView.squash.undo.failed", reason) },
+            undoPushRejected = { remote, reason ->
+                DiffyBundle.message("gitView.squash.undo.pushRejected", remote, reason)
+            },
+            undoUnavailable = { DiffyBundle.message("gitView.squash.undo.unavailable") }
+        ),
+        isBranchProtected = { branch -> GitSharedSettings.getInstance(project).isBranchProtected(branch) },
         branchCheckoutMessages = GitViewBranchCheckoutMessages(
             progressTitle = { name -> DiffyBundle.message("gitView.branch.checkout.progress", name) },
             checkedOut = { name -> DiffyBundle.message("gitView.branch.checkout.done", name) },
@@ -352,6 +430,8 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
             refused = { count -> DiffyBundle.message("gitView.files.remove.refused", count) },
             removeFailed = { path, reason -> DiffyBundle.message("gitView.files.remove.failed", path, reason) }
         ),
+        hunkMessages = hunkMessages,
+        discardHunkInWorkingTree = ::discardHunkInDocument,
         runInBackground = { title, block -> withBackgroundProgress(project, title, TaskCancellation.cancellable()) { block() } },
         initialShowRemoteBranches = settings.visualGitShowRemoteBranches,
         onShowRemoteBranchesChanged = { show -> settings.visualGitShowRemoteBranches = show },
@@ -376,6 +456,23 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         copyToClipboard = { text -> CopyPasteManager.getInstance().setContents(StringSelection(text)) },
         authorAvatars = authorAvatars,
         pullRequestSource = pullRequestSource,
+        rebaseBackupReconciler = rebaseBackupReconciler,
+        rebaseBackupMessages = GitViewRebaseBackupMessages(
+            progressTitle = { label -> DiffyBundle.message("gitView.rebaseBackup.rollback.progress", label) },
+            rolledBack = { label, safetyRef -> DiffyBundle.message("gitView.rebaseBackup.rollback.done", label, safetyRef) },
+            rolledBackWipFailed = { label, wipRef, reason, safetyRef ->
+                DiffyBundle.message("gitView.rebaseBackup.rollback.wipFailed", label, wipRef, reason, safetyRef)
+            },
+            resetFailed = { reason, safetyRef ->
+                DiffyBundle.message("gitView.rebaseBackup.rollback.resetFailed", reason, safetyRef)
+            },
+            safetyBackupFailed = { reason -> DiffyBundle.message("gitView.rebaseBackup.rollback.safetyFailed", reason) },
+            backupChanged = { DiffyBundle.message("gitView.rebaseBackup.rollback.changed") },
+            uncommittedChanges = { DiffyBundle.message("gitView.rebaseBackup.rollback.uncommitted") },
+            wrongCheckout = { id -> DiffyBundle.message("gitView.rebaseBackup.rollback.wrongCheckout", id) },
+            operationInProgress = { DiffyBundle.message("gitView.rebaseBackup.rollback.operationInProgress") },
+            busy = { DiffyBundle.message("gitView.rebaseBackup.rollback.busy") }
+        ),
         openSettings = {
             if (project.isDisposed) {
                 LOG.info("Cannot open Diffy settings from Visual Git: the project is disposed")
@@ -406,6 +503,9 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         onWorktreePillClicked = ::showWorktreePopup,
         onOpenFile = ::openFile,
         onShowDiff = ::showDiff,
+        onStageHunkRequested = ::stageHunk,
+        onUnstageHunkRequested = ::unstageHunk,
+        onDiscardHunkRequested = ::confirmDiscardHunk,
         onDiscardRequested = ::confirmDiscard,
         onRemoveRequested = ::confirmRemove,
         onShowCommitDiff = ::showCommitDiff,
@@ -415,6 +515,7 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         onCreateTagRequested = ::openCreateTagDialog,
         onDeleteTagRequested = ::confirmDeleteTag,
         onCreatePullRequestRequested = ::openCreatePullRequest,
+        onCompareWithMainRequested = ::compareWithMain,
         onAttachWorktreeRequested = ::attachToWorktree,
         onDetachWorktreeRequested = ::detachFromWorktree,
         onLocalBranchCheckout = ::checkoutLocalBranch,
@@ -422,10 +523,16 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         onRemoteBranchDeleteRequested = ::confirmDeleteRemoteBranch,
         onStashClicked = ::confirmApplyStash,
         onStashDeleteRequested = ::confirmDeleteStash,
+        onRebaseBackupSelect = viewModel::selectRebaseBackup,
+        onRebaseBackupOpen = { entry -> confirmRollbackToRebaseBackup(entry = entry, trigger = "double-click") },
+        onRebaseBackupRollback = { entry -> confirmRollbackToRebaseBackup(entry = entry, trigger = "context menu") },
         onStashRequested = ::openStashDialog,
+        onCommitAuthorSettingsRequested = ::openCommitAuthorDialog,
         onOpenWorktreeDirectory = ::openWorktreeDirectory,
         onRemovePullRequestWorktreeRequested = ::removePullRequestWorktree,
         onCleanupWorktrees = ::cleanupWorktrees,
+        onSquashClicked = ::openSquashDialog,
+        onUndoSquashClicked = ::confirmUndoSquash,
         repositoryChoices = repositoryChoices
     )
 
@@ -463,12 +570,24 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         GitViewFilesPane(viewModel = viewModel, actions = screenActions)
     }
 
+    private val hunksHost: JComponent = composeHost(disposeOnRemove = false) {
+        GitViewHunksPane(viewModel = viewModel, actions = screenActions)
+    }.apply {
+        isVisible = false
+    }
+
+    private val filesSplitter = OnePixelSplitter(false, HUNK_SPLITTER_KEY, DEFAULT_HUNK_PROPORTION).apply {
+        firstComponent = filesHost
+        secondComponent = hunksHost
+        setHonorComponentsMinimumSize(true)
+    }
+
     private val commitHost: JComponent = composeHost(minimumHeight = COMMIT_PANEL_MIN_HEIGHT, disposeOnRemove = false) {
-        GitViewCommitPane(viewModel = viewModel)
+        GitViewCommitPane(viewModel = viewModel, actions = screenActions)
     }.apply { isVisible = false }
 
     private val commitSplitter = OnePixelSplitter(true, COMMIT_SPLITTER_KEY, DEFAULT_COMMIT_PROPORTION).apply {
-        firstComponent = filesHost
+        firstComponent = filesSplitter
         secondComponent = commitHost
         setHonorComponentsMinimumSize(true)
     }
@@ -487,13 +606,18 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         setHonorComponentsMinimumSize(true)
     }
 
+    private val commitSelectionHost: JComponent = composeHost(disposeOnRemove = false) {
+        GitViewCommitSelectionPane(viewModel = viewModel)
+    }
+
     private val bottomCards = CardLayout()
 
     private var shownCard: String? = null
 
     /**
      * The bottom right area: the changes view while the Uncommitted changes row is selected with pending files, the
-     * commit detail while a commit is selected, and hidden otherwise so the history takes the whole table area.
+     * commit detail while one commit is selected, the multi-selection summary while a range is selected, and hidden
+     * otherwise so the history takes the whole table area.
      */
     private val bottomHost: JComponent = object : JPanel(bottomCards) {
         override fun getPreferredSize(): Dimension {
@@ -504,6 +628,7 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
             return when (shownCard) {
                 CHANGES_CARD -> commitSplitter.minimumSize
                 COMMIT_DETAIL_CARD -> commitDetailSplitter.minimumSize
+                COMMIT_SELECTION_CARD -> commitSelectionHost.minimumSize
                 else -> JBUI.emptySize()
             }
         }
@@ -512,6 +637,7 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         isVisible = false
         add(commitSplitter, CHANGES_CARD)
         add(commitDetailSplitter, COMMIT_DETAIL_CARD)
+        add(commitSelectionHost, COMMIT_SELECTION_CARD)
     }
 
     private val tableSplitter = OnePixelSplitter(true, TABLE_SPLITTER_KEY, DEFAULT_TABLE_PROPORTION).apply {
@@ -642,6 +768,21 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
                 }
         }
         coroutineScope.launch(Dispatchers.EDT) {
+            DiffyRebaseBackupPruneService.getInstance().prunedEvents.collect {
+                viewModel.requestRefresh(reason = "rebase backups pruned")
+            }
+        }
+        coroutineScope.launch(Dispatchers.EDT) {
+            snapshotFlow { hunkPanelVisible(state = viewModel.state.value) }
+                .distinctUntilChanged()
+                .collect { visible ->
+                    LOG.debug("Visual Git hunk panel visible=$visible")
+                    hunksHost.isVisible = visible
+                    filesSplitter.revalidate()
+                    filesSplitter.repaint()
+                }
+        }
+        coroutineScope.launch(Dispatchers.EDT) {
             snapshotFlow { bottomCardFor(state = viewModel.state.value) }
                 .distinctUntilChanged()
                 .collect { card ->
@@ -679,6 +820,7 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         }
         return when {
             changesViewVisible(state = state) -> CHANGES_CARD
+            multiCommitSelectionVisible(state = state) -> COMMIT_SELECTION_CARD
             commitDetailVisible(state = state) -> COMMIT_DETAIL_CARD
             else -> null
         }
@@ -846,16 +988,111 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         }
         val state = viewModel.state.value
         val pathsToSave = (paths + state.statusEntries.filter { entry -> entry.path in paths }.mapNotNull { entry -> entry.originalPath }).distinct()
+        savePendingDocuments(paths = pathsToSave)
+        if (GitViewPendingFileDialogs.confirmDiscard(project = project, paths = paths, skippedNewFiles = skippedNewFiles)) {
+            viewModel.discardChanges(paths = paths)
+        }
+    }
+
+    /** Saves the documents of [paths] before a hunk action reads or writes the file. Runs on the EDT. */
+    private fun savePendingDocuments(paths: List<String>) {
         val documentManager = FileDocumentManager.getInstance()
         // Compose click callbacks run on the EDT without write intent, which FileDocumentManager.saveDocument requires.
         WriteIntentReadAction.run {
-            for (path in pathsToSave) {
+            for (path in paths) {
                 val file = LocalFileSystem.getInstance().findFileByNioFile(repository.root.resolve(path)) ?: continue
                 documentManager.getCachedDocument(file)?.let { document -> documentManager.saveDocument(document) }
             }
         }
-        if (GitViewPendingFileDialogs.confirmDiscard(project = project, paths = paths, skippedNewFiles = skippedNewFiles)) {
-            viewModel.discardChanges(paths = paths)
+    }
+
+    /** Saves the file, then stages one hunk through the view model. */
+    private fun stageHunk(path: String, hunk: GitDiffHunk) {
+        val originalPath = viewModel.state.value.statusEntries.firstOrNull { entry -> entry.path == path }?.originalPath
+        savePendingDocuments(paths = listOfNotNull(path, originalPath))
+        viewModel.stageHunk(path = path, hunk = hunk)
+    }
+
+    /** Saves the file, then unstages one hunk through the view model. */
+    private fun unstageHunk(path: String, hunk: GitDiffHunk) {
+        val originalPath = viewModel.state.value.statusEntries.firstOrNull { entry -> entry.path == path }?.originalPath
+        savePendingDocuments(paths = listOfNotNull(path, originalPath))
+        viewModel.unstageHunk(path = path, hunk = hunk)
+    }
+
+    /** Saves the file, asks for confirmation, then discards the hunk's working tree lines through the view model. */
+    private fun confirmDiscardHunk(path: String, hunk: GitDiffHunk) {
+        val state = viewModel.state.value
+        val originalPath = state.statusEntries.firstOrNull { entry -> entry.path == path }?.originalPath
+        savePendingDocuments(paths = listOfNotNull(path, originalPath))
+        val range = hunkTitleRange(hunk = hunk)
+        val loaded = state.fileHunks as? FileHunksState.Loaded
+        val number = loaded?.unstaged?.hunks?.indexOf(hunk)?.takeIf { index -> index >= 0 }?.plus(1) ?: 1
+        val title = DiffyBundle.message("gitView.hunks.title", number, range.first, range.last)
+        if (GitViewPendingFileDialogs.confirmDiscardHunk(project = project, path = path, title = title)) {
+            viewModel.discardHunk(path = path, hunk = hunk)
+        }
+    }
+
+    /**
+     * Discards one hunk from the working tree file by editing its document in an undoable write command and saving it.
+     * Called off the EDT. The document edit keeps the IDE's line separators and encoding; the hunk is re-checked against
+     * the document, so a changed file returns [HunkWriteOutcome.Changed] without writing.
+     */
+    private suspend fun discardHunkInDocument(path: String, hunk: GitDiffHunk): GitViewResult<HunkWriteOutcome> {
+        return try {
+            val root = repository.root.toAbsolutePath().normalize()
+            val target = try {
+                root.resolve(path).normalize()
+            } catch (exception: Exception) {
+                LOG.warn("Discard hunk received an invalid path", exception)
+                return GitViewResult.Failure(message = "Invalid path")
+            }
+            if (!target.startsWith(root) || Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+                LOG.warn("Discard hunk refused a path outside the repository or a directory")
+                return GitViewResult.Failure(message = "Refused unsafe path")
+            }
+            val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(target)
+            if (file == null || !file.isValid || file.isDirectory || file.fileType.isBinary) {
+                LOG.info("Discard hunk is not supported for the selected file")
+                return GitViewResult.Failure(message = hunkMessages.notSupported())
+            }
+            withContext(Dispatchers.EDT) { editHunkDocument(file = file, hunk = hunk) }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            LOG.warn("Discarding a hunk in the Visual Git failed", exception)
+            GitViewResult.Failure(message = exception.message.orEmpty())
+        }
+    }
+
+    private fun editHunkDocument(file: VirtualFile, hunk: GitDiffHunk): GitViewResult<HunkWriteOutcome> {
+        return try {
+            val documentManager = FileDocumentManager.getInstance()
+            val document = documentManager.getDocument(file)
+            if (document == null) {
+                LOG.info("Discard hunk could not get a document for the selected file")
+                return GitViewResult.Failure(message = hunkMessages.notSupported())
+            }
+            val charset = file.charset
+            val edit = hunkDiscardEdit(text = document.immutableCharSequence, hunk = hunk) { raw ->
+                String(raw.toByteArray(Charsets.ISO_8859_1), charset)
+            }
+            if (edit == null) {
+                LOG.info("Discard hunk found changed lines in the selected file")
+                return GitViewResult.Success(value = HunkWriteOutcome.Changed)
+            }
+            WriteCommandAction.runWriteCommandAction(
+                project,
+                DiffyBundle.message("gitView.hunks.discard.command"),
+                null,
+                Runnable { document.replaceString(edit.startOffset, edit.endOffset, edit.replacement) }
+            )
+            WriteIntentReadAction.run { documentManager.saveDocument(document) }
+            GitViewResult.Success(value = HunkWriteOutcome.Applied)
+        } catch (exception: Exception) {
+            LOG.warn("Discarding a hunk in the Visual Git failed", exception)
+            GitViewResult.Failure(message = exception.message.orEmpty())
         }
     }
 
@@ -1058,6 +1295,59 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
     }
 
     /** Opens the Diffy Create Tag dialog for the captured commit or local-branch target, then runs the confirmed request. */
+    private fun openSquashDialog() {
+        val availability = squashAvailability(state = viewModel.state.value)
+        if (availability !is SquashAvailability.Ready) {
+            LOG.info("Squash was requested in the Visual Git while unavailable: ${availability.javaClass.simpleName}")
+            return
+        }
+        val plan = availability.plan
+        LOG.info(
+            "User opened the Squash dialog in the Visual Git: count=${plan.commits.size}, " +
+                "descendants=${plan.descendants.size}"
+        )
+        val dialog = GitViewSquashDialog(
+            project = project,
+            plan = plan,
+            prepare = { viewModel.prepareSquash(plan = plan) }
+        )
+        val request = dialog.showAndGetRequest() ?: return
+        viewModel.squashCommits(request = request)
+    }
+
+    /** Confirms Undo squash, then asks the view model to restore the previous branch tip, tags and remote. */
+    private fun confirmUndoSquash() {
+        val undo = viewModel.state.value.squashUndo
+        if (undo == null) {
+            LOG.info("Undo squash was clicked in the Visual Git without an available squash")
+            return
+        }
+        LOG.info(
+            "User clicked Undo squash in the Visual Git: tags=${undo.movedTags.size}, " +
+                "remote=${undo.pushedTo != null}"
+        )
+        val remote = undo.pushedTo
+        val message = if (remote != null) {
+            DiffyBundle.message(
+                "gitView.squash.undo.confirm.messageWithRemote",
+                undo.branch,
+                remote.label
+            )
+        } else {
+            DiffyBundle.message("gitView.squash.undo.confirm.message", undo.branch)
+        }
+        val confirmed = MessageDialogBuilder.yesNo(
+            title = DiffyBundle.message("gitView.squash.undo.confirm.title"),
+            message = message
+        ).ask(project)
+        if (!confirmed) {
+            LOG.info("User cancelled Undo squash in the Visual Git")
+            return
+        }
+        LOG.info("User confirmed Undo squash in the Visual Git")
+        viewModel.undoSquash()
+    }
+
     private fun openCreateTagDialog(target: GitTagTarget) {
         val state = viewModel.state.value
         if (!tagCreationAvailable(state = state)) {
@@ -1097,6 +1387,22 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         val dialog = GitViewStashDialog(project = project, paths = paths, fileCount = fileCount)
         val request = dialog.showAndGetRequest() ?: return
         viewModel.createStash(request = request)
+    }
+
+    /** Opens the commit author dialog, then writes or removes this repository's author config. */
+    private fun openCommitAuthorDialog() {
+        val state = viewModel.state.value
+        if (!commitAuthorSettingsAvailable(state = state)) {
+            LOG.info("The commit author dialog was requested in the Visual Git while unavailable")
+            return
+        }
+        LOG.info(
+            "User opened the commit author dialog in the Visual Git: " +
+                "override=${state.commitAuthor?.repositoryOverride == true}"
+        )
+        val dialog = GitViewCommitAuthorDialog(project = project, loadSettings = viewModel::loadCommitAuthorSettings)
+        val request = dialog.showAndGetRequest() ?: return
+        viewModel.updateCommitAuthor(request = request)
     }
 
     /**
@@ -1228,6 +1534,17 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
     }
 
     /**
+     * Compares a branch tip or a commit with the main branch. The result opens in the Branch Comparison tool window,
+     * which shows the files on the left and the first file's diff in the editor.
+     */
+    private fun compareWithMain(target: CompareWithMainTarget, mode: CompareWithMainMode) {
+        LOG.info("User chose Compare with main in Visual Git: kind=${target.kind}, mode=$mode")
+        coroutineScope.launch {
+            branchComparisonRunner.compare(target = target, mode = mode)
+        }
+    }
+
+    /**
      * Opens the existing new-pull-request form for the repository of this pane with the right-clicked local or remote
      * branch as the source. The title and description start from that branch's tip commit, as they do from the current
      * checkout. A remote branch uses its remote-tracking ref, so the prefill is not read from a same-named local branch.
@@ -1336,6 +1653,74 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
                 hash = stash.hash,
                 message = message,
                 deleteAfterApplying = choice.deleteAfterApplying
+            )
+        )
+    }
+
+    /**
+     * Confirms "Rollback to this backup" (double-click or the context menu) and hands the request to the view model.
+     * The view model repeats every availability check before it touches git.
+     */
+    private fun confirmRollbackToRebaseBackup(entry: RebaseBackupEntry, trigger: String) {
+        if (viewModel.state.value.rebaseBackupRollbackInProgress) {
+            LOG.info("Rollback to a rebase backup ignored: another rollback runs ($trigger)")
+            return
+        }
+        viewModel.selectRebaseBackup(entry = entry)
+        val availability = rebaseBackupRollbackAvailability(
+            state = viewModel.state.value,
+            entry = entry,
+            operationState = readOperationState()
+        )
+        LOG.info("User asked to roll back to a rebase backup ($trigger): pr=${entry.pullRequestId}, availability=$availability")
+        if (availability != RebaseBackupRollbackAvailability.AVAILABLE) {
+            viewModel.showRebaseBackupUnavailable(entry = entry, availability = availability)
+            return
+        }
+        val branch = viewModel.state.value.branchInfo?.head
+            ?: DiffyBundle.message("gitView.rebaseBackup.rollback.dialog.detached")
+        val date = GitViewDateFormatter().format(
+            instant = entry.createdAt,
+            now = Clock.System.now(),
+            timeZone = TimeZone.currentSystemDefault()
+        )
+        val messageKey = if (entry.wipRef == null) {
+            "gitView.rebaseBackup.rollback.dialog.message"
+        } else {
+            "gitView.rebaseBackup.rollback.dialog.messageWithWip"
+        }
+        val message = DiffyBundle.message(
+            messageKey,
+            branch,
+            entry.headHash.take(GitLogCommit.SHORT_HASH_LENGTH),
+            date
+        )
+        val confirmed = MessageDialogBuilder.yesNo(
+            title = DiffyBundle.message("gitView.rebaseBackup.rollback.dialog.title"),
+            message = message
+        )
+            .yesText(DiffyBundle.message("gitView.rebaseBackup.rollback.dialog.confirm"))
+            .noText(Messages.getCancelButton())
+            .asWarning()
+            .ask(project)
+        if (!confirmed) {
+            LOG.info("User cancelled the rollback to a rebase backup: pr=${entry.pullRequestId}")
+            return
+        }
+        // Saving unsaved editors turns them into tracked changes, which the view model refuses: rollback needs a clean tree.
+        WriteIntentReadAction.run { FileDocumentManager.getInstance().saveAllDocuments() }
+        val label = rebaseBackupLabel(
+            entry = entry,
+            formattedDate = date
+        )
+        viewModel.rollbackToRebaseBackup(
+            request = RebaseBackupRollbackRequest(
+                pullRequestId = entry.pullRequestId,
+                headRef = entry.headRef,
+                headHash = entry.headHash,
+                wipRef = entry.wipRef,
+                wipHash = entry.wipHash,
+                label = label
             )
         )
     }
@@ -1678,8 +2063,11 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         private const val CHANGES_CARD = "changes"
         private const val COMMIT_SPLITTER_KEY = "Diffy.GitView.CommitSplitter"
         private const val DEFAULT_COMMIT_PROPORTION = 0.7f
+        private const val HUNK_SPLITTER_KEY = "Diffy.GitView.HunkSplitter"
+        private const val DEFAULT_HUNK_PROPORTION = 0.4f
         private const val COMMIT_PANEL_MIN_HEIGHT = 120
         private const val COMMIT_DETAIL_CARD = "commitDetail"
+        private const val COMMIT_SELECTION_CARD = "commitSelection"
         private const val COMMIT_DETAIL_SPLITTER_KEY = "Diffy.GitView.CommitDetailSplitter"
         private const val DEFAULT_COMMIT_DETAIL_PROPORTION = 0.6f
         private const val COMMIT_DETAIL_MIN_HEIGHT = 120

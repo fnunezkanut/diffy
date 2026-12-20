@@ -57,7 +57,11 @@ internal class FakeGitViewWorktreeAttacher : GitViewWorktreeAttacher {
             ?: BranchWorktreeAddResult.Success(worktreePath = request.worktreePath, leftoverAction = request.leftoverAction)
     }
 
+    /** When set, [openWorktreeWindow] suspends until it completes. */
+    var openGate: CompletableDeferred<Unit>? = null
+
     override suspend fun openWorktreeWindow(displayName: String, worktreePath: Path): Boolean {
+        openGate?.await()
         openCalls += displayName to worktreePath
         eventLog?.add("open")
         return openResult

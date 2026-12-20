@@ -101,12 +101,18 @@ private fun sameNameDecision(current: GitRefEntry, state: GitViewUiState): GitVi
 /** The toolbar tooltip for the current decision; the pull itself stays a pure data-source call. */
 fun pullTooltip(state: GitViewUiState): String? {
     return when (val decision = pullDecision(state = state)) {
-        is GitViewPullDecision.Pull -> DiffyBundle.message(
-            "gitView.toolbar.pull.tooltip.target",
-            "${decision.target.remote}/${decision.target.remoteBranch}",
-            decision.target.localBranch
-        )
-        is GitViewPullDecision.AskUser -> DiffyBundle.message("gitView.toolbar.pull.tooltip.choose")
-        GitViewPullDecision.Busy -> DiffyBundle.message("gitView.toolbar.pull.tooltip.busy")
+        is GitViewPullDecision.Pull -> {
+            DiffyBundle.message(
+                "gitView.toolbar.pull.tooltip.target",
+                "${decision.target.remote}/${decision.target.remoteBranch}",
+                decision.target.localBranch
+            )
+        }
+        is GitViewPullDecision.AskUser -> {
+            DiffyBundle.message("gitView.toolbar.pull.tooltip.choose")
+        }
+        GitViewPullDecision.Busy -> {
+            DiffyBundle.message("gitView.toolbar.pull.tooltip.busy")
+        }
     }
 }

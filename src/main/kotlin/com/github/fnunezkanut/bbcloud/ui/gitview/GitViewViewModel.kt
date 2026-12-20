@@ -7,18 +7,25 @@ import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestListSource
 import com.github.fnunezkanut.bbcloud.cache.PullRequestCacheRefresh
 import com.github.fnunezkanut.bbcloud.git.BranchWorktreeAddResult
 import com.github.fnunezkanut.bbcloud.git.GitCommandOutput
+import com.github.fnunezkanut.bbcloud.git.MainBranchChooser
+import com.github.fnunezkanut.bbcloud.git.RebaseBackupEntry
+import com.github.fnunezkanut.bbcloud.git.RebaseBackupPruneOutcome
 import com.github.fnunezkanut.bbcloud.git.StashOutcome
 import com.github.fnunezkanut.bbcloud.git.WorktreeEntry
 import com.github.fnunezkanut.bbcloud.git.WorktreeRemovalResult
 import com.github.fnunezkanut.bbcloud.git.view.BranchWorktreeIndicator
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitAuthor
+import com.github.fnunezkanut.bbcloud.git.view.GitCommitAuthorSettings
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitDetail
+import com.github.fnunezkanut.bbcloud.git.view.GitDiffHunk
 import com.github.fnunezkanut.bbcloud.git.view.GitLogCommit
 import com.github.fnunezkanut.bbcloud.git.view.GitPullOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitPushOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitRefEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitRefKind
+import com.github.fnunezkanut.bbcloud.git.view.GitRefUpdate
 import com.github.fnunezkanut.bbcloud.git.view.GitRemoteProviders
+import com.github.fnunezkanut.bbcloud.git.view.GitSquashResult
 import com.github.fnunezkanut.bbcloud.git.view.GitStageState
 import com.github.fnunezkanut.bbcloud.git.view.GitStashEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitStatusBranchInfo
@@ -30,6 +37,7 @@ import com.github.fnunezkanut.bbcloud.git.view.GraphLayoutState
 import com.github.fnunezkanut.bbcloud.git.view.GraphTrunk
 import com.github.fnunezkanut.bbcloud.git.view.HistoryOrder
 import com.github.fnunezkanut.bbcloud.git.view.HistoryScope
+import com.github.fnunezkanut.bbcloud.git.view.HunkWriteOutcome
 import com.github.fnunezkanut.bbcloud.git.view.RemoteRenameOutcome
 import com.github.fnunezkanut.bbcloud.project.BranchWorktreeLayout.LeftoverAction
 import com.intellij.openapi.diagnostic.logger
@@ -38,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -56,6 +65,16 @@ class GitViewCommitMessages(val committed: (Int) -> String, val committedAndPush
         val DEFAULT = GitViewCommitMessages(
             committed = { count -> "committed $count" },
             committedAndPushed = { count, target -> "committed $count and pushed $target" }
+        )
+    }
+}
+
+/** User-facing texts after the commit author setting changes; supplied by [GitViewRepositoryPane] from the bundle. */
+class GitViewCommitAuthorMessages(val overridden: () -> String, val inherited: () -> String) {
+    companion object {
+        val DEFAULT = GitViewCommitAuthorMessages(
+            overridden = { "author overridden" },
+            inherited = { "author inherited" }
         )
     }
 }
@@ -223,6 +242,84 @@ class GitViewTagCreationMessages(
     }
 }
 
+/**
+ * User-facing texts the view model shows while and after squashing and undoing a squash; supplied by
+ * [GitViewRepositoryPane] from the bundle.
+ */
+class GitViewSquashMessages(
+    val progressTitle: (count: Int, branch: String) -> String,
+    val squashed: (count: Int, shortHash: String) -> String,
+    val squashedAndPushed: (count: Int, shortHash: String, remoteLabel: String) -> String,
+    val tagsMoved: (count: Int) -> String,
+    val tagsFailed: (names: String) -> String,
+    val remoteChanged: (remoteLabel: String) -> String,
+    val remoteGone: (count: Int, shortHash: String, remoteLabel: String) -> String,
+    val pushRejected: (count: Int, shortHash: String, remoteLabel: String, reason: String, previousShortHash: String) -> String,
+    val pushFailed: (count: Int, shortHash: String, remoteLabel: String, previousShortHash: String) -> String,
+    val failed: (reason: String) -> String,
+    val cancelled: () -> String,
+    val squashedPushCancelled: (count: Int, shortHash: String) -> String,
+    val selectionChanged: () -> String,
+    val undoProgressTitle: (branch: String) -> String,
+    val undone: (branch: String, previousShortHash: String) -> String,
+    val undoneWithRemote: (branch: String, previousShortHash: String, remoteLabel: String) -> String,
+    val undoFailed: (reason: String) -> String,
+    val undoPushRejected: (remoteLabel: String, reason: String) -> String,
+    val undoUnavailable: () -> String
+) {
+    companion object {
+        val DEFAULT = GitViewSquashMessages(
+            progressTitle = { count, branch -> "squashing $count commits on $branch" },
+            squashed = { count, shortHash -> "squashed $count commits into $shortHash" },
+            squashedAndPushed = { count, shortHash, remote -> "squashed $count commits into $shortHash and pushed to $remote" },
+            tagsMoved = { count -> "moved $count tag(s) to the new commits" },
+            tagsFailed = { names -> "could not move tags: $names" },
+            remoteChanged = { remote -> "$remote has commits that are not in your branch; pull first, then squash" },
+            remoteGone = { count, shortHash, remote -> "squashed $count commits into $shortHash; $remote no longer exists" },
+            pushRejected = { count, shortHash, remote, reason, previous ->
+                "squashed $count commits into $shortHash, but $remote rejected the force push: $reason; " +
+                    "the previous tip $previous is in the reflog"
+            },
+            pushFailed = { count, shortHash, remote, previous ->
+                "squashed $count commits into $shortHash, but pushing to $remote failed; " +
+                    "the previous tip $previous is in the reflog"
+            },
+            failed = { reason -> "squash failed: $reason" },
+            cancelled = { "squash cancelled" },
+            squashedPushCancelled = { count, shortHash -> "squashed $count commits into $shortHash; the force push was cancelled" },
+            selectionChanged = { "the selection or branch changed; refresh and try again" },
+            undoProgressTitle = { branch -> "undoing the squash on $branch" },
+            undone = { branch, previous -> "restored $branch to $previous" },
+            undoneWithRemote = { branch, previous, remote -> "restored $branch to $previous and pushed to $remote" },
+            undoFailed = { reason -> "undoing the squash failed: $reason" },
+            undoPushRejected = { remote, reason -> "restored the local branch, but $remote rejected the force push: $reason" },
+            undoUnavailable = { "the branch moved after the squash; undo is no longer available" }
+        )
+    }
+}
+
+private data class SquashRunOutcome(
+    val failure: String? = null,
+    val remoteChanged: String? = null,
+    val remoteGone: String? = null,
+    val squash: GitSquashResult? = null,
+    val movedTags: List<SquashMovedRef> = emptyList(),
+    val tagFailures: List<String> = emptyList(),
+    val pushRejectedReason: String? = null,
+    val pushFailed: Boolean = false,
+    val pushedTo: PushTarget? = null,
+    val pushedHash: String? = null,
+    val previousRemoteHash: String? = null
+)
+
+private data class UndoRunOutcome(
+    val localFailure: String? = null,
+    val tagFailures: List<String> = emptyList(),
+    val pushRejectedReason: String? = null,
+    val pushFailed: Boolean = false,
+    val pushedTo: PushTarget? = null
+)
+
 /** A confirmed tag deletion: the local tag [name] and, when [remote] is not null, the same tag on that remote. */
 data class TagDeletionRequest(val name: String, val remote: String?)
 
@@ -303,6 +400,38 @@ class GitViewStashDeletionMessages(val deleted: (String) -> String, val stashCha
     }
 }
 
+/**
+ * User-facing texts for "Rollback to this backup"; supplied by [GitViewRepositoryPane] from the bundle. [label] is the
+ * text of the backup row and [safetyRef] the ref the current commit was saved under.
+ */
+class GitViewRebaseBackupMessages(
+    val progressTitle: (String) -> String,
+    val rolledBack: (label: String, safetyRef: String) -> String,
+    val rolledBackWipFailed: (label: String, wipRef: String, reason: String, safetyRef: String) -> String,
+    val resetFailed: (reason: String, safetyRef: String) -> String,
+    val safetyBackupFailed: (String) -> String,
+    val backupChanged: () -> String,
+    val uncommittedChanges: () -> String,
+    val wrongCheckout: (Long) -> String,
+    val operationInProgress: () -> String,
+    val busy: () -> String
+) {
+    companion object {
+        val DEFAULT = GitViewRebaseBackupMessages(
+            progressTitle = { label -> "rolling back to $label" },
+            rolledBack = { label, safetyRef -> "rolled back to $label; previous commit saved as $safetyRef" },
+            rolledBackWipFailed = { label, wipRef, reason, _ -> "rolled back to $label; uncommitted changes $wipRef failed: $reason" },
+            resetFailed = { reason, safetyRef -> "rollback failed: $reason; previous commit saved as $safetyRef" },
+            safetyBackupFailed = { reason -> "rollback not started: $reason" },
+            backupChanged = { "backup changed" },
+            uncommittedChanges = { "commit, stash or discard your changes first" },
+            wrongCheckout = { id -> "open the work tree or branch of PR #$id to roll back" },
+            operationInProgress = { "finish or abort the current git operation first" },
+            busy = { "wait for the current Visual Git operation" }
+        )
+    }
+}
+
 /** User-facing texts for the pending-file discard and delete actions; supplied by [GitViewRepositoryPane]. */
 class GitViewPendingFileMessages(
     val discarded: (Int) -> String,
@@ -316,6 +445,16 @@ class GitViewPendingFileMessages(
             removed = { count -> "deleted $count new files" },
             refused = { count -> "$count files were not deleted because they exist in a commit or on the remote" },
             removeFailed = { path, reason -> "could not delete $path: $reason" }
+        )
+    }
+}
+
+/** User-facing texts for the hunk panel; supplied by [GitViewRepositoryPane]. */
+class GitViewHunkMessages(val changed: () -> String, val notSupported: () -> String) {
+    companion object {
+        val DEFAULT = GitViewHunkMessages(
+            changed = { "the file changed, so the hunks were reloaded; try again" },
+            notSupported = { "this file cannot be edited here; use Show diff" }
         )
     }
 }
@@ -383,19 +522,36 @@ class GitViewViewModel(
     private val operationState: () -> GitOperationState,
     private val jumpTargetNotLoadedMessage: () -> String,
     private val commitMessages: GitViewCommitMessages = GitViewCommitMessages.DEFAULT,
+    private val commitAuthorMessages: GitViewCommitAuthorMessages = GitViewCommitAuthorMessages.DEFAULT,
     private val branchDeletionMessages: GitViewBranchDeletionMessages = GitViewBranchDeletionMessages.DEFAULT,
     private val remoteBranchDeletionMessages: GitViewRemoteBranchDeletionMessages = GitViewRemoteBranchDeletionMessages.DEFAULT,
     private val branchCreationMessages: GitViewBranchCreationMessages = GitViewBranchCreationMessages.DEFAULT,
     private val branchRenameMessages: GitViewBranchRenameMessages = GitViewBranchRenameMessages.DEFAULT,
     private val tagCreationMessages: GitViewTagCreationMessages = GitViewTagCreationMessages.DEFAULT,
     private val tagDeletionMessages: GitViewTagDeletionMessages = GitViewTagDeletionMessages.DEFAULT,
+    private val squashMessages: GitViewSquashMessages = GitViewSquashMessages.DEFAULT,
+    /** True when the IDE's Git settings protect [branch name]; defaults to false for unit tests. */
+    private val isBranchProtected: (String) -> Boolean = { false },
     private val branchCheckoutMessages: GitViewBranchCheckoutMessages = GitViewBranchCheckoutMessages.DEFAULT,
     private val stashMessages: GitViewStashMessages = GitViewStashMessages.DEFAULT,
     private val stashCreationMessages: GitViewStashCreationMessages = GitViewStashCreationMessages.DEFAULT,
     private val stashDeletionMessages: GitViewStashDeletionMessages = GitViewStashDeletionMessages.DEFAULT,
+    private val rebaseBackupMessages: GitViewRebaseBackupMessages = GitViewRebaseBackupMessages.DEFAULT,
+    /** Prunes backups of merged or declined pull requests; a no-op without a Bitbucket remote and in tests. */
+    private val rebaseBackupReconciler: GitViewRebaseBackupReconciler = NoGitViewRebaseBackupReconciler,
     private val pushMessages: GitViewPushMessages = GitViewPushMessages.DEFAULT,
     private val pullMessages: GitViewPullMessages = GitViewPullMessages.DEFAULT,
     private val pendingFileMessages: GitViewPendingFileMessages = GitViewPendingFileMessages.DEFAULT,
+    /** User-facing texts for the hunk panel. */
+    private val hunkMessages: GitViewHunkMessages = GitViewHunkMessages.DEFAULT,
+    /**
+     * Discards one hunk of the working tree file [path], given as a path relative to the repository root. Called off
+     * the EDT; the pane edits the document on the EDT. Returns [HunkWriteOutcome.Changed] when the file no longer
+     * contains the hunk.
+     */
+    private val discardHunkInWorkingTree: suspend (path: String, hunk: GitDiffHunk) -> GitViewResult<HunkWriteOutcome> = { _, _ ->
+        GitViewResult.Failure(message = "Discard hunk is not available")
+    },
     /**
      * Called on the EDT after a write that changed working tree files (apply stash, discard or remove), so the pane can
      * refresh the VFS and the git4idea repository. It must return quickly and move blocking work off the EDT.
@@ -470,6 +626,7 @@ class GitViewViewModel(
     private val pullRequestGeneration = AtomicInteger(0)
     private val pullRequestOpeningGeneration = AtomicInteger(0)
     private var pullRequestOpeningJob: Job? = null
+    private var rebaseBackupReconcileJob: Job? = null
     private var layoutState = GraphLayoutState()
     private var layoutTrunk: GraphTrunk = GraphTrunk.NONE
     private var layoutReservesTrunkLane = false
@@ -488,6 +645,11 @@ class GitViewViewModel(
 
     /** The running commit detail read; cancelled when another commit or the working tree is selected. */
     private var detailJob: Job? = null
+
+    /** The running hunk read of the selected pending file; cancelled when the selection or the view changes. */
+    private var hunkJob: Job? = null
+
+    private val hunkGeneration = AtomicInteger(0)
 
     /** Commits never change, so their details are cached by hash. Only touched on the EDT. */
     private val detailCache = object : LinkedHashMap<String, GitCommitDetail>(DETAIL_CACHE_SIZE, 0.75f, true) {
@@ -596,8 +758,33 @@ class GitViewViewModel(
 
     fun highlightCommit(hash: String?) {
         LOG.info("User highlighted a commit in the Visual Git: ${hash?.take(GitLogCommit.SHORT_HASH_LENGTH)}")
-        state.value = state.value.copy(highlightedCommitHash = hash, workingTreeSelected = false)
+        state.value = state.value.copy(
+            highlightedCommitHash = hash,
+            commitSelectionAnchorHash = hash,
+            workingTreeSelected = false
+        )
+        clearHunks()
         if (hash == null) {
+            clearCommitDetail()
+        } else {
+            loadCommitDetail(hash = hash)
+        }
+    }
+
+    /**
+     * Extends the Shift+click range from the anchor to [hash]. A range of two or more commits shows the selection
+     * summary instead of one commit's detail; extending back onto the anchor loads that commit's detail again.
+     */
+    fun extendCommitSelection(hash: String) {
+        val current = state.value
+        if (current.workingTreeSelected || current.highlightedCommitHash == null || current.commitSelectionAnchorHash == null) {
+            highlightCommit(hash = hash)
+            return
+        }
+        LOG.info("User extended the Visual Git commit selection: hash=${hash.take(GitLogCommit.SHORT_HASH_LENGTH)}")
+        state.value = current.copy(highlightedCommitHash = hash, workingTreeSelected = false)
+        clearHunks()
+        if (isMultiCommitSelection(state = state.value)) {
             clearCommitDetail()
         } else {
             loadCommitDetail(hash = hash)
@@ -623,8 +810,13 @@ class GitViewViewModel(
     }
 
     private fun selectWorkingTreeRow() {
-        state.value = state.value.copy(workingTreeSelected = true, highlightedCommitHash = null)
+        state.value = state.value.copy(
+            workingTreeSelected = true,
+            highlightedCommitHash = null,
+            commitSelectionAnchorHash = null
+        )
         clearCommitDetail()
+        loadHunks(keepCurrent = false)
     }
 
     fun selectCommitFile(path: String) {
@@ -694,7 +886,158 @@ class GitViewViewModel(
 
     fun selectStatusFile(path: String) {
         LOG.info("User selected a pending file in the Visual Git")
+        val changed = state.value.selectedStatusPath != path
         state.value = state.value.copy(selectedStatusPath = path)
+        if (changed) {
+            loadHunks(keepCurrent = false)
+        }
+    }
+
+    /** Reads the hunks of the selected pending file again, after a failure. */
+    fun retryHunks() {
+        LOG.info("User retried loading the hunks of a pending file in the Visual Git")
+        loadHunks(keepCurrent = false)
+    }
+
+    /**
+     * Loads the unstaged and staged hunks of the selected pending file. [keepCurrent] leaves the previous hunks
+     * visible (marked [FileHunksState.Loaded.reloading]) until the new ones arrive. Late results are dropped.
+     */
+    private fun loadHunks(keepCurrent: Boolean) {
+        val current = state.value
+        val entry = current.statusEntries.firstOrNull { candidate -> candidate.path == current.selectedStatusPath }
+        if (!changesViewVisible(state = current) || entry == null) {
+            clearHunks()
+            return
+        }
+        if (entry.isConflicted || entry.isSubmodule) {
+            hunkGeneration.incrementAndGet()
+            hunkJob?.cancel()
+            hunkJob = null
+            state.value = current.copy(
+                fileHunks = FileHunksState.Loaded(path = entry.path, unstaged = null, staged = null, hasFilter = false)
+            )
+            return
+        }
+        val previous = current.fileHunks
+        val next = if (keepCurrent && previous is FileHunksState.Loaded && previous.path == entry.path) {
+            previous.copy(reloading = true)
+        } else {
+            FileHunksState.Loading(path = entry.path)
+        }
+        hunkJob?.cancel()
+        val generation = hunkGeneration.incrementAndGet()
+        state.value = current.copy(fileHunks = next)
+        hunkJob = coroutineScope.launch {
+            val result = try {
+                readFileHunks(entry = entry)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                LOG.warn("Visual Git could not read the hunks of a pending file", exception)
+                GitViewResult.Failure(message = exception.message.orEmpty())
+            }
+            runOnEdt { applyFileHunks(generation = generation, path = entry.path, result = result) }
+        }
+    }
+
+    private suspend fun readFileHunks(entry: GitStatusEntry): GitViewResult<FileHunksState.Loaded> {
+        if (entry.isUntracked) {
+            return when (val result = dataSource.loadUntrackedFileDiff(path = entry.path)) {
+                is GitViewResult.Failure -> {
+                    result
+                }
+                is GitViewResult.Success -> {
+                    GitViewResult.Success(
+                        value = FileHunksState.Loaded(
+                            path = entry.path,
+                            unstaged = result.value,
+                            staged = null,
+                            hasFilter = false
+                        )
+                    )
+                }
+            }
+        }
+        return coroutineScope {
+            val filter = async { dataSource.hasFilterAttribute(path = entry.path) }
+            val unstaged = if (entry.workTreeStatus != GitStatusEntry.UNCHANGED) {
+                async { dataSource.loadFileDiff(path = entry.path, originalPath = null, staged = false) }
+            } else {
+                null
+            }
+            val staged = if (entry.indexStatus != GitStatusEntry.UNCHANGED) {
+                async { dataSource.loadFileDiff(path = entry.path, originalPath = entry.originalPath, staged = true) }
+            } else {
+                null
+            }
+            val hasFilter = when (val result = filter.await()) {
+                is GitViewResult.Failure -> {
+                    return@coroutineScope result
+                }
+                is GitViewResult.Success -> {
+                    result.value
+                }
+            }
+            val unstagedDiff = when (val result = unstaged?.await()) {
+                null -> {
+                    null
+                }
+                is GitViewResult.Failure -> {
+                    return@coroutineScope result
+                }
+                is GitViewResult.Success -> {
+                    result.value
+                }
+            }
+            val stagedDiff = when (val result = staged?.await()) {
+                null -> {
+                    null
+                }
+                is GitViewResult.Failure -> {
+                    return@coroutineScope result
+                }
+                is GitViewResult.Success -> {
+                    result.value
+                }
+            }
+            GitViewResult.Success(
+                value = FileHunksState.Loaded(
+                    path = entry.path,
+                    unstaged = unstagedDiff,
+                    staged = stagedDiff,
+                    hasFilter = hasFilter
+                )
+            )
+        }
+    }
+
+    private fun applyFileHunks(generation: Int, path: String, result: GitViewResult<FileHunksState.Loaded>) {
+        val current = state.value
+        if (generation != hunkGeneration.get() || current.selectedStatusPath != path || !changesViewVisible(state = current)) {
+            LOG.debug("Dropping stale Visual Git hunks")
+            return
+        }
+        state.value = current.copy(
+            fileHunks = when (result) {
+                is GitViewResult.Success -> {
+                    result.value
+                }
+                is GitViewResult.Failure -> {
+                    LOG.warn("Visual Git could not load the hunks of a pending file")
+                    FileHunksState.Failed(path = path, message = result.message)
+                }
+            }
+        )
+    }
+
+    private fun clearHunks() {
+        hunkGeneration.incrementAndGet()
+        hunkJob?.cancel()
+        hunkJob = null
+        if (state.value.fileHunks != FileHunksState.None) {
+            state.value = state.value.copy(fileHunks = FileHunksState.None)
+        }
     }
 
     fun setHistoryScope(scope: HistoryScope) {
@@ -991,8 +1334,66 @@ class GitViewViewModel(
         state.value = state.value.copy(collapsedWorktreePaths = if (nowCollapsed) collapsed + path else collapsed - path)
     }
 
+    /**
+     * Opens the work tree [node] in its own IDE window, or focuses that window, together with its `visual.git` tab. A
+     * pull request work tree opens through the pull request flow, so its window also gets the pull request editor tab.
+     * Called on the EDT.
+     */
+    fun openWorktreeInAnotherWindow(node: LocalWorktreeNode) {
+        if (!worktreeWindowOpenOffered(node = node) || !worktreeWindowOpenEnabled(node = node, state = state.value)) {
+            LOG.info("Open in Another Window was requested in the Visual Git while unavailable")
+            return
+        }
+        val repository = state.value.repository
+        val pullRequestId = node.location.pullRequestId
+        val workspace = repository.workspace
+        val repoSlug = repository.repoSlug
+        if (pullRequestId != null && workspace != null && repoSlug != null) {
+            LOG.info("User opened PR work tree #$pullRequestId in another window from the Visual Git sidebar")
+            showPullRequestOpenFeedback(pullRequestId = pullRequestId)
+            pullRequestSource.openPullRequest(
+                workspace = workspace,
+                repoSlug = repoSlug,
+                prNumber = pullRequestId
+            )
+            return
+        }
+        LOG.info(
+            "User opened a Visual Git work tree in another window: " +
+                "mainWorktree=${node.location.isMainWorktree}, pullRequestWorktree=${pullRequestId != null}"
+        )
+        val pathKey = node.location.path.toString()
+        state.value = state.value.copy(worktreeWindowOpeningPaths = state.value.worktreeWindowOpeningPaths + pathKey)
+        coroutineScope.launch {
+            var opened = false
+            var cancelled = false
+            try {
+                opened = worktreeAttacher.openWorktreeWindow(
+                    displayName = repository.displayName,
+                    worktreePath = node.location.path
+                )
+            } catch (exception: CancellationException) {
+                cancelled = true
+                throw exception
+            } catch (exception: Exception) {
+                LOG.warn("Opening a Visual Git work tree in another window failed", exception)
+            } finally {
+                runOnEdt {
+                    state.value = state.value.copy(
+                        worktreeWindowOpeningPaths = state.value.worktreeWindowOpeningPaths - pathKey,
+                        errorMessage = if (!opened && !cancelled) {
+                            worktreeAttachMessages.openWindowFailed(node.folderName)
+                        } else {
+                            state.value.errorMessage
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     fun dismissMessages() {
-        state.value = state.value.copy(errorMessage = null, infoMessage = null)
+        state.value = state.value.copy(errorMessage = null, infoMessage = null, squashUndo = null)
     }
 
     fun loadMore() {
@@ -1006,7 +1407,13 @@ class GitViewViewModel(
     fun jumpToCommit(hash: String) {
         LOG.info("User jumped to ${hash.take(GitLogCommit.SHORT_HASH_LENGTH)} in the Visual Git")
         if (state.value.commits.any { commit -> commit.hash == hash }) {
-            state.value = state.value.copy(highlightedCommitHash = hash, workingTreeSelected = false, infoMessage = null)
+            state.value = state.value.copy(
+                highlightedCommitHash = hash,
+                commitSelectionAnchorHash = hash,
+                workingTreeSelected = false,
+                infoMessage = null
+            )
+            clearHunks()
             loadCommitDetail(hash = hash)
             return
         }
@@ -1284,6 +1691,67 @@ class GitViewViewModel(
         state.value = state.value.copy(pushAfterCommit = enabled)
     }
 
+    /** Reads the repository and inherited identities for the commit author dialog; the data source switches to IO. */
+    suspend fun loadCommitAuthorSettings(): GitViewResult<GitCommitAuthorSettings> {
+        return dataSource.loadCommitAuthorSettings()
+    }
+
+    /**
+     * Applies the dialog's choice to this repository's config: writes the override or removes it. A commit cannot
+     * start until the write and the following refresh have finished.
+     */
+    fun updateCommitAuthor(request: CommitAuthorRequest) {
+        if (!commitAuthorSettingsAvailable(state = state.value)) {
+            LOG.info("Commit author update was requested in the Visual Git while unavailable")
+            return
+        }
+        LOG.info(
+            "User changed the commit author in the Visual Git: override=${request is CommitAuthorRequest.Override}"
+        )
+        state.value = state.value.copy(commitAuthorUpdateInProgress = true)
+        coroutineScope.launch {
+            val result = when (request) {
+                is CommitAuthorRequest.Override -> {
+                    dataSource.setRepositoryCommitAuthor(
+                        name = request.name.trim(),
+                        email = request.email.trim()
+                    )
+                }
+                CommitAuthorRequest.UseInherited -> {
+                    dataSource.clearRepositoryCommitAuthor()
+                }
+            }
+            runOnEdt { finishCommitAuthorUpdate(request = request, result = result) }
+        }
+    }
+
+    private fun finishCommitAuthorUpdate(request: CommitAuthorRequest, result: GitViewResult<Unit>) {
+        when (result) {
+            is GitViewResult.Success -> {
+                val message = when (request) {
+                    is CommitAuthorRequest.Override -> commitAuthorMessages.overridden()
+                    CommitAuthorRequest.UseInherited -> commitAuthorMessages.inherited()
+                }
+                errorToKeep = null
+                state.value = state.value.copy(
+                    commitAuthorUpdateInProgress = false,
+                    infoMessage = message,
+                    errorMessage = null
+                )
+            }
+            is GitViewResult.Failure -> {
+                LOG.warn("Changing the commit author failed in the Visual Git")
+                errorToKeep = result.message
+                state.value = state.value.copy(
+                    commitAuthorUpdateInProgress = false,
+                    errorMessage = result.message,
+                    infoMessage = null
+                )
+            }
+        }
+        refresh()
+    }
+
     fun commit() {
         val current = state.value
         val blocker = commitBlocker(state = current)
@@ -1341,8 +1809,8 @@ class GitViewViewModel(
             LOG.info("User tried to push in the Visual Git while another push runs")
             return
         }
-        if (state.value.branchRenameInProgress) {
-            LOG.info("User tried to push in the Visual Git while a branch rename runs")
+        if (state.value.branchRenameInProgress || state.value.squashInProgress || state.value.squashUndoInProgress) {
+            LOG.info("User tried to push in the Visual Git while a branch rename or squash runs")
             return
         }
         val tracked = request.branches.count { branch -> branch.setUpstream }
@@ -1404,14 +1872,22 @@ class GitViewViewModel(
         }
         val errorText = errorParts.joinToString("; ").ifEmpty { null }
         val infoText = when (val summary = report.summary) {
-            is PushResultSummary.Pushed -> if (summary.tagsPushed) {
-                pushMessages.pushedWithTags(request.remote, summary.branchCount)
-            } else {
-                pushMessages.pushed(request.remote, summary.branchCount)
+            is PushResultSummary.Pushed -> {
+                if (summary.tagsPushed) {
+                    pushMessages.pushedWithTags(request.remote, summary.branchCount)
+                } else {
+                    pushMessages.pushed(request.remote, summary.branchCount)
+                }
             }
-            PushResultSummary.TagsOnly -> pushMessages.tagsPushed(request.remote)
-            PushResultSummary.UpToDate -> pushMessages.upToDate(request.remote)
-            null -> null
+            PushResultSummary.TagsOnly -> {
+                pushMessages.tagsPushed(request.remote)
+            }
+            PushResultSummary.UpToDate -> {
+                pushMessages.upToDate(request.remote)
+            }
+            null -> {
+                null
+            }
         }
         if (errorText != null) {
             val message = listOfNotNull(infoText, errorText).joinToString("; ")
@@ -1442,8 +1918,10 @@ class GitViewViewModel(
 
     /** Pulls the target the toolbar decision selected as a cancellable background task. */
     fun pull(target: GitViewPullTarget) {
-        if (state.value.pullInProgress || state.value.pushInProgress) {
-            LOG.info("User tried to pull in the Visual Git while another push or pull runs")
+        if (state.value.pullInProgress || state.value.pushInProgress ||
+            state.value.squashInProgress || state.value.squashUndoInProgress
+        ) {
+            LOG.info("User tried to pull in the Visual Git while another push, pull or squash runs")
             return
         }
         LOG.info("User pulled in the Visual Git: remote=${target.remote}, tracked=${target.tracked}")
@@ -1552,6 +2030,10 @@ class GitViewViewModel(
         }
         if (state.value.branchRenameInProgress) {
             LOG.info("User tried to delete a branch in the Visual Git while a rename runs")
+            return
+        }
+        if (state.value.squashInProgress || state.value.squashUndoInProgress) {
+            LOG.info("User tried to delete a branch in the Visual Git while a squash runs")
             return
         }
         LOG.info(
@@ -1749,6 +2231,10 @@ class GitViewViewModel(
             LOG.info("User tried to rename a branch in the Visual Git while another rename runs")
             return
         }
+        if (current.squashInProgress || current.squashUndoInProgress) {
+            LOG.info("User tried to rename a branch in the Visual Git while a squash runs")
+            return
+        }
         val ref = current.refs.firstOrNull { candidate ->
             candidate.kind == GitRefKind.LOCAL && candidate.shortName == request.oldName
         }
@@ -1931,6 +2417,498 @@ class GitViewViewModel(
         }
     }
 
+    /** Reads the messages and containing refs of [plan] for the Squash dialog. */
+    suspend fun prepareSquash(plan: SquashPlan): SquashPreparation {
+        val messages = coroutineScope {
+            val loadedMessages = async {
+                dataSource.loadCommitMessages(hashes = plan.commits.map { commit -> commit.hash })
+            }
+            val containingRefs = async {
+                dataSource.loadRefsContaining(commitHash = plan.oldest.hash)
+            }
+            loadedMessages.await() to containingRefs.await()
+        }
+        val (loadedMessages, containingRefs) = messages
+        if (loadedMessages is GitViewResult.Failure) {
+            LOG.debug("Visual Git squash preparation could not read the commit messages")
+            return SquashPreparation.Failed(message = loadedMessages.message)
+        }
+        if (containingRefs is GitViewResult.Failure) {
+            LOG.debug("Visual Git squash preparation could not read the refs")
+            return SquashPreparation.Failed(message = containingRefs.message)
+        }
+        val messageByHash = (loadedMessages as GitViewResult.Success).value
+        val refs = (containingRefs as GitViewResult.Success).value
+        val combined = combinedSquashMessage(
+            messagesOldestFirst = plan.commits.reversed().map { commit ->
+                messageByHash[commit.hash] ?: commit.subject
+            }
+        )
+        val impact = squashRefImpact(
+            containingRefs = refs.map { ref ->
+                SquashContainingRef(
+                    fullName = ref.fullName,
+                    targetHash = ref.targetHash,
+                    annotatedTag = ref.annotatedTag
+                )
+            },
+            state = state.value,
+            plan = plan,
+            isBranchProtected = isBranchProtected
+        )
+        LOG.debug(
+            "Visual Git squash prepared: blocking=${impact.blockingRefs.size}, tags=${impact.movableTags.size}, " +
+                "remote=${impact.upstream != null}"
+        )
+        return SquashPreparation.Loaded(message = combined, impact = impact)
+    }
+
+    /**
+     * Squashes the selected commits with the dialog's [request]. The local rewrite is compare-and-swapped; a requested
+     * force push first verifies that the remote has nothing the local branch lacks, then uses the fetched hash as an
+     * explicit lease. Cancellation leaves any completed local rewrite in place and offers Undo.
+     */
+    fun squashCommits(request: SquashRequest) {
+        val current = state.value
+        val availability = squashAvailability(state = current)
+        val plan = (availability as? SquashAvailability.Ready)?.plan
+        if (plan == null || plan.tipHash != request.plan.tipHash ||
+            plan.commits.map { commit -> commit.hash } != request.plan.commits.map { commit -> commit.hash }
+        ) {
+            LOG.info("User tried to squash in the Visual Git after the selection changed")
+            state.value = current.copy(infoMessage = squashMessages.selectionChanged())
+            return
+        }
+        val forcePush = request.forcePush
+        if (forcePush != null && (
+                MainBranchChooser.isMainBranchName(branchName = forcePush.branch) ||
+                    isBranchProtected(forcePush.branch)
+            )
+        ) {
+            LOG.info("User tried to squash and force push a main or protected branch in the Visual Git")
+            state.value = current.copy(infoMessage = squashMessages.selectionChanged())
+            return
+        }
+        LOG.info(
+            "User squashed commits in the Visual Git: count=${request.plan.commits.size}, " +
+                "descendants=${request.plan.descendants.size}, forcePush=${forcePush != null}, " +
+                "tags=${request.moveTags.size}"
+        )
+        state.value = current.copy(squashInProgress = true, squashUndo = null)
+        coroutineScope.launch {
+            var outcome = SquashRunOutcome()
+            try {
+                runInBackground(
+                    squashMessages.progressTitle(request.plan.commits.size, request.plan.branch)
+                ) {
+                    var remoteTip: String? = null
+                    if (forcePush != null) {
+                        when (val tip = dataSource.fetchRemoteBranchTip(remote = forcePush.remote, branch = forcePush.branch)) {
+                            is GitViewResult.Success -> {
+                                if (tip.value == null) {
+                                    outcome = outcome.copy(remoteGone = forcePush.label)
+                                } else {
+                                    remoteTip = tip.value
+                                }
+                            }
+                            is GitViewResult.Failure -> {
+                                outcome = outcome.copy(failure = tip.message)
+                                return@runInBackground
+                            }
+                        }
+                        if (remoteTip != null) {
+                            when (val mergeBase = dataSource.loadMergeBase(first = remoteTip, second = request.plan.tipHash)) {
+                                is GitViewResult.Success -> {
+                                    if (mergeBase.value != remoteTip) {
+                                        outcome = outcome.copy(remoteChanged = forcePush.label)
+                                        return@runInBackground
+                                    }
+                                }
+                                is GitViewResult.Failure -> {
+                                    outcome = outcome.copy(failure = mergeBase.message)
+                                    return@runInBackground
+                                }
+                            }
+                        }
+                    }
+                    val squashResult = dataSource.squashCommits(
+                        branch = request.plan.branch,
+                        expectedTipHash = request.plan.tipHash,
+                        newestHash = request.plan.newest.hash,
+                        oldestHash = request.plan.oldest.hash,
+                        baseHash = request.plan.baseHash,
+                        message = request.message
+                    )
+                    if (squashResult is GitViewResult.Failure) {
+                        outcome = outcome.copy(failure = squashResult.message)
+                        return@runInBackground
+                    }
+                    val rewritten = (squashResult as GitViewResult.Success).value
+                    outcome = outcome.copy(squash = rewritten)
+                    if (request.moveTags.isNotEmpty()) {
+                        val moved = mutableListOf<SquashMovedRef>()
+                        val failures = mutableListOf<String>()
+                        val refs = dataSource.loadRefsContaining(commitHash = request.plan.oldest.hash)
+                        if (refs is GitViewResult.Failure) {
+                            failures += request.moveTags
+                        } else {
+                            val containing = (refs as GitViewResult.Success).value
+                            val updates = request.moveTags.mapNotNull { tag ->
+                                val ref = containing.firstOrNull { candidate ->
+                                    candidate.fullName == "refs/tags/$tag" && !candidate.annotatedTag
+                                }
+                                val newHash = ref?.let { rewritten.rewritten[it.targetHash] }
+                                if (ref == null || newHash == null || newHash == ref.targetHash) {
+                                    null
+                                } else {
+                                    GitRefUpdate(
+                                        fullName = ref.fullName,
+                                        newHash = newHash,
+                                        expectedOldHash = ref.targetHash
+                                    )
+                                }
+                            }
+                            if (updates.isEmpty() && failures.isEmpty()) {
+                                LOG.debug("Visual Git squash found no tag target to move")
+                            }
+                            if (updates.isNotEmpty()) {
+                                when (val updated = dataSource.updateRefs(updates = updates, reason = "diffy: squash")) {
+                                    is GitViewResult.Success -> {
+                                        val byName = updates.associateBy { update -> update.fullName }
+                                        for (result in updated.value) {
+                                            val update = byName[result.fullName] ?: continue
+                                            if (result.updated) {
+                                                moved += SquashMovedRef(
+                                                    fullName = update.fullName,
+                                                    oldHash = update.expectedOldHash,
+                                                    newHash = update.newHash
+                                                )
+                                            } else {
+                                                failures += result.fullName.removePrefix("refs/tags/")
+                                            }
+                                        }
+                                    }
+                                    is GitViewResult.Failure -> {
+                                        failures += updates.map { update -> update.fullName.removePrefix("refs/tags/") }
+                                    }
+                                }
+                            }
+                        }
+                        outcome = outcome.copy(movedTags = moved, tagFailures = failures)
+                    }
+                    val target = forcePush
+                    val lease = remoteTip
+                    if (target != null && lease != null) {
+                        currentCoroutineContext().ensureActive()
+                        when (
+                            val pushed = dataSource.forcePushWithLease(
+                                remote = target.remote,
+                                localBranch = request.plan.branch,
+                                remoteBranch = target.branch,
+                                expectedRemoteHash = lease,
+                                isProtected = isBranchProtected(target.branch)
+                            )
+                        ) {
+                            is GitViewResult.Success -> {
+                                if (pushed.value.accepted) {
+                                    outcome = outcome.copy(
+                                        pushedTo = target,
+                                        pushedHash = rewritten.newTipHash,
+                                        previousRemoteHash = lease
+                                    )
+                                } else {
+                                    outcome = outcome.copy(
+                                        pushRejectedReason = pushed.value.summary.ifBlank { "rejected" }
+                                    )
+                                }
+                            }
+                            is GitViewResult.Failure -> {
+                                outcome = outcome.copy(pushFailed = true)
+                            }
+                        }
+                    }
+                }
+                refreshGit4IdeaAfter(action = "a squash")
+                runOnEdt { finishSquash(request = request, outcome = outcome) }
+            } catch (exception: CancellationException) {
+                LOG.info("User cancelled squashing in the Visual Git")
+                val cancelled = outcome
+                runOnEdt { finishCancelledSquash(request = request, outcome = cancelled) }
+                throw exception
+            }
+        }
+    }
+
+    private fun finishSquash(request: SquashRequest, outcome: SquashRunOutcome) {
+        val squash = outcome.squash
+        if (squash == null) {
+            val message = when {
+                outcome.remoteChanged != null -> squashMessages.remoteChanged(outcome.remoteChanged)
+                outcome.failure != null -> squashMessages.failed(outcome.failure)
+                else -> squashMessages.failed("")
+            }
+            LOG.warn("Squashing in the Visual Git failed")
+            errorToKeep = message
+            state.value = state.value.copy(
+                squashInProgress = false,
+                errorMessage = message,
+                infoMessage = null
+            )
+            refresh()
+            return
+        }
+        val count = request.plan.commits.size
+        val shortHash = squash.squashCommitHash.take(GitLogCommit.SHORT_HASH_LENGTH)
+        val previousShortHash = request.plan.tipHash.take(GitLogCommit.SHORT_HASH_LENGTH)
+        val remoteLabel = outcome.pushedTo?.label ?: request.forcePush?.label
+        var info = when {
+            outcome.remoteGone != null -> {
+                squashMessages.remoteGone(count, shortHash, outcome.remoteGone)
+            }
+            outcome.pushedTo != null && remoteLabel != null -> {
+                squashMessages.squashedAndPushed(count, shortHash, remoteLabel)
+            }
+            else -> {
+                squashMessages.squashed(count, shortHash)
+            }
+        }
+        if (outcome.movedTags.isNotEmpty()) {
+            info = "$info; ${squashMessages.tagsMoved(outcome.movedTags.size)}"
+        }
+        var error: String? = when {
+            outcome.pushRejectedReason != null && remoteLabel != null -> {
+                squashMessages.pushRejected(count, shortHash, remoteLabel, outcome.pushRejectedReason, previousShortHash)
+            }
+            outcome.pushFailed && remoteLabel != null -> {
+                squashMessages.pushFailed(count, shortHash, remoteLabel, previousShortHash)
+            }
+            else -> {
+                null
+            }
+        }
+        if (outcome.tagFailures.isNotEmpty()) {
+            val tagMessage = squashMessages.tagsFailed(outcome.tagFailures.joinToString(", "))
+            error = listOfNotNull(error, tagMessage).joinToString("; ")
+        }
+        if (error != null) {
+            LOG.warn("Squashing in the Visual Git finished with an error")
+            errorToKeep = error
+        }
+        state.value = state.value.copy(
+            squashInProgress = false,
+            highlightedCommitHash = squash.squashCommitHash,
+            commitSelectionAnchorHash = squash.squashCommitHash
+        )
+        clearCommitDetail()
+        state.value = state.value.copy(
+            infoMessage = info.takeIf { error == null },
+            errorMessage = error
+        )
+        val bannerText = error ?: info
+        state.value = state.value.copy(
+            squashUndo = SquashUndo(
+                branch = request.plan.branch,
+                previousTipHash = squash.previousTipHash,
+                newTipHash = squash.newTipHash,
+                movedTags = outcome.movedTags,
+                pushedTo = outcome.pushedTo,
+                pushedHash = outcome.pushedHash,
+                previousRemoteHash = outcome.previousRemoteHash,
+                bannerText = bannerText
+            )
+        )
+        refresh()
+    }
+
+    private fun finishCancelledSquash(request: SquashRequest, outcome: SquashRunOutcome) {
+        val squash = outcome.squash
+        if (squash == null) {
+            state.value = state.value.copy(
+                squashInProgress = false,
+                infoMessage = squashMessages.cancelled(),
+                errorMessage = null
+            )
+            refresh()
+            return
+        }
+        val count = request.plan.commits.size
+        val shortHash = squash.squashCommitHash.take(GitLogCommit.SHORT_HASH_LENGTH)
+        val info = squashMessages.squashedPushCancelled(count, shortHash)
+        state.value = state.value.copy(
+            squashInProgress = false,
+            highlightedCommitHash = squash.squashCommitHash,
+            commitSelectionAnchorHash = squash.squashCommitHash
+        )
+        clearCommitDetail()
+        state.value = state.value.copy(infoMessage = info, errorMessage = null)
+        state.value = state.value.copy(
+            squashUndo = SquashUndo(
+                branch = request.plan.branch,
+                previousTipHash = squash.previousTipHash,
+                newTipHash = squash.newTipHash,
+                movedTags = outcome.movedTags,
+                pushedTo = null,
+                pushedHash = null,
+                previousRemoteHash = null,
+                bannerText = info
+            )
+        )
+        refresh()
+    }
+
+    /** Restores the branch tip (and moved tags) recorded by [SquashUndo], after the pane's confirmation. */
+    fun undoSquash() {
+        val current = state.value
+        val undo = current.squashUndo
+        val branchInfo = current.branchInfo
+        if (undo == null || !squashUndoAvailable(state = current) || branchInfo?.head != undo.branch ||
+            branchInfo.headHash != undo.newTipHash
+        ) {
+            LOG.info("User tried to undo a squash in the Visual Git after the branch moved")
+            state.value = current.copy(squashUndo = null, infoMessage = squashMessages.undoUnavailable())
+            return
+        }
+        LOG.info(
+            "User undid a squash in the Visual Git: tags=${undo.movedTags.size}, remote=${undo.pushedTo != null}"
+        )
+        state.value = current.copy(squashUndoInProgress = true)
+        coroutineScope.launch {
+            var outcome = UndoRunOutcome()
+            try {
+                runInBackground(squashMessages.undoProgressTitle(undo.branch)) {
+                    val branchUpdate = GitRefUpdate(
+                        fullName = "refs/heads/${undo.branch}",
+                        newHash = undo.previousTipHash,
+                        expectedOldHash = undo.newTipHash
+                    )
+                    when (val updated = dataSource.updateRefs(updates = listOf(branchUpdate), reason = "diffy: undo squash")) {
+                        is GitViewResult.Success -> {
+                            val branchResult = updated.value.firstOrNull()
+                            if (branchResult?.updated != true) {
+                                outcome = outcome.copy(
+                                    localFailure = branchResult?.reason?.ifBlank { "branch changed" } ?: "branch changed"
+                                )
+                                return@runInBackground
+                            }
+                        }
+                        is GitViewResult.Failure -> {
+                            outcome = outcome.copy(localFailure = updated.message)
+                            return@runInBackground
+                        }
+                    }
+                    if (undo.movedTags.isNotEmpty()) {
+                        val tagUpdates = undo.movedTags.map { moved ->
+                            GitRefUpdate(
+                                fullName = moved.fullName,
+                                newHash = moved.oldHash,
+                                expectedOldHash = moved.newHash
+                            )
+                        }
+                        val failedTags = when (
+                            val updated = dataSource.updateRefs(updates = tagUpdates, reason = "diffy: undo squash")
+                        ) {
+                            is GitViewResult.Success -> {
+                                updated.value.filter { result -> !result.updated }
+                                    .map { result -> result.fullName.removePrefix("refs/tags/") }
+                            }
+                            is GitViewResult.Failure -> {
+                                undo.movedTags.map { moved -> moved.fullName.removePrefix("refs/tags/") }
+                            }
+                        }
+                        outcome = outcome.copy(tagFailures = failedTags)
+                    }
+                    val pushedTo = undo.pushedTo
+                    val pushedHash = undo.pushedHash
+                    if (pushedTo != null && pushedHash != null) {
+                        currentCoroutineContext().ensureActive()
+                        when (
+                            val pushed = dataSource.forcePushWithLease(
+                                remote = pushedTo.remote,
+                                localBranch = undo.branch,
+                                remoteBranch = pushedTo.branch,
+                                expectedRemoteHash = pushedHash,
+                                isProtected = isBranchProtected(pushedTo.branch)
+                            )
+                        ) {
+                            is GitViewResult.Success -> {
+                                if (pushed.value.accepted) {
+                                    outcome = outcome.copy(pushedTo = pushedTo)
+                                } else {
+                                    outcome = outcome.copy(
+                                        pushRejectedReason = pushed.value.summary.ifBlank { "rejected" }
+                                    )
+                                }
+                            }
+                            is GitViewResult.Failure -> {
+                                outcome = outcome.copy(pushFailed = true)
+                            }
+                        }
+                    }
+                }
+                refreshGit4IdeaAfter(action = "an undo squash")
+                runOnEdt { finishUndoSquash(undo = undo, outcome = outcome) }
+            } catch (exception: CancellationException) {
+                LOG.info("User cancelled undoing a squash in the Visual Git")
+                runOnEdt {
+                    state.value = state.value.copy(
+                        squashUndoInProgress = false,
+                        infoMessage = squashMessages.undoFailed("cancelled"),
+                        errorMessage = null
+                    )
+                    refresh()
+                }
+                throw exception
+            }
+        }
+    }
+
+    private fun finishUndoSquash(undo: SquashUndo, outcome: UndoRunOutcome) {
+        state.value = state.value.copy(squashUndoInProgress = false, squashUndo = null)
+        val previousShort = undo.previousTipHash.take(GitLogCommit.SHORT_HASH_LENGTH)
+        var error = when {
+            outcome.localFailure != null -> {
+                squashMessages.undoFailed(outcome.localFailure)
+            }
+            outcome.pushRejectedReason != null && outcome.pushedTo == null -> {
+                squashMessages.undoPushRejected(undo.pushedTo?.label ?: "", outcome.pushRejectedReason)
+            }
+            outcome.pushFailed -> {
+                squashMessages.undoFailed("pushing to ${undo.pushedTo?.label.orEmpty()} failed")
+            }
+            else -> {
+                null
+            }
+        }
+        if (outcome.tagFailures.isNotEmpty()) {
+            val tags = squashMessages.tagsFailed(outcome.tagFailures.joinToString(", "))
+            error = listOfNotNull(error, tags).joinToString("; ")
+        }
+        val info = when {
+            outcome.pushedTo != null -> {
+                squashMessages.undoneWithRemote(undo.branch, previousShort, outcome.pushedTo.label)
+            }
+            else -> {
+                squashMessages.undone(undo.branch, previousShort)
+            }
+        }
+        if (error != null) {
+            LOG.warn("Undoing a squash in the Visual Git finished with an error")
+            errorToKeep = error
+        }
+        if (outcome.localFailure == null) {
+            state.value = state.value.copy(
+                highlightedCommitHash = undo.previousTipHash,
+                commitSelectionAnchorHash = undo.previousTipHash
+            )
+            clearCommitDetail()
+        }
+        state.value = state.value.copy(
+            infoMessage = info.takeIf { error == null },
+            errorMessage = error
+        )
+        refresh()
+    }
+
     /**
      * Creates a lightweight local tag at the captured commit and, when requested, pushes all local tags. The local tag
      * is kept even if the follow-up push fails or is cancelled.
@@ -1942,6 +2920,10 @@ class GitViewViewModel(
                 "Create Tag was ignored in the Visual Git: operation=${current.operationState}, " +
                     "tagCreationInProgress=${current.tagCreationInProgress}"
             )
+            return
+        }
+        if (current.squashInProgress || current.squashUndoInProgress) {
+            LOG.info("Create Tag was ignored in the Visual Git while a squash runs")
             return
         }
         if (request.pushAllTags && current.pushInProgress) {
@@ -1999,6 +2981,10 @@ class GitViewViewModel(
     fun deleteTag(request: TagDeletionRequest) {
         if (state.value.tagDeletionInProgress) {
             LOG.info("User tried to delete a tag in the Visual Git while another deletion runs")
+            return
+        }
+        if (state.value.squashInProgress || state.value.squashUndoInProgress) {
+            LOG.info("User tried to delete a tag in the Visual Git while a squash runs")
             return
         }
         LOG.info("User deleted a tag in the Visual Git: deleteRemote=${request.remote != null}")
@@ -2162,6 +3148,10 @@ class GitViewViewModel(
         }
         if (current.branchRenameInProgress) {
             LOG.info("User tried to check out a branch in the Visual Git while a rename runs")
+            return
+        }
+        if (current.squashInProgress || current.squashUndoInProgress) {
+            LOG.info("User tried to check out a branch in the Visual Git while a squash runs")
             return
         }
         val lastKnownStatus = current.statusEntries
@@ -2606,6 +3596,10 @@ class GitViewViewModel(
             LOG.info("User tried to stash in the Visual Git while another stash runs")
             return
         }
+        if (before.squashInProgress || before.squashUndoInProgress) {
+            LOG.info("User tried to stash in the Visual Git while a squash runs")
+            return
+        }
         if (!stashAvailable(state = before)) {
             LOG.info("Stash was requested in the Visual Git while unavailable")
             return
@@ -2653,6 +3647,14 @@ class GitViewViewModel(
     fun applyStash(request: StashApplyRequest) {
         if (state.value.stashApplyInProgress) {
             LOG.info("User tried to apply a stash in the Visual Git while another apply runs")
+            return
+        }
+        if (state.value.squashInProgress || state.value.squashUndoInProgress) {
+            LOG.info("User tried to apply a stash in the Visual Git while a squash runs")
+            return
+        }
+        if (state.value.rebaseBackupRollbackInProgress) {
+            LOG.info("User tried to apply a stash in the Visual Git while a rebase backup rollback runs")
             return
         }
         LOG.info("User applied a stash in the Visual Git: selector=${request.selector}, deleteAfterApplying=${request.deleteAfterApplying}")
@@ -2776,6 +3778,202 @@ class GitViewViewModel(
         refresh()
     }
 
+    /** Highlights the Rebase Backups row [entry]. */
+    fun selectRebaseBackup(entry: RebaseBackupEntry) {
+        LOG.info("User selected a rebase backup in the Visual Git: pr=${entry.pullRequestId}")
+        state.value = state.value.copy(selectedRebaseBackupRef = entry.headRef)
+    }
+
+    /** Tells why "Rollback to this backup" cannot run for [entry] right now. */
+    fun showRebaseBackupUnavailable(entry: RebaseBackupEntry, availability: RebaseBackupRollbackAvailability) {
+        LOG.info("Rollback to a rebase backup is unavailable in the Visual Git: pr=${entry.pullRequestId}, reason=$availability")
+        val message = when (availability) {
+            RebaseBackupRollbackAvailability.AVAILABLE -> return
+            RebaseBackupRollbackAvailability.BUSY -> rebaseBackupMessages.busy()
+            RebaseBackupRollbackAvailability.OPERATION_IN_PROGRESS -> rebaseBackupMessages.operationInProgress()
+            RebaseBackupRollbackAvailability.WRONG_CHECKOUT -> rebaseBackupMessages.wrongCheckout(entry.pullRequestId)
+            RebaseBackupRollbackAvailability.UNCOMMITTED_CHANGES -> rebaseBackupMessages.uncommittedChanges()
+        }
+        state.value = state.value.copy(infoMessage = message, errorMessage = null)
+    }
+
+    /**
+     * Rolls the current work tree back to [request]: saves the current commit as a new backup, runs `git reset --hard`
+     * and restores the backup's uncommitted changes. The pane checks availability first, and this repeats the checks
+     * before touching git.
+     */
+    fun rollbackToRebaseBackup(request: RebaseBackupRollbackRequest) {
+        val current = state.value
+        val entry = current.rebaseBackups.firstOrNull { backup -> backup.headRef == request.headRef }
+        if (entry == null) {
+            LOG.info("The rebase backup to roll back to is no longer listed: pr=${request.pullRequestId}")
+            val message = rebaseBackupMessages.backupChanged()
+            errorToKeep = message
+            state.value = current.copy(errorMessage = message, infoMessage = null)
+            refresh()
+            return
+        }
+        val availability = rebaseBackupRollbackAvailability(
+            state = current,
+            entry = entry,
+            operationState = operationState()
+        )
+        if (availability != RebaseBackupRollbackAvailability.AVAILABLE) {
+            showRebaseBackupUnavailable(entry = entry, availability = availability)
+            return
+        }
+        LOG.info(
+            "User rolled back to a rebase backup in the Visual Git: pr=${request.pullRequestId}, " +
+                "withUncommittedChanges=${request.wipRef != null}"
+        )
+        state.value = current.copy(rebaseBackupRollbackInProgress = true)
+        coroutineScope.launch {
+            val outcome = runRebaseBackupRollback(request = request)
+            runOnEdt { finishRebaseBackupRollback(request = request, outcome = outcome) }
+        }
+    }
+
+    private suspend fun runRebaseBackupRollback(request: RebaseBackupRollbackRequest): RebaseBackupRollbackOutcome {
+        var outcome: RebaseBackupRollbackOutcome = RebaseBackupRollbackOutcome.Changed
+        runInBackground(rebaseBackupMessages.progressTitle(request.label)) {
+            outcome = rollBack(request = request)
+        }
+        return outcome
+    }
+
+    private suspend fun rollBack(request: RebaseBackupRollbackRequest): RebaseBackupRollbackOutcome {
+        val status = dataSource.loadStatus()
+        if (status !is GitViewResult.Success || hasUncommittedTrackedChanges(entries = status.value.entries)) {
+            LOG.info("Rollback to a rebase backup refused: the work tree has uncommitted changes")
+            return RebaseBackupRollbackOutcome.UncommittedChanges
+        }
+        if (!backupRefsStillMatch(request = request)) {
+            LOG.info("Rollback to a rebase backup stopped: the backup changed")
+            return RebaseBackupRollbackOutcome.Changed
+        }
+        val safety = when (val created = dataSource.createRebaseBackup(pullRequestId = request.pullRequestId)) {
+            is GitViewResult.Success -> {
+                created.value
+            }
+            is GitViewResult.Failure -> {
+                LOG.warn("Could not save the current commit before rolling back a rebase backup")
+                return RebaseBackupRollbackOutcome.SafetyBackupFailed(message = created.message)
+            }
+        }
+        val reset = dataSource.resetHard(commitHash = request.headHash)
+        if (reset is GitViewResult.Failure) {
+            LOG.warn("Could not reset to a rebase backup")
+            return RebaseBackupRollbackOutcome.ResetFailed(message = reset.message, safetyRef = safety.headRef)
+        }
+        val wipRef = request.wipRef
+        val wipHash = request.wipHash
+        if (wipRef == null || wipHash == null) {
+            return RebaseBackupRollbackOutcome.RolledBack(safetyRef = safety.headRef)
+        }
+        return when (val applied = dataSource.applyStashCommit(commitHash = wipHash)) {
+            is GitViewResult.Success -> {
+                RebaseBackupRollbackOutcome.RolledBack(safetyRef = safety.headRef)
+            }
+            is GitViewResult.Failure -> {
+                LOG.warn("The rollback restored the commit but not its uncommitted changes")
+                RebaseBackupRollbackOutcome.RolledBackWipFailed(
+                    message = applied.message,
+                    safetyRef = safety.headRef,
+                    wipRef = wipRef
+                )
+            }
+        }
+    }
+
+    private suspend fun backupRefsStillMatch(request: RebaseBackupRollbackRequest): Boolean {
+        val head = dataSource.resolveRebaseBackupRef(ref = request.headRef)
+        if (head !is GitViewResult.Success || head.value != request.headHash) {
+            return false
+        }
+        val wipRef = request.wipRef ?: return true
+        val wip = dataSource.resolveRebaseBackupRef(ref = wipRef)
+        return wip is GitViewResult.Success && wip.value == request.wipHash
+    }
+
+    private fun finishRebaseBackupRollback(request: RebaseBackupRollbackRequest, outcome: RebaseBackupRollbackOutcome) {
+        val resetRan = outcome is RebaseBackupRollbackOutcome.ResetFailed ||
+            outcome is RebaseBackupRollbackOutcome.RolledBackWipFailed ||
+            outcome is RebaseBackupRollbackOutcome.RolledBack
+        if (resetRan) {
+            onWorkingTreeChanged()
+        }
+        val (info, error) = when (outcome) {
+            RebaseBackupRollbackOutcome.Changed -> {
+                val message = rebaseBackupMessages.backupChanged()
+                null to message
+            }
+            RebaseBackupRollbackOutcome.UncommittedChanges -> {
+                null to rebaseBackupMessages.uncommittedChanges()
+            }
+            is RebaseBackupRollbackOutcome.SafetyBackupFailed -> {
+                null to rebaseBackupMessages.safetyBackupFailed(outcome.message)
+            }
+            is RebaseBackupRollbackOutcome.ResetFailed -> {
+                null to rebaseBackupMessages.resetFailed(outcome.message, outcome.safetyRef)
+            }
+            is RebaseBackupRollbackOutcome.RolledBackWipFailed -> {
+                null to rebaseBackupMessages.rolledBackWipFailed(
+                    request.label,
+                    outcome.wipRef,
+                    outcome.message,
+                    outcome.safetyRef
+                )
+            }
+            is RebaseBackupRollbackOutcome.RolledBack -> {
+                rebaseBackupMessages.rolledBack(request.label, outcome.safetyRef) to null
+            }
+        }
+        errorToKeep = error
+        state.value = state.value.copy(
+            rebaseBackupRollbackInProgress = false,
+            infoMessage = info,
+            errorMessage = error,
+            squashUndo = if (resetRan) null else state.value.squashUndo
+        )
+        refresh()
+    }
+
+    /**
+     * Asks the shared prune service to remove backups of merged or declined pull requests. The returned source
+     * branches of open pull requests let "Rollback to this backup" work on the branch outside the PR work tree.
+     */
+    private fun reconcileRebaseBackupsIfNeeded() {
+        val current = state.value
+        if (current.rebaseBackups.isEmpty() || !current.repository.hasBitbucketRemote ||
+            current.rebaseBackupRollbackInProgress || rebaseBackupReconcileJob?.isActive == true
+        ) {
+            return
+        }
+        val backups = current.rebaseBackups
+        rebaseBackupReconcileJob = coroutineScope.launch {
+            val outcome = try {
+                rebaseBackupReconciler.reconcile(backups = backups)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                LOG.warn("Visual Git could not prune rebase backups", exception)
+                RebaseBackupPruneOutcome.EMPTY
+            }
+            runOnEdt { applyRebaseBackupPrune(outcome = outcome) }
+        }
+    }
+
+    private fun applyRebaseBackupPrune(outcome: RebaseBackupPruneOutcome) {
+        if (outcome.openSourceBranches.isNotEmpty()) {
+            state.value = state.value.copy(
+                rebaseBackupSourceBranches = outcome.openSourceBranches
+            )
+        }
+        if (outcome.deletedPullRequestIds.isNotEmpty()) {
+            refresh()
+        }
+    }
+
     private fun changeStaging(entries: List<GitStatusEntry>, unstage: Boolean) {
         val before = state.value
         val changedPaths = entries.map { entry -> entry.path }.toSet()
@@ -2800,6 +3998,144 @@ class GitViewViewModel(
                 refresh()
             }
         }
+    }
+
+    /** Stages one hunk of [path] from the hunk panel. Nothing is written when the file changed since the hunks loaded. */
+    fun stageHunk(path: String, hunk: GitDiffHunk) {
+        if (loadedHunksForWrite(path = path, action = "Stage hunk") == null) {
+            return
+        }
+        LOG.info("User clicked Stage hunk in the Visual Git: lines=${hunk.lines.size}")
+        state.value = state.value.copy(stagingInProgress = true)
+        coroutineScope.launch {
+            val result = runHunkWrite(action = "Stage hunk") { dataSource.stageHunk(path = path, hunk = hunk) }
+            runOnEdt { finishHunkWrite(action = "Stage hunk", result = result) }
+        }
+    }
+
+    /** Removes one hunk of [path] from the index. Nothing is written when the file changed since the hunks loaded. */
+    fun unstageHunk(path: String, hunk: GitDiffHunk) {
+        loadedHunksForWrite(path = path, action = "Unstage hunk") ?: return
+        val entry = state.value.statusEntries.firstOrNull { candidate -> candidate.path == path }
+        LOG.info("User clicked Unstage hunk in the Visual Git: lines=${hunk.lines.size}")
+        state.value = state.value.copy(stagingInProgress = true)
+        coroutineScope.launch {
+            val result = runHunkWrite(action = "Unstage hunk") {
+                dataSource.unstageHunk(path = path, originalPath = entry?.originalPath, hunk = hunk)
+            }
+            runOnEdt { finishHunkWrite(action = "Unstage hunk", result = result) }
+        }
+    }
+
+    /**
+     * Restores the working tree lines of one hunk of [path] from the index. The diff is re-read first so a stale hunk
+     * is not applied to changed lines.
+     */
+    fun discardHunk(path: String, hunk: GitDiffHunk) {
+        if (loadedHunksForWrite(path = path, action = "Discard hunk") == null) {
+            return
+        }
+        LOG.info("User clicked Discard hunk in the Visual Git: lines=${hunk.lines.size}")
+        state.value = state.value.copy(stagingInProgress = true)
+        coroutineScope.launch {
+            val result = runHunkWrite(action = "Discard hunk") {
+                when (val diff = dataSource.loadFileDiff(path = path, originalPath = null, staged = false)) {
+                    is GitViewResult.Failure -> {
+                        diff
+                    }
+                    is GitViewResult.Success -> {
+                        if (hunk in diff.value.hunks) {
+                            discardHunkInWorkingTree(path, hunk)
+                        } else {
+                            GitViewResult.Success(value = HunkWriteOutcome.Changed)
+                        }
+                    }
+                }
+            }
+            runOnEdt {
+                if (result is GitViewResult.Success && result.value == HunkWriteOutcome.Applied) {
+                    onWorkingTreeChanged()
+                }
+                finishHunkWrite(action = "Discard hunk", result = result)
+            }
+        }
+    }
+
+    /** Stages the whole [path] from the hunk panel's file-level action. */
+    fun stageFile(path: String) {
+        val current = state.value
+        val entry = current.statusEntries.firstOrNull { candidate -> candidate.path == path }
+        if (entry == null || !pendingFileActionsEnabled(state = current)) {
+            LOG.info("Stage file was requested in the Visual Git hunk panel while another write runs")
+            return
+        }
+        LOG.info("User clicked Stage file in the Visual Git hunk panel")
+        changeStaging(entries = listOf(entry), unstage = false)
+    }
+
+    /** Unstages the whole [path] from the hunk panel's file-level action. */
+    fun unstageFile(path: String) {
+        val current = state.value
+        val entry = current.statusEntries.firstOrNull { candidate -> candidate.path == path }
+        if (entry == null || !pendingFileActionsEnabled(state = current)) {
+            LOG.info("Unstage file was requested in the Visual Git hunk panel while another write runs")
+            return
+        }
+        LOG.info("User clicked Unstage file in the Visual Git hunk panel")
+        changeStaging(entries = listOf(entry), unstage = true)
+    }
+
+    /** Returns the loaded hunks of [path] when a hunk action may start, otherwise null. */
+    private fun loadedHunksForWrite(path: String, action: String): FileHunksState.Loaded? {
+        val loaded = state.value.fileHunks as? FileHunksState.Loaded
+        if (!hunkActionsEnabled(state = state.value) || loaded?.path != path) {
+            LOG.info("$action was requested in the Visual Git while the hunks were not ready")
+            return null
+        }
+        return loaded
+    }
+
+    /** Runs one hunk write, turning an unexpected exception into a failure so the buttons never stay disabled. */
+    private suspend fun runHunkWrite(action: String, block: suspend () -> GitViewResult<HunkWriteOutcome>): GitViewResult<HunkWriteOutcome> {
+        return try {
+            block()
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            LOG.warn("$action failed in the Visual Git", exception)
+            GitViewResult.Failure(message = exception.message.orEmpty())
+        }
+    }
+
+    /** Applies the result of one hunk write. [HunkWriteOutcome.Applied] shows no message (decision 12). */
+    private fun finishHunkWrite(action: String, result: GitViewResult<HunkWriteOutcome>) {
+        when (result) {
+            is GitViewResult.Success -> {
+                when (result.value) {
+                    HunkWriteOutcome.Applied -> {
+                        state.value = state.value.copy(stagingInProgress = false, infoMessage = null, errorMessage = null)
+                    }
+                    HunkWriteOutcome.Changed -> {
+                        LOG.info("$action did not run because the file changed in the Visual Git")
+                        state.value = state.value.copy(
+                            stagingInProgress = false,
+                            infoMessage = hunkMessages.changed(),
+                            errorMessage = null
+                        )
+                    }
+                }
+            }
+            is GitViewResult.Failure -> {
+                LOG.warn("$action failed in the Visual Git")
+                errorToKeep = result.message
+                state.value = state.value.copy(
+                    stagingInProgress = false,
+                    infoMessage = null,
+                    errorMessage = result.message
+                )
+            }
+        }
+        refresh()
     }
 
     private fun optimisticEntry(entry: GitStatusEntry, unstage: Boolean): GitStatusEntry {
@@ -2832,6 +4168,7 @@ class GitViewViewModel(
             val remotePushUrls = async { dataSource.loadRemotePushUrls() }
             val refs = async { dataSource.loadRefs(remoteNames = remoteNames) }
             val stashes = async { dataSource.loadStashes() }
+            val rebaseBackups = async { dataSource.loadRebaseBackups() }
             val status = async { dataSource.loadStatus() }
             val worktrees = async { dataSource.loadWorktrees() }
             val commitAuthor = async { dataSource.loadCommitAuthor() }
@@ -2851,6 +4188,7 @@ class GitViewViewModel(
                 remotePushUrls = remotePushUrls.await(),
                 refs = refs.await(),
                 stashes = stashes.await(),
+                rebaseBackups = rebaseBackups.await(),
                 status = status.await(),
                 worktrees = worktrees.await(),
                 commitAuthor = commitAuthor.await(),
@@ -2891,6 +4229,7 @@ class GitViewViewModel(
         val remotePushUrls: GitViewResult<Map<String, String>>,
         val refs: GitViewResult<List<GitRefEntry>>,
         val stashes: GitViewResult<List<GitStashEntry>>,
+        val rebaseBackups: GitViewResult<List<RebaseBackupEntry>>,
         val status: GitViewResult<GitStatusSnapshot>,
         val worktrees: GitViewResult<List<WorktreeEntry>>,
         val commitAuthor: GitViewResult<GitCommitAuthor>,
@@ -2949,6 +4288,7 @@ class GitViewViewModel(
         val before = state.value
         val status = (result.status as? GitViewResult.Success)?.value
         val isInitial = status?.branch?.isInitial == true
+        val rebaseBackups = rebaseBackups(result = result, before = before)
         // `git log HEAD` fails in a repository without commits; that is not an error for the view.
         val commitsResult = if (isInitial) GitViewResult.Success(value = emptyList()) else result.commits
         val failures = listOf(result.refs, result.stashes, result.status, result.worktrees, commitsResult)
@@ -2978,6 +4318,9 @@ class GitViewViewModel(
             remotePushUrls = (result.remotePushUrls as? GitViewResult.Success)?.value ?: before.remotePushUrls,
             refs = (result.refs as? GitViewResult.Success)?.value ?: before.refs,
             stashes = (result.stashes as? GitViewResult.Success)?.value ?: before.stashes,
+            rebaseBackups = rebaseBackups,
+            selectedRebaseBackupRef = before.selectedRebaseBackupRef
+                ?.takeIf { selected -> rebaseBackups.any { backup -> backup.headRef == selected } },
             branchInfo = status?.branch ?: before.branchInfo,
             operationState = result.operation,
             worktrees = worktrees,
@@ -3035,7 +4378,10 @@ class GitViewViewModel(
             next = next.copy(
                 commits = newCommits,
                 canLoadMore = newCommits.size >= result.limit,
-                highlightedCommitHash = before.highlightedCommitHash?.takeIf { hash -> newCommits.any { commit -> commit.hash == hash } }
+                highlightedCommitHash = before.highlightedCommitHash?.takeIf { hash -> newCommits.any { commit -> commit.hash == hash } },
+                commitSelectionAnchorHash = before.commitSelectionAnchorHash
+                    ?.takeIf { hash -> newCommits.any { commit -> commit.hash == hash } }
+                    ?: before.highlightedCommitHash?.takeIf { hash -> newCommits.any { commit -> commit.hash == hash } }
             )
         }
         if (next.highlightedCommitHash == null && next.commitDetail != CommitDetailState.None) {
@@ -3048,11 +4394,32 @@ class GitViewViewModel(
             next = next.copy(workingTreeSelected = true)
         }
         errorToKeep = null
+        val squashUndo = next.squashUndo
+        if (squashUndo != null &&
+            (next.branchInfo?.head != squashUndo.branch || next.branchInfo.headHash != squashUndo.newTipHash)
+        ) {
+            next = next.copy(squashUndo = null)
+        }
         LOG.debug(
             "Visual Git refreshed: commits=${next.commits.size}, refs=${next.refs.size}, pending=${entries.size}, unpushed=${next.unpushedHashes.size}, remoteOnly=${next.remoteOnlyHashes.size}, worktrees=${worktrees.size}"
         )
         state.value = next
+        loadHunks(keepCurrent = true)
         resolveAuthorAvatars(commits = next.commits)
+        reconcileRebaseBackupsIfNeeded()
+    }
+
+    /** The parsed backups of a successful read, or the previous list when the read failed (that is not a refresh error). */
+    private fun rebaseBackups(result: RefreshResult, before: GitViewUiState): List<RebaseBackupEntry> {
+        return when (val backups = result.rebaseBackups) {
+            is GitViewResult.Success -> {
+                backups.value
+            }
+            is GitViewResult.Failure -> {
+                LOG.debug("Visual Git could not list rebase backups")
+                before.rebaseBackups
+            }
+        }
     }
 
     /**
@@ -3108,11 +4475,13 @@ class GitViewViewModel(
                     graphRows = current.graphRows + layoutState.append(commits = fetched),
                     canLoadMore = !exhausted && failure == null,
                     highlightedCommitHash = if (found) targetHash else current.highlightedCommitHash,
+                    commitSelectionAnchorHash = if (found) targetHash else current.commitSelectionAnchorHash,
                     workingTreeSelected = if (found) false else current.workingTreeSelected,
                     errorMessage = failure?.message ?: current.errorMessage,
                     infoMessage = if (targetHash != null && !found) jumpTargetNotLoadedMessage() else null
                 )
                 if (found) {
+                    clearHunks()
                     loadCommitDetail(hash = targetHash)
                 }
                 resolveAuthorAvatars(commits = fetched)
@@ -3149,7 +4518,8 @@ class GitViewViewModel(
 
 /**
  * True when the listed history may not contain the `main` / `master` tips, so their first-parent history is read.
- * `--all` (all branches with remotes) walks every tip, so decorations and lanes are exact there.
+ * With remote branches listed, every local and remote-tracking main branch tip is in the walk, so decorations and
+ * lanes are exact there.
  */
 internal fun needsTrunkHistory(scope: HistoryScope): Boolean {
     return !scope.includeRemotes

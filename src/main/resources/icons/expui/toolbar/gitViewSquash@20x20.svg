@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 16 16" fill="none">
+  <!-- Diffy git view Squash glyph, drawn for this plugin; transparent background; circles and joins #3574F0 -->
+  <g stroke="#3574F0" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="3" cy="3" r="1.5"/>
+    <circle cx="3" cy="8" r="1.5"/>
+    <circle cx="3" cy="13" r="1.5"/>
+    <circle cx="12" cy="8" r="2.25"/>
+    <path d="M4.5 3h2.5c1.1 0 2 .9 2 2v1h1.75"/>
+    <path d="M4.5 8h5.25"/>
+    <path d="M4.5 13h2.5c1.1 0 2-.9 2-2v-1h1.75"/>
+  </g>
+</svg>

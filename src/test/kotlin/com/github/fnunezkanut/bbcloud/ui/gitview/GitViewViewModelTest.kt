@@ -12,9 +12,16 @@ import com.github.fnunezkanut.bbcloud.git.WorktreeEntry
 import com.github.fnunezkanut.bbcloud.git.WorktreeRemovalResult
 import com.github.fnunezkanut.bbcloud.git.view.BranchWorktreeState
 import com.github.fnunezkanut.bbcloud.git.view.CurrentWorktreeInfo
+import com.github.fnunezkanut.bbcloud.git.view.GitCommitAuthor
+import com.github.fnunezkanut.bbcloud.git.view.GitCommitAuthorSettings
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitDetail
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitFile
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitFileStatus
+import com.github.fnunezkanut.bbcloud.git.view.GitContainingRef
+import com.github.fnunezkanut.bbcloud.git.view.GitDiffHunk
+import com.github.fnunezkanut.bbcloud.git.view.GitDiffLine
+import com.github.fnunezkanut.bbcloud.git.view.GitDiffLineKind
+import com.github.fnunezkanut.bbcloud.git.view.GitFileDiff
 import com.github.fnunezkanut.bbcloud.git.view.GitLogCommit
 import com.github.fnunezkanut.bbcloud.git.view.GitPullOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitPushBranch
@@ -22,7 +29,9 @@ import com.github.fnunezkanut.bbcloud.git.view.GitPushOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitPushRefStatus
 import com.github.fnunezkanut.bbcloud.git.view.GitRefEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitRefKind
+import com.github.fnunezkanut.bbcloud.git.view.GitRefUpdate
 import com.github.fnunezkanut.bbcloud.git.view.GitRemoteProvider
+import com.github.fnunezkanut.bbcloud.git.view.GitSquashResult
 import com.github.fnunezkanut.bbcloud.git.view.GitStageState
 import com.github.fnunezkanut.bbcloud.git.view.GitStatusSnapshot
 import com.github.fnunezkanut.bbcloud.git.view.GitViewResult
@@ -30,6 +39,7 @@ import com.github.fnunezkanut.bbcloud.git.view.GraphEdgeLineStyle
 import com.github.fnunezkanut.bbcloud.git.view.GraphNodeKind
 import com.github.fnunezkanut.bbcloud.git.view.HistoryOrder
 import com.github.fnunezkanut.bbcloud.git.view.HistoryScope
+import com.github.fnunezkanut.bbcloud.git.view.HunkWriteOutcome
 import com.github.fnunezkanut.bbcloud.git.view.RemoteRenameOutcome
 import com.github.fnunezkanut.bbcloud.git.view.WorktreeLocation
 import com.github.fnunezkanut.bbcloud.project.BranchWorktreeLayout.LeftoverAction
@@ -82,6 +92,12 @@ class GitViewViewModelTest {
         pendingFileMessages: GitViewPendingFileMessages = GitViewPendingFileMessages.DEFAULT,
         deleteNewFiles: suspend (List<String>) -> Map<String, String> = { emptyMap() },
         onWorkingTreeChanged: () -> Unit = {},
+        discardHunkInWorkingTree: suspend (path: String, hunk: GitDiffHunk) -> GitViewResult<HunkWriteOutcome> = { _, _ ->
+            GitViewResult.Failure(message = "not available")
+        },
+        squashMessages: GitViewSquashMessages = GitViewSquashMessages.DEFAULT,
+        isBranchProtected: (String) -> Boolean = { false },
+        runInBackground: suspend (title: String, block: suspend () -> Unit) -> Unit = { _, block -> block() },
         repository: GitViewRepository? = null
     ): GitViewViewModel {
         return GitViewViewModel(
@@ -110,7 +126,11 @@ class GitViewViewModelTest {
             onRemoteRefsFetched = onRemoteRefsFetched,
             pendingFileMessages = pendingFileMessages,
             deleteNewFiles = deleteNewFiles,
-            onWorkingTreeChanged = onWorkingTreeChanged
+            onWorkingTreeChanged = onWorkingTreeChanged,
+            discardHunkInWorkingTree = discardHunkInWorkingTree,
+            squashMessages = squashMessages,
+            isBranchProtected = isBranchProtected,
+            runInBackground = runInBackground
         )
     }
 
@@ -1136,6 +1156,133 @@ class GitViewViewModelTest {
 
             // THEN
             model.state.value.remoteProvider shouldBe GitRemoteProvider.BITBUCKET
+        }
+    }
+
+    @Nested
+    inner class CommitAuthor {
+        private fun authorSource(): FakeGitViewDataSource {
+            return FakeGitViewDataSource(
+                statusEntries = listOf(testEntry("a", index = 'M', workTree = '.')),
+                branchInfo = testBranchInfo()
+            )
+        }
+
+        @Test
+        fun `loadCommitAuthorSettings - should return the data source result`() {
+            // GIVEN
+            val settings = GitCommitAuthorSettings(
+                repositoryName = "Work Name",
+                repositoryEmail = "work@example.com",
+                inheritedName = "Test User",
+                inheritedEmail = "test@example.com"
+            )
+            val dataSource = authorSource().apply {
+                commitAuthorSettings = GitViewResult.Success(value = settings)
+            }
+            val model = viewModel(dataSource = dataSource)
+
+            // WHEN
+            val result = runBlocking { model.loadCommitAuthorSettings() }
+
+            // THEN
+            result shouldBe GitViewResult.Success(value = settings)
+        }
+
+        @Test
+        fun `updateCommitAuthor - should write the trimmed override, show the info and refresh`() {
+            // GIVEN
+            val dataSource = authorSource()
+            val model = viewModel(dataSource = dataSource)
+            model.refresh()
+            val loadsBefore = dataSource.statusLoads
+            dataSource.commitAuthor = GitViewResult.Success(
+                value = GitCommitAuthor(
+                    name = "Jane Doe",
+                    email = "jane@example.com",
+                    repositoryOverride = true
+                )
+            )
+
+            // WHEN
+            model.updateCommitAuthor(request = CommitAuthorRequest.Override("  Jane Doe ", " jane@example.com "))
+
+            // THEN
+            assertSoftly {
+                dataSource.setRepositoryCommitAuthorCalls shouldContainExactly listOf("Jane Doe" to "jane@example.com")
+                dataSource.clearRepositoryCommitAuthorCalls shouldBe 0
+                model.state.value.infoMessage shouldBe "author overridden"
+                model.state.value.commitAuthorUpdateInProgress shouldBe false
+                dataSource.statusLoads shouldBe loadsBefore + 1
+                model.state.value.commitAuthor shouldBe GitCommitAuthor(
+                    name = "Jane Doe",
+                    email = "jane@example.com",
+                    repositoryOverride = true
+                )
+            }
+        }
+
+        @Test
+        fun `updateCommitAuthor - should clear the override for UseInherited`() {
+            // GIVEN
+            val dataSource = authorSource()
+            val model = viewModel(dataSource = dataSource)
+            model.refresh()
+
+            // WHEN
+            model.updateCommitAuthor(request = CommitAuthorRequest.UseInherited)
+
+            // THEN
+            assertSoftly {
+                dataSource.clearRepositoryCommitAuthorCalls shouldBe 1
+                dataSource.setRepositoryCommitAuthorCalls.shouldBeEmpty()
+                model.state.value.infoMessage shouldBe "author inherited"
+                model.state.value.commitAuthorUpdateInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `updateCommitAuthor - should show the git error on failure`() {
+            // GIVEN
+            val dataSource = authorSource().apply {
+                setRepositoryCommitAuthorResult = GitViewResult.Failure(message = "config locked")
+            }
+            val model = viewModel(dataSource = dataSource)
+            model.refresh()
+
+            // WHEN
+            model.updateCommitAuthor(request = CommitAuthorRequest.Override("Jane Doe", "jane@example.com"))
+
+            // THEN
+            assertSoftly {
+                dataSource.setRepositoryCommitAuthorCalls shouldContainExactly listOf("Jane Doe" to "jane@example.com")
+                model.state.value.errorMessage shouldBe "config locked"
+                model.state.value.infoMessage.shouldBeNull()
+                model.state.value.commitAuthorUpdateInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `updateCommitAuthor - should ignore the request while a commit runs`() {
+            // GIVEN
+            val gate = CompletableDeferred<Unit>()
+            val dataSource = authorSource().apply { commitGate = gate }
+            val model = viewModel(dataSource = dataSource)
+            model.refresh()
+            model.setCommitMessage(message = "hello")
+            model.commit()
+            model.state.value.commitInProgress shouldBe true
+
+            // WHEN
+            model.updateCommitAuthor(request = CommitAuthorRequest.UseInherited)
+
+            // THEN
+            assertSoftly {
+                dataSource.clearRepositoryCommitAuthorCalls shouldBe 0
+                dataSource.setRepositoryCommitAuthorCalls.shouldBeEmpty()
+                model.state.value.commitAuthorUpdateInProgress shouldBe false
+            }
+            gate.complete(Unit)
         }
     }
 
@@ -4752,7 +4899,7 @@ class GitViewViewModelTest {
         }
 
         @Test
-        fun `needsTrunkHistory - should be true unless every ref is listed`() {
+        fun `needsTrunkHistory - should be true unless remote branches are listed`() {
             assertSoftly {
                 needsTrunkHistory(scope = HistoryScope(includeRemotes = true)) shouldBe false
                 needsTrunkHistory(scope = HistoryScope(includeRemotes = false)) shouldBe true
@@ -6231,6 +6378,1077 @@ class GitViewViewModelTest {
                 model.state.value.errorMessage.shouldBeNull()
                 attacher.removeCalls.shouldBeEmpty()
             }
+        }
+    }
+
+    @Nested
+    inner class OpenWorktreeInAnotherWindow {
+        private val attacher = FakeGitViewWorktreeAttacher()
+        private val source = FakeGitViewPullRequestSource()
+        private val openFeedbackGate = CompletableDeferred<Unit>()
+        private val linkedPath = Path.of("/tmp/.worktrees/repo--feature-test1")
+
+        private fun model(
+            repository: GitViewRepository = this@GitViewViewModelTest.repository,
+            openFeedbackDelay: suspend (Duration) -> Unit = {}
+        ): GitViewViewModel {
+            return GitViewViewModel(
+                repository = repository,
+                dataSource = FakeGitViewDataSource(),
+                coroutineScope = CoroutineScope(Dispatchers.Unconfined),
+                runOnEdt = { block -> block() },
+                operationState = { GitOperationState.NONE },
+                jumpTargetNotLoadedMessage = { "not loaded" },
+                worktreeAttacher = attacher,
+                pullRequestSource = source,
+                openFeedbackDelay = openFeedbackDelay
+            )
+        }
+
+        private fun node(
+            path: Path,
+            isMain: Boolean = false,
+            pullRequestId: Long? = null,
+            isCurrent: Boolean = false,
+            isBare: Boolean = false,
+            isPrunable: Boolean = false
+        ): LocalWorktreeNode {
+            return LocalWorktreeNode(
+                location = WorktreeLocation(
+                    path = path,
+                    isMainWorktree = isMain,
+                    pullRequestId = pullRequestId,
+                    isMissing = isPrunable,
+                    isGitLocked = false
+                ),
+                folderName = path.fileName.toString(),
+                isCurrent = isCurrent,
+                isBare = isBare,
+                detachedHash = null,
+                branches = emptyList()
+            )
+        }
+
+        @Test
+        fun `openWorktreeInAnotherWindow - should open a branch work tree window through the attacher`() {
+            // GIVEN
+            val model = model()
+
+            // WHEN
+            model.openWorktreeInAnotherWindow(node = node(path = linkedPath))
+
+            // THEN
+            assertSoftly {
+                attacher.openCalls shouldContainExactly listOf("repo" to linkedPath)
+                source.openCalls.shouldBeEmpty()
+                model.state.value.worktreeWindowOpeningPaths.shouldBeEmpty()
+                model.state.value.errorMessage.shouldBeNull()
+            }
+        }
+
+        @Test
+        fun `openWorktreeInAnotherWindow - should open the main checkout from a linked work tree window`() {
+            // GIVEN
+            val model = model()
+            val mainPath = Path.of("/tmp/repo")
+
+            // WHEN
+            model.openWorktreeInAnotherWindow(node = node(path = mainPath, isMain = true))
+
+            // THEN
+            assertSoftly {
+                attacher.openCalls shouldContainExactly listOf("repo" to mainPath)
+                model.state.value.errorMessage.shouldBeNull()
+            }
+        }
+
+        @Test
+        fun `openWorktreeInAnotherWindow - should open a PR work tree through the pull request flow`() {
+            // GIVEN
+            val model = model(openFeedbackDelay = { openFeedbackGate.await() })
+
+            // WHEN
+            model.openWorktreeInAnotherWindow(
+                node = node(path = Path.of("/tmp/.worktrees/repo--pr-9"), pullRequestId = 9)
+            )
+
+            // THEN
+            assertSoftly {
+                source.openCalls shouldContainExactly listOf(
+                    FakeGitViewPullRequestSource.OpenCall(workspace = "acme", repoSlug = "repo", prNumber = 9)
+                )
+                attacher.openCalls.shouldBeEmpty()
+                model.state.value.openingPullRequestId shouldBe 9
+            }
+
+            // WHEN
+            openFeedbackGate.complete(Unit)
+
+            // THEN
+            model.state.value.openingPullRequestId.shouldBeNull()
+        }
+
+        @Test
+        fun `openWorktreeInAnotherWindow - should fall back to a plain window for a PR work tree without Bitbucket coordinates`() {
+            // GIVEN
+            val model = model(repository = GitViewRepository(root = Path.of("/tmp/repo")))
+            val pullRequestPath = Path.of("/tmp/.worktrees/repo--pr-9")
+
+            // WHEN
+            model.openWorktreeInAnotherWindow(node = node(path = pullRequestPath, pullRequestId = 9))
+
+            // THEN
+            assertSoftly {
+                attacher.openCalls shouldContainExactly listOf("repo" to pullRequestPath)
+                source.openCalls.shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `openWorktreeInAnotherWindow - should show the open failed message when the window cannot be opened`() {
+            // GIVEN
+            val model = model()
+            attacher.openResult = false
+
+            // WHEN
+            model.openWorktreeInAnotherWindow(node = node(path = linkedPath))
+
+            // THEN
+            assertSoftly {
+                model.state.value.errorMessage shouldBe "could not open repo--feature-test1"
+                model.state.value.worktreeWindowOpeningPaths.shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `openWorktreeInAnotherWindow - should do nothing for the current, bare or missing work tree`() {
+            // GIVEN
+            val model = model()
+
+            // WHEN
+            model.openWorktreeInAnotherWindow(node = node(path = linkedPath, isCurrent = true))
+            model.openWorktreeInAnotherWindow(node = node(path = linkedPath, isBare = true))
+            model.openWorktreeInAnotherWindow(node = node(path = linkedPath, isPrunable = true))
+
+            // THEN
+            attacher.openCalls.shouldBeEmpty()
+        }
+
+        @Test
+        fun `openWorktreeInAnotherWindow - should do nothing while a detach or prune runs`() {
+            // GIVEN
+            val model = model()
+
+            // WHEN
+            model.state.value = model.state.value.copy(worktreeDetachInProgress = true)
+            model.openWorktreeInAnotherWindow(node = node(path = linkedPath))
+            model.state.value = model.state.value.copy(worktreeDetachInProgress = false, pruneInProgress = true)
+            model.openWorktreeInAnotherWindow(node = node(path = linkedPath))
+
+            // THEN
+            attacher.openCalls.shouldBeEmpty()
+        }
+
+        @Test
+        fun `openWorktreeInAnotherWindow - should ignore a second request while the window is being opened`() {
+            // GIVEN
+            val model = model()
+            val gate = CompletableDeferred<Unit>()
+            attacher.openGate = gate
+
+            // WHEN
+            model.openWorktreeInAnotherWindow(node = node(path = linkedPath))
+            val pathsWhileOpening = model.state.value.worktreeWindowOpeningPaths
+            model.openWorktreeInAnotherWindow(node = node(path = linkedPath))
+
+            // THEN
+            assertSoftly {
+                pathsWhileOpening shouldContainExactly setOf(linkedPath.toString())
+                attacher.openCalls.shouldBeEmpty()
+            }
+
+            // WHEN
+            gate.complete(Unit)
+
+            // THEN
+            assertSoftly {
+                attacher.openCalls shouldContainExactly listOf("repo" to linkedPath)
+                model.state.value.worktreeWindowOpeningPaths.shouldBeEmpty()
+                model.state.value.errorMessage.shouldBeNull()
+            }
+        }
+    }
+
+    @Nested
+    inner class FileHunks {
+        private val hunk = GitDiffHunk(
+            oldStart = 1,
+            oldCount = 2,
+            newStart = 1,
+            newCount = 2,
+            heading = "",
+            lines = listOf(
+                GitDiffLine(kind = GitDiffLineKind.REMOVED, raw = "old", text = "old"),
+                GitDiffLine(kind = GitDiffLineKind.ADDED, raw = "new", text = "new")
+            )
+        )
+        private val unstagedDiff = GitFileDiff(hunks = listOf(hunk))
+        private val stagedDiff = GitFileDiff(
+            hunks = listOf(
+                GitDiffHunk(oldStart = 5, oldCount = 1, newStart = 5, newCount = 1, heading = "", lines = emptyList())
+            )
+        )
+
+        private fun source(vararg entries: com.github.fnunezkanut.bbcloud.git.view.GitStatusEntry): FakeGitViewDataSource {
+            return FakeGitViewDataSource(statusEntries = entries.toList())
+        }
+
+        @Test
+        fun `refresh - should load both sides of a partially staged file`() {
+            // GIVEN
+            val dataSource = source(testEntry("a", index = 'M', workTree = 'M'))
+            dataSource.fileDiffResults["a" to false] = GitViewResult.Success(value = unstagedDiff)
+            dataSource.fileDiffResults["a" to true] = GitViewResult.Success(value = stagedDiff)
+            val model = viewModel(dataSource = dataSource)
+
+            // WHEN
+            model.refresh()
+
+            // THEN
+            assertSoftly(model.state.value.fileHunks) {
+                this.shouldBeInstanceOf<FileHunksState.Loaded>()
+                path shouldBe "a"
+                this.unstaged shouldBe unstagedDiff
+                this.staged shouldBe stagedDiff
+                reloading shouldBe false
+            }
+            dataSource.fileDiffCalls shouldContainExactly listOf(
+                Triple("a", null, false),
+                Triple("a", null, true)
+            )
+        }
+
+        @Test
+        fun `selectStatusFile - should load an untracked file as a new-file diff`() {
+            // GIVEN
+            val dataSource = source(testEntry("a"), testEntry("b", untracked = true))
+            dataSource.untrackedDiffResult = GitViewResult.Success(value = GitFileDiff(isNewFile = true))
+            val model = viewModel(dataSource = dataSource)
+            model.refresh()
+
+            // WHEN
+            model.selectStatusFile(path = "b")
+
+            // THEN
+            assertSoftly {
+                dataSource.untrackedDiffCalls shouldContainExactly listOf("b")
+                model.state.value.fileHunks.shouldBeInstanceOf<FileHunksState.Loaded>().unstaged?.isNewFile shouldBe true
+            }
+        }
+
+        @Test
+        fun `highlightCommit - should clear the hunks`() {
+            // GIVEN
+            val model = viewModel(dataSource = source(testEntry("a")))
+            model.refresh()
+
+            // WHEN
+            model.highlightCommit(hash = "c0")
+
+            // THEN
+            model.state.value.fileHunks shouldBe FileHunksState.None
+        }
+
+        @Test
+        fun `selectWorkingTree - should load the selected file hunks again`() {
+            // GIVEN
+            val model = viewModel(dataSource = source(testEntry("a")))
+            model.refresh()
+            model.highlightCommit(hash = "c0")
+
+            // WHEN
+            model.selectWorkingTree()
+
+            // THEN
+            model.state.value.fileHunks.shouldBeInstanceOf<FileHunksState.Loaded>().path shouldBe "a"
+        }
+
+        @Test
+        fun `stale load - should be dropped after the selection moved`() {
+            // GIVEN
+            val gate = CompletableDeferred<Unit>()
+            val dataSource = source(testEntry("a", index = 'M', workTree = '.'), testEntry("b"))
+            dataSource.fileDiffResults["a" to false] = GitViewResult.Success(value = unstagedDiff)
+            dataSource.fileDiffResults["b" to false] = GitViewResult.Success(value = stagedDiff)
+            dataSource.fileDiffGate = gate
+            val model = viewModel(dataSource = dataSource)
+            model.refresh()
+            dataSource.fileDiffGate = null
+            model.selectStatusFile(path = "b")
+            model.state.value.fileHunks.shouldBeInstanceOf<FileHunksState.Loaded>().path shouldBe "b"
+
+            // WHEN
+            gate.complete(Unit)
+
+            // THEN
+            val loaded = model.state.value.fileHunks.shouldBeInstanceOf<FileHunksState.Loaded>()
+            assertSoftly {
+                loaded.path shouldBe "b"
+                loaded.unstaged shouldBe stagedDiff
+            }
+        }
+
+        @Test
+        fun `refresh - should keep the current hunks while reloading`() {
+            // GIVEN
+            val dataSource = source(testEntry("a"))
+            dataSource.fileDiffResults["a" to false] = GitViewResult.Success(value = unstagedDiff)
+            val model = viewModel(dataSource = dataSource)
+            model.refresh()
+            val gate = CompletableDeferred<Unit>()
+            dataSource.fileDiffGate = gate
+            val replacement = GitFileDiff(hunks = emptyList())
+            dataSource.fileDiffResults["a" to false] = GitViewResult.Success(value = replacement)
+
+            // WHEN
+            model.refresh()
+
+            // THEN
+            val reloading = model.state.value.fileHunks.shouldBeInstanceOf<FileHunksState.Loaded>()
+            assertSoftly {
+                reloading.reloading shouldBe true
+                reloading.unstaged shouldBe unstagedDiff
+            }
+
+            // WHEN
+            gate.complete(Unit)
+
+            // THEN
+            val loaded = model.state.value.fileHunks.shouldBeInstanceOf<FileHunksState.Loaded>()
+            assertSoftly {
+                loaded.reloading shouldBe false
+                loaded.unstaged shouldBe replacement
+            }
+        }
+
+        @Test
+        fun `stage hunk - should call the data source, show no message and refresh`() {
+            // GIVEN
+            val dataSource = source(testEntry("a"))
+            dataSource.fileDiffResults["a" to false] = GitViewResult.Success(value = unstagedDiff)
+            val model = viewModel(dataSource = dataSource)
+            model.refresh()
+            val loadsBefore = dataSource.statusLoads
+
+            // WHEN
+            model.stageHunk(path = "a", hunk = hunk)
+
+            // THEN
+            assertSoftly {
+                dataSource.stageHunkCalls shouldContainExactly listOf("a" to hunk)
+                dataSource.statusLoads shouldBe loadsBefore + 1
+                model.state.value.stagingInProgress shouldBe false
+                model.state.value.infoMessage.shouldBeNull()
+                model.state.value.errorMessage.shouldBeNull()
+            }
+        }
+
+        @Test
+        fun `stage hunk - should show the changed message`() {
+            // GIVEN
+            val dataSource = source(testEntry("a"))
+            dataSource.stageHunkResult = GitViewResult.Success(value = HunkWriteOutcome.Changed)
+            val model = viewModel(dataSource = dataSource)
+            model.refresh()
+
+            // WHEN
+            model.stageHunk(path = "a", hunk = hunk)
+
+            // THEN
+            model.state.value.infoMessage shouldBe "the file changed, so the hunks were reloaded; try again"
+        }
+
+        @Test
+        fun `unstage hunk - should show the error`() {
+            // GIVEN
+            val dataSource = source(testEntry("a", index = 'M', workTree = '.'))
+            dataSource.fileDiffResults["a" to true] = GitViewResult.Success(value = stagedDiff)
+            dataSource.unstageHunkResult = GitViewResult.Failure(message = "fatal: boom")
+            val model = viewModel(dataSource = dataSource)
+            model.refresh()
+
+            // WHEN
+            model.unstageHunk(path = "a", hunk = hunk)
+
+            // THEN
+            assertSoftly {
+                dataSource.unstageHunkCalls shouldContainExactly listOf(Triple("a", null, hunk))
+                model.state.value.errorMessage shouldBe "fatal: boom"
+                model.state.value.stagingInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `discard hunk - should call the working tree callback and refresh the repository`() {
+            // GIVEN
+            val dataSource = source(testEntry("a"))
+            dataSource.fileDiffResults["a" to false] = GitViewResult.Success(value = unstagedDiff)
+            val discarded = mutableListOf<Pair<String, GitDiffHunk>>()
+            var workingTreeChanges = 0
+            val model = viewModel(
+                dataSource = dataSource,
+                onWorkingTreeChanged = { workingTreeChanges++ },
+                discardHunkInWorkingTree = { path, discardedHunk ->
+                    discarded += path to discardedHunk
+                    GitViewResult.Success(value = HunkWriteOutcome.Applied)
+                }
+            )
+            model.refresh()
+
+            // WHEN
+            model.discardHunk(path = "a", hunk = hunk)
+
+            // THEN
+            assertSoftly {
+                discarded shouldContainExactly listOf("a" to hunk)
+                workingTreeChanges shouldBe 1
+                model.state.value.infoMessage.shouldBeNull()
+            }
+        }
+
+        @Test
+        fun `discard hunk - should skip the callback when the hunk is gone`() {
+            // GIVEN
+            val dataSource = source(testEntry("a"))
+            dataSource.fileDiffResults["a" to false] = GitViewResult.Success(value = unstagedDiff)
+            var calls = 0
+            val model = viewModel(
+                dataSource = dataSource,
+                discardHunkInWorkingTree = { _, _ ->
+                    calls++
+                    GitViewResult.Success(value = HunkWriteOutcome.Applied)
+                }
+            )
+            model.refresh()
+            dataSource.fileDiffResults["a" to false] = GitViewResult.Success(value = GitFileDiff.EMPTY)
+
+            // WHEN
+            model.discardHunk(path = "a", hunk = hunk)
+
+            // THEN
+            assertSoftly {
+                calls shouldBe 0
+                model.state.value.infoMessage shouldBe "the file changed, so the hunks were reloaded; try again"
+            }
+        }
+
+        @Test
+        fun `hunk writes - should be ignored while another write runs`() {
+            // GIVEN
+            val dataSource = source(testEntry("a"))
+            val model = viewModel(dataSource = dataSource)
+            model.refresh()
+            model.state.value = model.state.value.copy(stagingInProgress = true)
+
+            // WHEN
+            model.stageHunk(path = "a", hunk = hunk)
+            model.unstageHunk(path = "a", hunk = hunk)
+            model.discardHunk(path = "a", hunk = hunk)
+
+            // THEN
+            assertSoftly {
+                dataSource.stageHunkCalls.shouldBeEmpty()
+                dataSource.unstageHunkCalls.shouldBeEmpty()
+                dataSource.statusLoads shouldBe 1
+            }
+        }
+
+        @Test
+        fun `file actions - should stage and unstage the whole file`() {
+            // GIVEN
+            val dataSource = source(testEntry("a"))
+            val model = viewModel(dataSource = dataSource)
+            model.refresh()
+
+            // WHEN
+            model.stageFile(path = "a")
+
+            // THEN
+            dataSource.stageCalls shouldContainExactly listOf(listOf("a"))
+
+            // WHEN
+            model.unstageFile(path = "a")
+
+            // THEN
+            dataSource.unstageCalls shouldContainExactly listOf(listOf("a") to false)
+        }
+    }
+
+    @Nested
+    inner class CommitRangeSelection {
+        @Test
+        fun `extendCommitSelection - should behave like a plain highlight without an anchor`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(allCommits = chain(count = 4))
+            val model = viewModel(dataSource = dataSource, pageSize = 4)
+            model.refresh()
+
+            // WHEN
+            model.extendCommitSelection(hash = "c2")
+
+            // THEN
+            model.state.value.highlightedCommitHash shouldBe "c2"
+            model.state.value.commitSelectionAnchorHash shouldBe "c2"
+            selectedCommits(state = model.state.value).map { commit -> commit.hash } shouldContainExactly listOf("c2")
+        }
+
+        @Test
+        fun `extendCommitSelection - should select a range and hide the commit detail`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(allCommits = chain(count = 4))
+            val model = viewModel(dataSource = dataSource, pageSize = 4)
+            model.refresh()
+            model.highlightCommit(hash = "c2")
+            dataSource.commitDetailRequests.clear()
+
+            // WHEN
+            model.extendCommitSelection(hash = "c0")
+
+            // THEN
+            assertSoftly {
+                model.state.value.commitSelectionAnchorHash shouldBe "c2"
+                selectedCommits(state = model.state.value).map { commit -> commit.hash } shouldContainExactly
+                    listOf("c0", "c1", "c2")
+                dataSource.commitDetailRequests.shouldBeEmpty()
+                multiCommitSelectionVisible(state = model.state.value) shouldBe true
+                commitDetailVisible(state = model.state.value) shouldBe false
+            }
+        }
+
+        @Test
+        fun `extendCommitSelection - should load the detail again when the range collapses to the anchor`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(allCommits = chain(count = 4))
+            val model = viewModel(dataSource = dataSource, pageSize = 4)
+            model.refresh()
+            model.highlightCommit(hash = "c2")
+            model.extendCommitSelection(hash = "c0")
+
+            // WHEN
+            model.extendCommitSelection(hash = "c2")
+
+            // THEN
+            selectedCommits(state = model.state.value).map { commit -> commit.hash } shouldContainExactly listOf("c2")
+            model.state.value.commitDetail shouldBe CommitDetailState.Loaded(
+                hash = "c2",
+                detail = GitCommitDetail(message = "message", files = emptyList())
+            )
+        }
+
+        @Test
+        fun `selectWorkingTree - should clear the anchor`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(allCommits = chain(count = 4))
+            val model = viewModel(dataSource = dataSource, pageSize = 4)
+            model.refresh()
+            model.highlightCommit(hash = "c2")
+            model.extendCommitSelection(hash = "c0")
+
+            // WHEN
+            model.selectWorkingTree()
+
+            // THEN
+            model.state.value.commitSelectionAnchorHash shouldBe null
+            selectedCommits(state = model.state.value).shouldBeEmpty()
+        }
+
+        @Test
+        fun `refresh - should collapse the range to the surviving lead when the anchor disappears`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(allCommits = chain(count = 4))
+            val model = viewModel(dataSource = dataSource, pageSize = 4)
+            model.refresh()
+            model.highlightCommit(hash = "c2")
+            model.extendCommitSelection(hash = "c0")
+            dataSource.allCommits = listOf(testCommit("c0", "c1"), testCommit("c1", "c3"), testCommit("c3"))
+
+            // WHEN
+            model.refresh()
+
+            // THEN
+            assertSoftly {
+                model.state.value.highlightedCommitHash shouldBe "c0"
+                model.state.value.commitSelectionAnchorHash shouldBe "c0"
+                selectedCommits(state = model.state.value).map { commit -> commit.hash } shouldContainExactly listOf("c0")
+            }
+        }
+    }
+
+    @Nested
+    inner class Squash {
+        @Test
+        fun `prepareSquash - should combine messages oldest first and classify refs`() {
+            runBlocking {
+                // GIVEN
+                val dataSource = FakeGitViewDataSource()
+                dataSource.loadCommitMessagesResult = GitViewResult.Success(
+                    value = mapOf("c2" to "Newest", "c3" to "Oldest")
+                )
+                dataSource.refsContainingResult = GitViewResult.Success(
+                    value = listOf(
+                        GitContainingRef(fullName = "refs/heads/feature/x", targetHash = "c0", annotatedTag = false),
+                        GitContainingRef(fullName = "refs/remotes/origin/feature/x", targetHash = "c3", annotatedTag = false)
+                    )
+                )
+                val model = selectedModel(dataSource = dataSource)
+                val plan = readyPlan(model = model)
+
+                // WHEN
+                val preparation = model.prepareSquash(plan = plan)
+
+                // THEN
+                val loaded = preparation as SquashPreparation.Loaded
+                loaded.message shouldBe "Oldest\n\nNewest"
+                loaded.impact.upstream?.label shouldBe "origin/feature/x"
+                loaded.impact.upstreamContainsCommits shouldBe true
+                dataSource.loadCommitMessagesCalls.single() shouldContainExactly listOf("c2", "c3")
+                dataSource.refsContainingCalls.single() shouldBe "c3"
+            }
+        }
+
+        @Test
+        fun `squashCommits - should squash locally without pushing`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            val model = selectedModel(dataSource = dataSource)
+            val plan = readyPlan(model = model)
+
+            // WHEN
+            model.squashCommits(request = SquashRequest(plan = plan, message = "Combined", forcePush = null, moveTags = emptyList()))
+
+            // THEN
+            val call = dataSource.squashCalls.single()
+            call.branch shouldBe "feature/x"
+            call.expectedTipHash shouldBe "c0"
+            call.newestHash shouldBe "c2"
+            call.oldestHash shouldBe "c3"
+            call.baseHash shouldBe "c4"
+            call.message shouldBe "Combined"
+            dataSource.forcePushCalls.shouldBeEmpty()
+            dataSource.fetchRemoteBranchTipCalls.shouldBeEmpty()
+            model.state.value.squashInProgress shouldBe false
+            model.state.value.infoMessage shouldBe "squashed 2 commits into squashe"
+        }
+
+        @Test
+        fun `squashCommits - should fetch verify and force push with the fetched lease`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            dataSource.fetchRemoteBranchTipResult = GitViewResult.Success(value = "remoteTip")
+            dataSource.mergeBaseResult = GitViewResult.Success(value = "remoteTip")
+            dataSource.forcePushResult = GitViewResult.Success(
+                value = GitPushRefStatus(localBranch = "feature/x", accepted = true, upToDate = false, summary = "forced")
+            )
+            val model = selectedModel(dataSource = dataSource)
+            val plan = readyPlan(model = model)
+            val target = PushTarget(remote = "origin", branch = "feature/x", setUpstream = false)
+
+            // WHEN
+            model.squashCommits(
+                request = SquashRequest(plan = plan, message = "Combined", forcePush = target, moveTags = emptyList())
+            )
+
+            // THEN
+            dataSource.fetchRemoteBranchTipCalls shouldContainExactly listOf("origin" to "feature/x")
+            dataSource.mergeBaseCalls shouldContainExactly listOf("remoteTip" to "c0")
+            dataSource.squashCalls.size shouldBe 1
+            val push = dataSource.forcePushCalls.single()
+            push.remote shouldBe "origin"
+            push.localBranch shouldBe "feature/x"
+            push.remoteBranch shouldBe "feature/x"
+            push.expectedRemoteHash shouldBe "remoteTip"
+            model.state.value.infoMessage shouldBe "squashed 2 commits into squashe and pushed to origin/feature/x"
+        }
+
+        @Test
+        fun `squashCommits - should abort before squashing when the remote is ahead`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            dataSource.fetchRemoteBranchTipResult = GitViewResult.Success(value = "remoteTip")
+            dataSource.mergeBaseResult = GitViewResult.Success(value = "other")
+            val model = selectedModel(dataSource = dataSource)
+            val plan = readyPlan(model = model)
+            val target = PushTarget(remote = "origin", branch = "feature/x", setUpstream = false)
+
+            // WHEN
+            model.squashCommits(
+                request = SquashRequest(plan = plan, message = "Combined", forcePush = target, moveTags = emptyList())
+            )
+
+            // THEN
+            dataSource.squashCalls.shouldBeEmpty()
+            dataSource.forcePushCalls.shouldBeEmpty()
+            model.state.value.squashInProgress shouldBe false
+            model.state.value.errorMessage shouldBe
+                "origin/feature/x has commits that are not in your branch; pull first, then squash"
+        }
+
+        @Test
+        fun `squashCommits - should squash locally when the remote branch is gone`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            dataSource.fetchRemoteBranchTipResult = GitViewResult.Success(value = null)
+            val model = selectedModel(dataSource = dataSource)
+            val plan = readyPlan(model = model)
+            val target = PushTarget(remote = "origin", branch = "feature/x", setUpstream = false)
+
+            // WHEN
+            model.squashCommits(
+                request = SquashRequest(plan = plan, message = "Combined", forcePush = target, moveTags = emptyList())
+            )
+
+            // THEN
+            dataSource.squashCalls.size shouldBe 1
+            dataSource.forcePushCalls.shouldBeEmpty()
+            model.state.value.infoMessage shouldBe
+                "squashed 2 commits into squashe; origin/feature/x no longer exists"
+        }
+
+        @Test
+        fun `squashCommits - should keep the local result and offer undo when the force push is rejected`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(
+                branchInfo = testBranchInfo(head = "feature/x", headHash = "new", upstream = "origin/feature/x")
+            )
+            dataSource.fetchRemoteBranchTipResult = GitViewResult.Success(value = "remoteTip")
+            dataSource.mergeBaseResult = GitViewResult.Success(value = "remoteTip")
+            dataSource.squashResult = GitViewResult.Success(
+                value = GitSquashResult(
+                    squashCommitHash = "squashed",
+                    newTipHash = "new",
+                    previousTipHash = "c0",
+                    rewritten = mapOf("c2" to "squashed", "c3" to "squashed")
+                )
+            )
+            dataSource.forcePushResult = GitViewResult.Success(
+                value = GitPushRefStatus(localBranch = "feature/x", accepted = false, upToDate = false, summary = "stale info")
+            )
+            val model = selectedModel(dataSource = dataSource)
+            val plan = readyPlan(model = model)
+            val target = PushTarget(remote = "origin", branch = "feature/x", setUpstream = false)
+
+            // WHEN
+            model.squashCommits(
+                request = SquashRequest(plan = plan, message = "Combined", forcePush = target, moveTags = emptyList())
+            )
+
+            // THEN
+            dataSource.squashCalls.size shouldBe 1
+            model.state.value.errorMessage shouldBe
+                "squashed 2 commits into squashe, but origin/feature/x rejected the force push: stale info; " +
+                "the previous tip c0 is in the reflog"
+            model.state.value.squashUndo?.previousTipHash shouldBe "c0"
+            model.state.value.squashUndo?.pushedTo shouldBe null
+            squashUndoAvailable(state = model.state.value) shouldBe true
+        }
+
+        @Test
+        fun `squashCommits - should not push when the local squash fails`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            dataSource.fetchRemoteBranchTipResult = GitViewResult.Success(value = "remoteTip")
+            dataSource.mergeBaseResult = GitViewResult.Success(value = "remoteTip")
+            dataSource.squashResult = GitViewResult.Failure(message = "branch moved")
+            val model = selectedModel(dataSource = dataSource)
+            val plan = readyPlan(model = model)
+            val target = PushTarget(remote = "origin", branch = "feature/x", setUpstream = false)
+
+            // WHEN
+            model.squashCommits(
+                request = SquashRequest(plan = plan, message = "Combined", forcePush = target, moveTags = emptyList())
+            )
+
+            // THEN
+            dataSource.forcePushCalls.shouldBeEmpty()
+            model.state.value.errorMessage shouldBe "squash failed: branch moved"
+            model.state.value.squashUndo shouldBe null
+        }
+
+        @Test
+        fun `squashCommits - should move lightweight tags through updateRefs`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            dataSource.squashResult = GitViewResult.Success(
+                value = GitSquashResult(
+                    squashCommitHash = "squashed",
+                    newTipHash = "new",
+                    previousTipHash = "c0",
+                    rewritten = mapOf("c2" to "squashed", "c3" to "squashed")
+                )
+            )
+            dataSource.refsContainingResult = GitViewResult.Success(
+                value = listOf(
+                    GitContainingRef(fullName = "refs/tags/v1", targetHash = "c3", annotatedTag = false),
+                    GitContainingRef(fullName = "refs/tags/v2", targetHash = "c3", annotatedTag = true)
+                )
+            )
+            val model = selectedModel(dataSource = dataSource)
+            val plan = readyPlan(model = model)
+
+            // WHEN
+            model.squashCommits(
+                request = SquashRequest(
+                    plan = plan,
+                    message = "Combined",
+                    forcePush = null,
+                    moveTags = listOf("v1", "v2")
+                )
+            )
+
+            // THEN
+            val updates = dataSource.updateRefsCalls.single().first
+            updates shouldContainExactly listOf(
+                GitRefUpdate(fullName = "refs/tags/v1", newHash = "squashed", expectedOldHash = "c3")
+            )
+            model.state.value.infoMessage shouldBe
+                "squashed 2 commits into squashe; moved 1 tag(s) to the new commits"
+        }
+
+        @Test
+        fun `squashCommits - should ignore a stale request or a second request while running`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            val model = selectedModel(dataSource = dataSource)
+            val plan = readyPlan(model = model)
+            val stale = plan.copy(tipHash = "other")
+
+            // WHEN
+            model.squashCommits(request = SquashRequest(plan = stale, message = "Combined", forcePush = null, moveTags = emptyList()))
+
+            // THEN
+            dataSource.squashCalls.shouldBeEmpty()
+            model.state.value.infoMessage shouldBe "the selection or branch changed; refresh and try again"
+
+            // GIVEN
+            model.state.value = model.state.value.copy(squashInProgress = true)
+
+            // WHEN
+            model.squashCommits(request = SquashRequest(plan = plan, message = "Combined", forcePush = null, moveTags = emptyList()))
+
+            // THEN
+            dataSource.squashCalls.shouldBeEmpty()
+        }
+
+        @Test
+        fun `squashCommits - should reset progress when cancelled before the local squash`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            val model = selectedModel(dataSource = dataSource)
+            val cancelling = viewModel(
+                dataSource = dataSource,
+                pageSize = 5,
+                runInBackground = { _, _ -> throw CancellationException("cancelled") }
+            )
+            select(model = cancelling)
+            val plan = readyPlan(model = cancelling)
+
+            // WHEN
+            cancelling.squashCommits(
+                request = SquashRequest(plan = plan, message = "Combined", forcePush = null, moveTags = emptyList())
+            )
+
+            // THEN
+            dataSource.squashCalls.shouldBeEmpty()
+            cancelling.state.value.squashInProgress shouldBe false
+            cancelling.state.value.infoMessage shouldBe "squash cancelled"
+        }
+
+        @Test
+        fun `squashCommits - should keep the local squash when cancelled after it completed`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(
+                branchInfo = testBranchInfo(head = "feature/x", headHash = "newtip", upstream = "origin/feature/x")
+            )
+            val model = viewModel(
+                dataSource = dataSource,
+                pageSize = 5,
+                runInBackground = { _, block ->
+                    block()
+                    throw CancellationException("cancelled")
+                }
+            )
+            select(model = model)
+            val plan = readyPlan(model = model)
+
+            // WHEN
+            model.squashCommits(
+                request = SquashRequest(plan = plan, message = "Combined", forcePush = null, moveTags = emptyList())
+            )
+
+            // THEN
+            dataSource.squashCalls.size shouldBe 1
+            model.state.value.squashInProgress shouldBe false
+            model.state.value.infoMessage shouldBe "squashed 2 commits into squashe; the force push was cancelled"
+            model.state.value.squashUndo?.previousTipHash shouldBe "oldtip"
+        }
+
+        @Test
+        fun `squashCommits - should block conflicting writes while it runs`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            val model = selectedModel(dataSource = dataSource)
+            model.state.value = model.state.value.copy(squashInProgress = true)
+
+            // THEN
+            pushAvailable(state = model.state.value) shouldBe false
+            pullAvailable(state = model.state.value) shouldBe false
+            commitBlocker(state = model.state.value) shouldBe CommitBlocker.IN_PROGRESS
+            branchCreationAvailable(state = model.state.value) shouldBe false
+        }
+
+        private fun selectedModel(dataSource: FakeGitViewDataSource): GitViewViewModel {
+            val model = viewModel(dataSource = dataSource, pageSize = 5)
+            select(model = model)
+            return model
+        }
+
+        private fun select(model: GitViewViewModel) {
+            model.state.value = model.state.value.copy(
+                commits = chain(count = 5),
+                highlightedCommitHash = "c3",
+                commitSelectionAnchorHash = "c2",
+                workingTreeSelected = false,
+                branchInfo = testBranchInfo(head = "feature/x", headHash = "c0", upstream = "origin/feature/x"),
+                remoteNames = listOf("origin"),
+                refs = listOf(
+                    GitRefEntry(
+                        kind = GitRefKind.LOCAL,
+                        fullName = "refs/heads/feature/x",
+                        shortName = "feature/x",
+                        remote = null,
+                        targetHash = "c0",
+                        isHead = true,
+                        upstream = "origin/feature/x",
+                        ahead = 0,
+                        behind = 0,
+                        upstreamGone = false,
+                        upstreamRemote = "origin",
+                        upstreamBranch = "feature/x"
+                    )
+                )
+            )
+        }
+
+        private fun readyPlan(model: GitViewViewModel): SquashPlan {
+            return (squashAvailability(state = model.state.value) as SquashAvailability.Ready).plan
+        }
+    }
+
+    @Nested
+    inner class UndoSquash {
+        @Test
+        fun `undoSquash - should restore the branch and the moved tags`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            val model = viewModel(dataSource = dataSource)
+            model.state.value = undoState(
+                undo = SquashUndo(
+                    branch = "feature/x",
+                    previousTipHash = "old",
+                    newTipHash = "new",
+                    movedTags = listOf(
+                        SquashMovedRef(fullName = "refs/tags/v1", oldHash = "c3", newHash = "squashed")
+                    ),
+                    pushedTo = null,
+                    pushedHash = null,
+                    previousRemoteHash = null,
+                    bannerText = "squashed"
+                )
+            )
+
+            // WHEN
+            model.undoSquash()
+
+            // THEN
+            dataSource.updateRefsCalls.size shouldBe 2
+            dataSource.updateRefsCalls[0].first shouldContainExactly listOf(
+                GitRefUpdate(fullName = "refs/heads/feature/x", newHash = "old", expectedOldHash = "new")
+            )
+            dataSource.updateRefsCalls[1].first shouldContainExactly listOf(
+                GitRefUpdate(fullName = "refs/tags/v1", newHash = "c3", expectedOldHash = "squashed")
+            )
+            model.state.value.squashUndo shouldBe null
+            model.state.value.squashUndoInProgress shouldBe false
+            model.state.value.infoMessage shouldBe "restored feature/x to old"
+        }
+
+        @Test
+        fun `undoSquash - should force push the previous tip with the squashed tip as lease`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            dataSource.forcePushResult = GitViewResult.Success(
+                value = GitPushRefStatus(localBranch = "feature/x", accepted = true, upToDate = false, summary = "forced")
+            )
+            val model = viewModel(dataSource = dataSource)
+            val target = PushTarget(remote = "origin", branch = "feature/x", setUpstream = false)
+            model.state.value = undoState(
+                undo = SquashUndo(
+                    branch = "feature/x",
+                    previousTipHash = "old",
+                    newTipHash = "new",
+                    movedTags = emptyList(),
+                    pushedTo = target,
+                    pushedHash = "new",
+                    previousRemoteHash = "remoteTip",
+                    bannerText = "squashed"
+                )
+            )
+
+            // WHEN
+            model.undoSquash()
+
+            // THEN
+            val push = dataSource.forcePushCalls.single()
+            push.localBranch shouldBe "feature/x"
+            push.remoteBranch shouldBe "feature/x"
+            push.expectedRemoteHash shouldBe "new"
+            model.state.value.infoMessage shouldBe "restored feature/x to old and pushed to origin/feature/x"
+        }
+
+        @Test
+        fun `undoSquash - should refuse when the branch tip moved`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            val model = viewModel(dataSource = dataSource)
+            model.state.value = undoState(
+                undo = SquashUndo(
+                    branch = "feature/x",
+                    previousTipHash = "old",
+                    newTipHash = "new",
+                    movedTags = emptyList(),
+                    pushedTo = null,
+                    pushedHash = null,
+                    previousRemoteHash = null,
+                    bannerText = "squashed"
+                )
+            ).let { state -> state.copy(branchInfo = state.branchInfo?.copy(headHash = "other")) }
+
+            // WHEN
+            model.undoSquash()
+
+            // THEN
+            dataSource.updateRefsCalls.shouldBeEmpty()
+            model.state.value.squashUndo shouldBe null
+            model.state.value.infoMessage shouldBe "the branch moved after the squash; undo is no longer available"
+        }
+
+        private fun undoState(undo: SquashUndo): GitViewUiState {
+            return GitViewUiState(
+                repository = repository,
+                branchInfo = testBranchInfo(head = "feature/x", headHash = "new"),
+                infoMessage = "squashed",
+                squashUndo = undo
+            )
         }
     }
 }
