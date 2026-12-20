@@ -54,16 +54,20 @@ fun WorktreesHelpScreen(markdown: String) {
             Column(modifier = Modifier.widthIn(max = CONTENT_MAX_WIDTH).padding(16.dp)) {
                 segments.forEach { segment ->
                     when (segment) {
-                        is WorktreesHelpSegment.Prose -> Markdown(
-                            markdown = segment.markdown,
-                            modifier = Modifier.fillMaxWidth(),
-                            selectable = true,
-                            onUrlClick = ::openHelpLink,
-                            processor = processor,
-                            blockRenderer = blockRenderer
-                        )
+                        is WorktreesHelpSegment.Prose -> {
+                            Markdown(
+                                markdown = segment.markdown,
+                                modifier = Modifier.fillMaxWidth(),
+                                selectable = true,
+                                onUrlClick = ::openHelpLink,
+                                processor = processor,
+                                blockRenderer = blockRenderer
+                            )
+                        }
 
-                        is WorktreesHelpSegment.Picture -> WorktreesHelpPicture(picture = segment)
+                        is WorktreesHelpSegment.Picture -> {
+                            WorktreesHelpPicture(picture = segment)
+                        }
                     }
                 }
             }

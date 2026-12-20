@@ -83,17 +83,27 @@ fun RecentProjectsScreen(viewModel: RecentProjectsViewModel) {
         )
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
-                state.isLoading && state.isEmpty -> CenteredMessage(text = DiffyBundle.message("recentProjects.loading"))
-                state.loadFailed -> LoadFailed(onRetry = viewModel::reload)
-                state.isEmpty -> CenteredMessage(text = DiffyBundle.message("recentProjects.empty"))
-                visible.first.isEmpty() && visible.second.isEmpty() -> CenteredMessage(
-                    text = DiffyBundle.message("recentProjects.search.noResults", state.searchQuery.trim())
-                )
-                else -> RecentProjectsList(
-                    groups = visible.first,
-                    ungrouped = visible.second,
-                    viewModel = viewModel
-                )
+                state.isLoading && state.isEmpty -> {
+                    CenteredMessage(text = DiffyBundle.message("recentProjects.loading"))
+                }
+                state.loadFailed -> {
+                    LoadFailed(onRetry = viewModel::reload)
+                }
+                state.isEmpty -> {
+                    CenteredMessage(text = DiffyBundle.message("recentProjects.empty"))
+                }
+                visible.first.isEmpty() && visible.second.isEmpty() -> {
+                    CenteredMessage(
+                        text = DiffyBundle.message("recentProjects.search.noResults", state.searchQuery.trim())
+                    )
+                }
+                else -> {
+                    RecentProjectsList(
+                        groups = visible.first,
+                        ungrouped = visible.second,
+                        viewModel = viewModel
+                    )
+                }
             }
         }
         RecentProjectsFooter(

@@ -89,8 +89,8 @@ class SyncNowNotificationTest {
         assertSoftly {
             notification.type shouldBe NotificationType.WARNING
             notification.content.shouldNotBeNull()
-            notification.content!! shouldContain "main"
-            notification.content!! shouldContain "feature/foo"
+            notification.content shouldContain "main"
+            notification.content shouldContain "feature/foo"
         }
     }
 
@@ -106,7 +106,7 @@ class SyncNowNotificationTest {
         assertSoftly {
             notification.type shouldBe NotificationType.WARNING
             notification.content.shouldNotBeNull()
-            notification.content!! shouldContain "Rebase onto latest with AI"
+            notification.content shouldContain "Rebase onto latest with AI"
         }
     }
 
@@ -122,7 +122,7 @@ class SyncNowNotificationTest {
         assertSoftly {
             notification.type shouldBe NotificationType.WARNING
             notification.content.shouldNotBeNull()
-            notification.content!! shouldContain "2.38"
+            notification.content shouldContain "2.38"
         }
     }
 
@@ -138,8 +138,8 @@ class SyncNowNotificationTest {
         assertSoftly {
             notification.title shouldBe "Sync now: merge failed"
             notification.content.shouldNotBeNull()
-            notification.content!! shouldContain "merge was aborted"
-            notification.content!! shouldContain "CONFLICT (content): file.txt"
+            notification.content shouldContain "merge was aborted"
+            notification.content shouldContain "CONFLICT (content): file.txt"
             notification.type shouldBe NotificationType.ERROR
         }
     }
@@ -156,8 +156,8 @@ class SyncNowNotificationTest {
         assertSoftly {
             notification.title shouldBe "Sync now: push failed"
             notification.content.shouldNotBeNull()
-            notification.content!! shouldContain "remote: push rejected"
-            notification.content!! shouldContain "local branch"
+            notification.content shouldContain "remote: push rejected"
+            notification.content shouldContain "local branch"
             notification.type shouldBe NotificationType.ERROR
         }
     }

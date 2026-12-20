@@ -45,17 +45,25 @@ import org.jetbrains.jewel.ui.component.Text
 internal fun GitViewCommitFileList(viewModel: GitViewViewModel, actions: GitViewScreenActions) {
     val state = viewModel.state.value
     when (val detail = state.commitDetail) {
-        CommitDetailState.None -> Box(modifier = Modifier.fillMaxSize())
-        is CommitDetailState.Loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+        CommitDetailState.None -> {
+            Box(modifier = Modifier.fillMaxSize())
         }
-        is CommitDetailState.Failed -> FailedMessage(message = detail.message, onRetry = viewModel::retryCommitDetail)
-        is CommitDetailState.Loaded -> if (detail.detail.files.isEmpty()) {
+        is CommitDetailState.Loading -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(text = DiffyBundle.message("gitView.commitFiles.empty"), color = contextHelpForeground())
+                CircularProgressIndicator()
             }
-        } else {
-            CommitFileRows(files = detail.detail.files, selectedPath = state.selectedCommitFilePath, viewModel = viewModel, actions = actions)
+        }
+        is CommitDetailState.Failed -> {
+            FailedMessage(message = detail.message, onRetry = viewModel::retryCommitDetail)
+        }
+        is CommitDetailState.Loaded -> {
+            if (detail.detail.files.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(text = DiffyBundle.message("gitView.commitFiles.empty"), color = contextHelpForeground())
+                }
+            } else {
+                CommitFileRows(files = detail.detail.files, selectedPath = state.selectedCommitFilePath, viewModel = viewModel, actions = actions)
+            }
         }
     }
 }
@@ -85,12 +93,20 @@ private fun CommitFileRows(files: List<GitCommitFile>, selectedPath: String?, vi
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 val current = files.indexOfFirst { file -> file.path == selectedPath }
                 when (event.key) {
-                    Key.DirectionDown -> files.getOrNull((current + 1).coerceAtMost(files.lastIndex))?.let { file ->
-                        viewModel.selectCommitFile(path = file.path)
+                    Key.DirectionDown -> {
+                        files.getOrNull((current + 1).coerceAtMost(files.lastIndex))?.let { file ->
+                            viewModel.selectCommitFile(path = file.path)
+                        }
                     }
-                    Key.DirectionUp -> files.getOrNull((current - 1).coerceAtLeast(0))?.let { file -> viewModel.selectCommitFile(path = file.path) }
-                    Key.Enter -> selectedPath?.let { path -> actions.onShowCommitDiff(path) }
-                    else -> return@onKeyEvent false
+                    Key.DirectionUp -> {
+                        files.getOrNull((current - 1).coerceAtLeast(0))?.let { file -> viewModel.selectCommitFile(path = file.path) }
+                    }
+                    Key.Enter -> {
+                        selectedPath?.let { path -> actions.onShowCommitDiff(path) }
+                    }
+                    else -> {
+                        return@onKeyEvent false
+                    }
                 }
                 true
             }

@@ -48,6 +48,18 @@ internal object GitViewPendingFileDialogs {
         return confirmed
     }
 
+    fun confirmDiscardHunk(project: Project, path: String, title: String): Boolean {
+        val message = DiffyBundle.message("gitView.hunks.discard.confirm.message", title, path)
+        val confirmed = showConfirmation(
+            project = project,
+            message = message,
+            title = DiffyBundle.message("gitView.hunks.discard.confirm.title"),
+            okLabel = DiffyBundle.message("gitView.hunks.discard.confirm.ok")
+        )
+        LOG.info("User ${if (confirmed) "confirmed" else "cancelled"} discarding a hunk in the Visual Git")
+        return confirmed
+    }
+
     private fun showConfirmation(project: Project, message: String, title: String, okLabel: String): Boolean {
         val options = arrayOf(okLabel, DiffyBundle.message("gitView.files.confirm.cancel"))
         val chosen = Messages.showDialog(

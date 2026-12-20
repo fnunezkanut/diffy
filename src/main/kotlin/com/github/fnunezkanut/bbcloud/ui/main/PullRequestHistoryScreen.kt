@@ -116,13 +116,19 @@ private fun ActivityBody(
     conversationViewModel: PullRequestConversationViewModel
 ) {
     when (state.loadState) {
-        PullRequestHistoryLoadState.Loading -> ActivityMessage(DiffyBundle.message("main.branch.history.loading"))
-        PullRequestHistoryLoadState.Error -> ActivityMessage(DiffyBundle.message("main.branch.history.error"))
-        PullRequestHistoryLoadState.Loaded -> ActivityTimeline(
-            state = state,
-            historyViewModel = historyViewModel,
-            conversationViewModel = conversationViewModel
-        )
+        PullRequestHistoryLoadState.Loading -> {
+            ActivityMessage(DiffyBundle.message("main.branch.history.loading"))
+        }
+        PullRequestHistoryLoadState.Error -> {
+            ActivityMessage(DiffyBundle.message("main.branch.history.error"))
+        }
+        PullRequestHistoryLoadState.Loaded -> {
+            ActivityTimeline(
+                state = state,
+                historyViewModel = historyViewModel,
+                conversationViewModel = conversationViewModel
+            )
+        }
     }
 }
 
@@ -154,19 +160,23 @@ private fun ActivityTimeline(
         val isLastGroup = groupIndex == state.groups.lastIndex
         activityRows(group = group, isLastGroup = isLastGroup).forEach { row ->
             when (row) {
-                is ActivityRow.Activity -> HistoryEntryRow(
-                    entry = row.entry,
-                    isLast = row.isLast,
-                    avatarRevision = state.avatarRevision,
-                    viewModel = historyViewModel
-                )
-                // The key keeps an open reply or edit composer alive when a refresh inserts rows above it.
-                is ActivityRow.Thread -> key(row.thread.root.id) {
-                    HistoryThreadRow(
-                        thread = row.thread,
+                is ActivityRow.Activity -> {
+                    HistoryEntryRow(
+                        entry = row.entry,
                         isLast = row.isLast,
-                        host = conversationViewModel
+                        avatarRevision = state.avatarRevision,
+                        viewModel = historyViewModel
                     )
+                }
+                // The key keeps an open reply or edit composer alive when a refresh inserts rows above it.
+                is ActivityRow.Thread -> {
+                    key(row.thread.root.id) {
+                        HistoryThreadRow(
+                            thread = row.thread,
+                            isLast = row.isLast,
+                            host = conversationViewModel
+                        )
+                    }
                 }
             }
         }

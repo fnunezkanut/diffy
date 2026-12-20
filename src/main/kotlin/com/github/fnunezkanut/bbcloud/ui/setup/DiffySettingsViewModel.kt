@@ -211,28 +211,44 @@ class DiffySettingsViewModel(
         coroutineScope.launch {
             try {
                 when (val result = deferred.await()) {
-                    is OAuthLoginResult.Success -> onOAuthLoginSucceeded(tokens = result.tokens)
-                    is OAuthLoginResult.PortUnavailable -> showOAuthError(
-                        DiffyBundle.message("setup.authentication.oauth.error.portUnavailable", 42424)
-                    )
-                    is OAuthLoginResult.BrowserLaunchFailed -> showOAuthError(
-                        DiffyBundle.message("setup.authentication.oauth.error.browser", result.authorizeUrl)
-                    )
-                    is OAuthLoginResult.TimedOut -> showOAuthError(
-                        DiffyBundle.message("setup.authentication.oauth.error.timedOut")
-                    )
-                    is OAuthLoginResult.Denied -> showOAuthError(
-                        DiffyBundle.message("setup.authentication.oauth.error.denied")
-                    )
-                    is OAuthLoginResult.InvalidCallback -> showOAuthError(
-                        DiffyBundle.message("setup.authentication.oauth.error.invalidCallback")
-                    )
-                    is OAuthLoginResult.ClientRejected -> showOAuthError(
-                        DiffyBundle.message("setup.authentication.oauth.error.clientRejected")
-                    )
-                    is OAuthLoginResult.ExchangeFailed -> showOAuthError(
-                        DiffyBundle.message("setup.authentication.oauth.error.exchangeFailed")
-                    )
+                    is OAuthLoginResult.Success -> {
+                        onOAuthLoginSucceeded(tokens = result.tokens)
+                    }
+                    is OAuthLoginResult.PortUnavailable -> {
+                        showOAuthError(
+                            DiffyBundle.message("setup.authentication.oauth.error.portUnavailable", 42424)
+                        )
+                    }
+                    is OAuthLoginResult.BrowserLaunchFailed -> {
+                        showOAuthError(
+                            DiffyBundle.message("setup.authentication.oauth.error.browser", result.authorizeUrl)
+                        )
+                    }
+                    is OAuthLoginResult.TimedOut -> {
+                        showOAuthError(
+                            DiffyBundle.message("setup.authentication.oauth.error.timedOut")
+                        )
+                    }
+                    is OAuthLoginResult.Denied -> {
+                        showOAuthError(
+                            DiffyBundle.message("setup.authentication.oauth.error.denied")
+                        )
+                    }
+                    is OAuthLoginResult.InvalidCallback -> {
+                        showOAuthError(
+                            DiffyBundle.message("setup.authentication.oauth.error.invalidCallback")
+                        )
+                    }
+                    is OAuthLoginResult.ClientRejected -> {
+                        showOAuthError(
+                            DiffyBundle.message("setup.authentication.oauth.error.clientRejected")
+                        )
+                    }
+                    is OAuthLoginResult.ExchangeFailed -> {
+                        showOAuthError(
+                            DiffyBundle.message("setup.authentication.oauth.error.exchangeFailed")
+                        )
+                    }
                 }
             } finally {
                 oauthLoginService.acknowledge()

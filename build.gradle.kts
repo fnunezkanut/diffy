@@ -10,11 +10,11 @@ plugins {
     // Compose MP 1.12.1 matches Jewel 0.42, the first Jewel release whose min IJP is 2026.3.
     id("org.jetbrains.compose") version "1.12.1"
     id("org.jetbrains.intellij.platform") version "2.20.1"
-    id("org.jmailen.kotlinter") version "5.7.0"
+    id("org.jmailen.kotlinter") version "6.0.0"
 }
 
 group = "com.github.fnunezkanut"
-version = "1.24.0"
+version = "1.25.0"
 
 val isLocalBuild = providers.environmentVariable("CI").orNull.isNullOrEmpty()
 
@@ -154,7 +154,7 @@ tasks.test {
 }
 
 kotlinter {
-    ktlintVersion = "1.8.0"
+    ktlintVersion = "2.0.0"
     ignoreLintFailures = isLocalBuild
     ignoreFormatFailures = false
 }
@@ -165,14 +165,7 @@ tasks.named("build") {
     }
 }
 
-// TODO cleanup once 2.4.20+ is supported in kotlinter plugin https://github.com/jeremymailen/kotlinter-gradle/issues/562
-configurations.named("ktlint") {
-    resolutionStrategy.eachDependency {
-        if (requested.group == "org.jetbrains.kotlin" && requested.name == "kotlin-compiler-embeddable") {
-            useVersion("2.4.10")
-        }
-    }
-}
-
-tasks.register("lint") { dependsOn("lintKotlin") }
-tasks.register("format") { dependsOn("formatKotlin") }
+tasks.register("lint") { description = "lint project"
+    dependsOn("lintKotlin") }
+tasks.register("format") { description = "format project"
+    dependsOn("formatKotlin") }

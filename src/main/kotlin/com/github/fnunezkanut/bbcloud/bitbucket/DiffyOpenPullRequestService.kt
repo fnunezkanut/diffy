@@ -1303,65 +1303,81 @@ class DiffyOpenPullRequestService(
             "Applying ${change::class.simpleName} ${commentChangeTarget(change)} of pull request #$pullRequestId in ${target.workspace}/${target.repoSlug}"
         )
         val result = when (change) {
-            is CommentChange.Create -> createComment(target = target, pullRequestId = pullRequestId, content = change.content, parentCommentId = null)
+            is CommentChange.Create -> {
+                createComment(target = target, pullRequestId = pullRequestId, content = change.content, parentCommentId = null)
+            }
 
-            is CommentChange.CreateFileScoped -> createComment(
-                target = target,
-                pullRequestId = pullRequestId,
-                content = change.content,
-                parentCommentId = null,
-                inlinePath = change.path
-            )
+            is CommentChange.CreateFileScoped -> {
+                createComment(
+                    target = target,
+                    pullRequestId = pullRequestId,
+                    content = change.content,
+                    parentCommentId = null,
+                    inlinePath = change.path
+                )
+            }
 
-            is CommentChange.CreateInlineLine -> createComment(
-                target = target,
-                pullRequestId = pullRequestId,
-                content = change.content,
-                parentCommentId = null,
-                inlinePath = change.path,
-                inlineLine = change.line,
-                inlineSide = change.side
-            )
+            is CommentChange.CreateInlineLine -> {
+                createComment(
+                    target = target,
+                    pullRequestId = pullRequestId,
+                    content = change.content,
+                    parentCommentId = null,
+                    inlinePath = change.path,
+                    inlineLine = change.line,
+                    inlineSide = change.side
+                )
+            }
 
-            is CommentChange.Reply -> createComment(
-                target = target,
-                pullRequestId = pullRequestId,
-                content = change.content,
-                parentCommentId = change.commentId
-            )
+            is CommentChange.Reply -> {
+                createComment(
+                    target = target,
+                    pullRequestId = pullRequestId,
+                    content = change.content,
+                    parentCommentId = change.commentId
+                )
+            }
 
-            is CommentChange.Edit -> pullRequestClient.updateComment(
-                workspace = target.workspace,
-                repoSlug = target.repoSlug,
-                pullRequestId = pullRequestId,
-                commentId = change.commentId,
-                content = change.content,
-                apiToken = target.apiToken
-            )
+            is CommentChange.Edit -> {
+                pullRequestClient.updateComment(
+                    workspace = target.workspace,
+                    repoSlug = target.repoSlug,
+                    pullRequestId = pullRequestId,
+                    commentId = change.commentId,
+                    content = change.content,
+                    apiToken = target.apiToken
+                )
+            }
 
-            is CommentChange.Resolve -> pullRequestClient.resolveCommentThread(
-                workspace = target.workspace,
-                repoSlug = target.repoSlug,
-                pullRequestId = pullRequestId,
-                commentId = change.commentId,
-                apiToken = target.apiToken
-            )
+            is CommentChange.Resolve -> {
+                pullRequestClient.resolveCommentThread(
+                    workspace = target.workspace,
+                    repoSlug = target.repoSlug,
+                    pullRequestId = pullRequestId,
+                    commentId = change.commentId,
+                    apiToken = target.apiToken
+                )
+            }
 
-            is CommentChange.Unresolve -> pullRequestClient.reopenCommentThread(
-                workspace = target.workspace,
-                repoSlug = target.repoSlug,
-                pullRequestId = pullRequestId,
-                commentId = change.commentId,
-                apiToken = target.apiToken
-            )
+            is CommentChange.Unresolve -> {
+                pullRequestClient.reopenCommentThread(
+                    workspace = target.workspace,
+                    repoSlug = target.repoSlug,
+                    pullRequestId = pullRequestId,
+                    commentId = change.commentId,
+                    apiToken = target.apiToken
+                )
+            }
 
-            is CommentChange.Delete -> pullRequestClient.deleteComment(
-                workspace = target.workspace,
-                repoSlug = target.repoSlug,
-                pullRequestId = pullRequestId,
-                commentId = change.commentId,
-                apiToken = target.apiToken
-            )
+            is CommentChange.Delete -> {
+                pullRequestClient.deleteComment(
+                    workspace = target.workspace,
+                    repoSlug = target.repoSlug,
+                    pullRequestId = pullRequestId,
+                    commentId = change.commentId,
+                    apiToken = target.apiToken
+                )
+            }
         }
         val delta = commentCountDelta(change = change)
         if (result is PullRequestActionResult.Success && delta != 0) {

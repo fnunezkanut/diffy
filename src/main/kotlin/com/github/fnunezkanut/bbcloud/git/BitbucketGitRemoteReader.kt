@@ -4,15 +4,17 @@ import com.intellij.openapi.diagnostic.logger
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 
 /**
- * Reads the Git remote URL of a checkout root by reading `.git/config` directly on `Dispatchers.IO`,
+ * Reads the Git remote URL of a checkout root by reading its Git config directly on `Dispatchers.IO`,
  * avoiding any IntelliJ `Project` or `Git4Idea` dependency so it is unit-testable with a temp filesystem.
  *
- * Resolves the git directory for both normal clones (`.git` is a directory) and worktrees
- * (`.git` is a file pointing at the real git directory), then reads remotes in file order,
- * preferring `origin` and falling back to the first Bitbucket Cloud remote found.
+ * A normal clone keeps the config in `.git/config`. A linked work tree has a `.git` file that points at its gitdir
+ * under the clone's `.git/worktrees`; that gitdir holds no `config`, so the reader follows its `commondir` file to
+ * the clone's common directory and reads the `config` there. A gitdir without `commondir` (a submodule's
+ * `.git/modules/<name>`) is read as is. Relative `gitdir:` pointers resolve against the checkout root and relative
+ * `commondir` paths resolve against the gitdir. Remotes are then read in file order, preferring `origin` and falling
+ * back to the first remote found.
  */
 object BitbucketGitRemoteReader {
     private val LOG = logger<BitbucketGitRemoteReader>()
@@ -37,8 +39,8 @@ object BitbucketGitRemoteReader {
                 dotGit.resolve("config")
             }
             Files.isRegularFile(dotGit) -> {
-                val gitdirPath = parseGitfile(dotGit) ?: return null
-                gitdirPath.resolve("config")
+                val gitDir = gitDirFromGitfile(checkoutRoot = checkoutRoot, gitfile = dotGit) ?: return null
+                configDirOf(gitDir = gitDir).resolve("config")
             }
             else -> {
                 LOG.debug("No .git entry found at $dotGit")
@@ -47,19 +49,40 @@ object BitbucketGitRemoteReader {
         }
     }
 
-    private fun parseGitfile(gitfile: Path): Path? {
+    /**
+     * Returns the gitdir a `.git` file points at. The pointer is resolved against [checkoutRoot] because Git writes
+     * it relative in submodules and in work trees created with `git worktree add --relative-paths`.
+     */
+    private fun gitDirFromGitfile(checkoutRoot: Path, gitfile: Path): Path? {
         return try {
-            val content = Files.readString(gitfile).trim()
-            val line = content.lines().firstOrNull { it.startsWith("gitdir:") }
-            val gitdirValue = line?.removePrefix("gitdir:")?.trim()
-            if (gitdirValue.isNullOrEmpty()) {
-                null
-            } else {
-                Paths.get(gitdirValue)
-            }
+            val pointer = parseGitDirPointer(content = Files.readString(gitfile)) ?: return null
+            checkoutRoot.resolve(pointer).normalize()
         } catch (e: IOException) {
             LOG.debug("Cannot read gitfile at $gitfile", e)
             null
+        }
+    }
+
+    /**
+     * Returns the directory that holds the shared `config` of [gitDir]. A linked work tree's gitdir has a `commondir`
+     * file naming the clone's common directory (usually `../..`); a submodule gitdir has its own `config` and no
+     * `commondir`.
+     */
+    private fun configDirOf(gitDir: Path): Path {
+        val commonDirFile = gitDir.resolve("commondir")
+        if (!Files.isRegularFile(commonDirFile)) {
+            return gitDir
+        }
+        return try {
+            val commonDir = Files.readString(commonDirFile).trim()
+            if (commonDir.isEmpty()) {
+                gitDir
+            } else {
+                gitDir.resolve(commonDir).normalize()
+            }
+        } catch (e: IOException) {
+            LOG.debug("Cannot read commondir at $commonDirFile", e)
+            gitDir
         }
     }
 

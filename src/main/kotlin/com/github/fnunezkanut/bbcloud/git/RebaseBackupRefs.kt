@@ -14,11 +14,21 @@ import kotlin.time.Instant
  * common git directory: every work tree of the clone shares them, and removing the pull request work tree keeps them.
  * `git push`, `--tags` and `--all` never push them, the IDE branch popup does not list them, and they keep the commit
  * reachable, so `git gc` does not delete it the way it expires reflog entries.
+ *
+ * Visual Git never draws them in the commit graph. Its Rebase Backups sidebar section lists them and can roll back to
+ * one, and [com.github.fnunezkanut.bbcloud.git.DiffyRebaseBackupPruneService] deletes a pull request's backups once
+ * Bitbucket reports that pull request merged or declined.
  */
 internal object RebaseBackupRefs {
     const val NAMESPACE = "refs/diffy/backups"
     const val WIP_SUFFIX = "-wip"
     const val MAX_BACKUPS_PER_PULL_REQUEST = 5
+
+    /** `git for-each-ref` format listing every backup ref and its object id: ref name, NUL, object name. */
+    const val LIST_FORMAT = "%(refname)%00%(objectname)"
+
+    /** A head backup or its `-wip` sibling. The pull request number is positive and the snapshot key is epoch millis. */
+    private val BACKUP_REF = Regex("^refs/diffy/backups/pr-[1-9][0-9]*/[0-9]+(-wip)?$")
 
     /** The ref prefix of one pull request. The trailing slash keeps `pr-1/` from matching `pr-12/`. */
     fun pullRequestPrefix(pullRequestId: Long): String {
@@ -31,6 +41,28 @@ internal object RebaseBackupRefs {
 
     fun wipRef(headRef: String): String {
         return headRef + WIP_SUFFIX
+    }
+
+    /** True only for the head and `-wip` refs [headRef] and [wipRef] can produce. */
+    fun isBackupRefName(ref: String): Boolean {
+        return BACKUP_REF.matches(ref)
+    }
+
+    /** The pull request of a backup ref, or null when [ref] is not a backup ref. */
+    fun pullRequestIdOf(ref: String): Long? {
+        if (!isBackupRefName(ref = ref)) {
+            return null
+        }
+        return ref.substringAfter("pr-").substringBefore("/").toLongOrNull()
+    }
+
+    /** The creation instant encoded in the snapshot key of a backup ref, or null when [ref] is not a backup ref. */
+    fun createdAtOf(ref: String): Instant? {
+        if (!isBackupRefName(ref = ref)) {
+            return null
+        }
+        val key = ref.substringAfterLast("/").removeSuffix(WIP_SUFFIX).toLongOrNull() ?: return null
+        return Instant.fromEpochMilliseconds(key)
     }
 
     /**

@@ -16,9 +16,14 @@ sealed interface CommitDetailState {
     data class Failed(val hash: String, val message: String) : CommitDetailState
 }
 
-/** The bottom area shows the commit detail while a commit is selected and the Uncommitted changes row is not. */
+/** The bottom area shows the commit detail while exactly one commit is selected and the Uncommitted changes row is not. */
 fun commitDetailVisible(state: GitViewUiState): Boolean {
-    return !state.workingTreeSelected && state.highlightedCommitHash != null
+    return !state.workingTreeSelected && state.highlightedCommitHash != null && !isMultiCommitSelection(state = state)
+}
+
+/** The bottom area shows a count instead of a commit detail while a Shift+click range selects at least two commits. */
+fun multiCommitSelectionVisible(state: GitViewUiState): Boolean {
+    return !state.workingTreeSelected && isMultiCommitSelection(state = state)
 }
 
 /** The selected commit row, or null when no commit is selected or it is not in the loaded list. */

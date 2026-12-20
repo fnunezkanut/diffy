@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## *1.25.0* - 2026-12-20
+* Added: Visual Git can squash commits. Shift+click selects a range, and Squash (toolbar or right-click) combines them without touching your working tree. Main and protected branches cannot be squashed, and Undo squash restores the previous history
+* Added: Visual Git's pending files have a hunk panel to stage, unstage or discard single hunks
+* Added: Visual Git lists every git clone in a Multi-Project Workspace or in a project folder that holds several clones
+* Added: the cog next to the commit author in Visual Git sets a git name and email for this repository only
+* Added: Visual Git's Rebase Backups section lists the backups saved by "Rebase onto latest with AI". Right-click "Rollback to this backup" to restore one. Backups of merged or declined pull requests are deleted automatically
+* Fixed: with Remote Branches ticked, Visual Git no longer draws unlabeled lanes for rebase backups
+* Fixed: Create pull request and the Pull Requests tab now work in branch work trees
+* Changed: all AI actions share one new icon
+
 ## *1.24.0* - 2026-12-18
 * Added: new PR and branch work trees copy local files matched by the source clone's `.worktreeinclude`, such as run configurations and `.env` files. Enabled by default; existing work trees are untouched, committed files are never overwritten, and patterns come from the clone
 * Added: the Git tool window's Worktrees tab shows Bitbucket PR titles and an "Open Review" action for Diffy work trees, using the local PR cache and the experimental `Git4Idea.gitBranchReviewPresenter` API

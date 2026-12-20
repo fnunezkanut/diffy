@@ -857,12 +857,23 @@ class GitViewUiStateTest {
             assertSoftly {
                 commitBlocker(commitState { copy(commitInProgress = true) }) shouldBe CommitBlocker.IN_PROGRESS
                 commitBlocker(commitState { copy(stagingInProgress = true) }) shouldBe CommitBlocker.IN_PROGRESS
+                commitBlocker(commitState { copy(commitAuthorUpdateInProgress = true) }) shouldBe CommitBlocker.IN_PROGRESS
                 commitBlocker(commitState(entries = listOf(testEntry("c", conflicted = true)))) shouldBe CommitBlocker.CONFLICTS
                 commitBlocker(commitState { copy(operationState = GitOperationState.REBASING) }) shouldBe CommitBlocker.REBASING
                 commitBlocker(commitState(entries = listOf(testEntry("a")))) shouldBe CommitBlocker.NOTHING_STAGED
                 commitBlocker(commitState(message = "  ")) shouldBe CommitBlocker.EMPTY_MESSAGE
                 commitBlocker(commitState(author = com.github.fnunezkanut.bbcloud.git.view.GitCommitAuthor(name = "", email = "x"))) shouldBe
                     CommitBlocker.NO_AUTHOR
+            }
+        }
+
+        @Test
+        fun `commitAuthorSettingsAvailable - should require a loaded author and no running writes`() {
+            assertSoftly {
+                commitAuthorSettingsAvailable(commitState(author = null)) shouldBe false
+                commitAuthorSettingsAvailable(commitState()) shouldBe true
+                commitAuthorSettingsAvailable(commitState { copy(commitInProgress = true) }) shouldBe false
+                commitAuthorSettingsAvailable(commitState { copy(commitAuthorUpdateInProgress = true) }) shouldBe false
             }
         }
 

@@ -569,24 +569,38 @@ object BitbucketPullRequestResponseParser {
         val isRequired = entry.booleanValue("required")
         val isBlocking = entry.booleanValue("blocking")
         return when (type) {
-            STATE_CHECK_TYPE -> PullRequestMergeCheck.StateCheck(
-                state = parseCheckPullRequestState(entry.stringValue("state")),
-                status = status,
-                isRequired = isRequired,
-                isBlocking = isBlocking
-            )
-            PERMISSION_CHECK_TYPE -> PullRequestMergeCheck.PermissionCheck(status = status, isRequired = isRequired, isBlocking = isBlocking)
-            GIT_MERGEABILITY_CHECK_TYPE -> toGitCheck(entry = entry, status = status, isRequired = isRequired, isBlocking = isBlocking)
-            STANDARD_MERGE_CHECK_TYPE -> toStandardCheck(entry = entry, status = status, isRequired = isRequired, isBlocking = isBlocking)
-            CUSTOM_PRE_MERGE_CHECK_TYPE, CUSTOM_ON_MERGE_CHECK_TYPE -> toCustomCheck(
-                entry = entry,
-                phase = if (type == CUSTOM_ON_MERGE_CHECK_TYPE) CustomCheckPhase.OnMerge else CustomCheckPhase.PreMerge,
-                status = status,
-                isRequired = isRequired,
-                isBlocking = isBlocking
-            )
-            MERGE_QUEUE_CHECK_TYPE -> toQueueCheck(entry = entry, status = status, isRequired = isRequired, isBlocking = isBlocking)
-            else -> PullRequestMergeCheck.UnrecognizedCheck(type = type, status = status, isRequired = isRequired, isBlocking = isBlocking)
+            STATE_CHECK_TYPE -> {
+                PullRequestMergeCheck.StateCheck(
+                    state = parseCheckPullRequestState(entry.stringValue("state")),
+                    status = status,
+                    isRequired = isRequired,
+                    isBlocking = isBlocking
+                )
+            }
+            PERMISSION_CHECK_TYPE -> {
+                PullRequestMergeCheck.PermissionCheck(status = status, isRequired = isRequired, isBlocking = isBlocking)
+            }
+            GIT_MERGEABILITY_CHECK_TYPE -> {
+                toGitCheck(entry = entry, status = status, isRequired = isRequired, isBlocking = isBlocking)
+            }
+            STANDARD_MERGE_CHECK_TYPE -> {
+                toStandardCheck(entry = entry, status = status, isRequired = isRequired, isBlocking = isBlocking)
+            }
+            CUSTOM_PRE_MERGE_CHECK_TYPE, CUSTOM_ON_MERGE_CHECK_TYPE -> {
+                toCustomCheck(
+                    entry = entry,
+                    phase = if (type == CUSTOM_ON_MERGE_CHECK_TYPE) CustomCheckPhase.OnMerge else CustomCheckPhase.PreMerge,
+                    status = status,
+                    isRequired = isRequired,
+                    isBlocking = isBlocking
+                )
+            }
+            MERGE_QUEUE_CHECK_TYPE -> {
+                toQueueCheck(entry = entry, status = status, isRequired = isRequired, isBlocking = isBlocking)
+            }
+            else -> {
+                PullRequestMergeCheck.UnrecognizedCheck(type = type, status = status, isRequired = isRequired, isBlocking = isBlocking)
+            }
         }
     }
 

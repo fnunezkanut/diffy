@@ -38,6 +38,10 @@ internal class FakeGitViewPullRequestSource : GitViewPullRequestSource {
     )
     var sourceBranchListFailure: Exception? = null
 
+    var mainBranchName: String? = null
+    var mainBranchFailure: Exception? = null
+    val mainBranchCalls = mutableListOf<Pair<String, String>>()
+
     override suspend fun listPullRequests(workspace: String, repoSlug: String, refresh: PullRequestCacheRefresh): GitViewPullRequestsResult {
         val callIndex = listCalls.size
         listCalls += ListCall(workspace = workspace, repoSlug = repoSlug, refresh = refresh)
@@ -57,6 +61,12 @@ internal class FakeGitViewPullRequestSource : GitViewPullRequestSource {
         sourceBranchListGates.getOrNull(index = callIndex)?.await()
         sourceBranchListFailure?.let { failure -> throw failure }
         return sourceBranchListResults.getOrNull(index = callIndex) ?: sourceBranchListResult
+    }
+
+    override suspend fun loadMainBranchName(workspace: String, repoSlug: String): String? {
+        mainBranchCalls += workspace to repoSlug
+        mainBranchFailure?.let { failure -> throw failure }
+        return mainBranchName
     }
 
     override fun openPullRequest(workspace: String, repoSlug: String, prNumber: Long) {

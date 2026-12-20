@@ -43,6 +43,39 @@ private fun collectDirectoryIds(node: DirectoryNode, into: MutableList<String>) 
     }
 }
 
+/**
+ * The file rows in the order [buildChangesTree] shows them: at every level the directories sorted by name come first
+ * (recursively), then the files sorted by file name. A diff chain is built in this order so next and previous follow
+ * the tree from top to bottom. Rows whose path has no segment are not part of the tree and are appended in input
+ * order.
+ *
+ * This mirrors [buildChangesTree] and must stay in sync with it.
+ */
+internal fun rowsInTreeOrder(rows: List<PullRequestFileChangeRow>): List<PullRequestFileChangeRow> {
+    val root = DirectoryNode(name = "", path = "")
+    rows.forEach { row -> root.addRow(row) }
+    val ordered = mutableListOf<PullRequestFileChangeRow>()
+    collectFileRows(node = root, into = ordered)
+    if (ordered.size == rows.size) {
+        return ordered
+    }
+    val collected = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<PullRequestFileChangeRow, Boolean>())
+    collected.addAll(ordered)
+    rows.forEach { row ->
+        if (row !in collected) {
+            ordered += row
+        }
+    }
+    return ordered
+}
+
+private fun collectFileRows(node: DirectoryNode, into: MutableList<PullRequestFileChangeRow>) {
+    node.directories.values.sortedBy { directory -> directory.name }.forEach { child ->
+        collectFileRows(node = child, into = into)
+    }
+    into += node.files.sortedBy { row -> row.fileName }
+}
+
 /** A directory of the file tree, with its sub-directories and the files it directly contains. */
 private class DirectoryNode(val name: String, val path: String) {
     val directories: MutableMap<String, DirectoryNode> = linkedMapOf()

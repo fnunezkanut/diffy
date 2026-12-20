@@ -1,5 +1,6 @@
 package com.github.fnunezkanut.bbcloud.git
 
+import io.kotest.assertions.assertSoftly
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
@@ -93,6 +94,72 @@ class RebaseBackupRefsTest {
 
             // THEN
             command shouldBe "git reset --hard ${prefix}5 && git stash apply ${prefix}5-wip"
+        }
+    }
+
+    @Nested
+    inner class BackupNames {
+        @Test
+        fun `isBackupRefName - should accept head and wip refs written by Diffy`() {
+            assertSoftly {
+                RebaseBackupRefs.isBackupRefName(ref = "refs/diffy/backups/pr-7/1795694861000") shouldBe true
+                RebaseBackupRefs.isBackupRefName(ref = "refs/diffy/backups/pr-7/1795694861000-wip") shouldBe true
+                RebaseBackupRefs.isBackupRefName(ref = "refs/diffy/backups/pr-123/0") shouldBe true
+            }
+        }
+
+        @Test
+        fun `isBackupRefName - should reject foreign and malformed names`() {
+            val invalid = listOf(
+                "refs/heads/main",
+                "refs/diffy/backups/pr-0/1",
+                "refs/diffy/backups/pr-1/abc",
+                "refs/diffy/backups/pr-1/1/extra",
+                "refs/diffy/backups/pr-1/",
+                "refs/diffy/backups/pr-1/1 ",
+                "refs/diffy/backups/pr-1/-1",
+                "refs/diffy/backups/other/1"
+            )
+
+            assertSoftly {
+                invalid.forEach { ref ->
+                    RebaseBackupRefs.isBackupRefName(ref = ref) shouldBe false
+                }
+            }
+        }
+
+        @Test
+        fun `pullRequestIdOf and createdAtOf - should read a head ref`() {
+            // WHEN
+            val id = RebaseBackupRefs.pullRequestIdOf(ref = "refs/diffy/backups/pr-42/1795694861000")
+            val createdAt = RebaseBackupRefs.createdAtOf(ref = "refs/diffy/backups/pr-42/1795694861000")
+
+            // THEN
+            assertSoftly {
+                id shouldBe 42L
+                createdAt shouldBe Instant.fromEpochMilliseconds(1_795_694_861_000)
+            }
+        }
+
+        @Test
+        fun `pullRequestIdOf and createdAtOf - should read the head part of a wip ref`() {
+            // WHEN
+            val id = RebaseBackupRefs.pullRequestIdOf(ref = "refs/diffy/backups/pr-42/100-wip")
+            val createdAt = RebaseBackupRefs.createdAtOf(ref = "refs/diffy/backups/pr-42/100-wip")
+
+            // THEN
+            assertSoftly {
+                id shouldBe 42L
+                createdAt shouldBe Instant.fromEpochMilliseconds(100)
+            }
+        }
+
+        @Test
+        fun `pullRequestIdOf and createdAtOf - should return null for foreign names`() {
+            assertSoftly {
+                RebaseBackupRefs.pullRequestIdOf(ref = "refs/heads/main") shouldBe null
+                RebaseBackupRefs.createdAtOf(ref = "refs/heads/main") shouldBe null
+            }
         }
     }
 

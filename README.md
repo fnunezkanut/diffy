@@ -2,7 +2,7 @@
 
 ![diffy](docs/diffy.jpeg)
 
-![plugin icon](docs/icon16.png) **Diffy - Bitbucket PR Review**. Seamless Bitbucket Cloud PR reviews inside your JetBrains IDE..
+![plugin icon](docs/icon16.png) **Diffy - Bitbucket PR Review**. Seamless Bitbucket Cloud PR reviews inside your JetBrains IDE.
 
 * [Install **Diffy - Bitbucket PR Review** from the JetBrains Marketplace](https://plugins.jetbrains.com/plugin/35502-diffy--bitbucket-pr-review)
 
@@ -15,31 +15,38 @@ They permit one to launch PR reviews with Diffy in IntelliJ straight from Bitbuc
 
 ## Main features
 
-Helps you review Bitbucket Cloud pull requests without leaving your Jetbrains IDE (and its excellent tooling) with help of [Work Trees](docs/worktrees.md), inline comments and much more.
+Review Bitbucket Cloud pull requests without leaving your JetBrains IDE and its tooling. Each PR opens in its own [work tree](docs/worktrees.md) window, with inline comments, diffs, and AI review.
 
+### Find and triage pull requests
+* **Diffy - Bitbucket PR Review tool window**: triage pull requests from the IDE instead of the browser.
+  * **Pull Requests tab**: PRs from the current repository, your own PRs, and your watched projects in one list. Filter by author, assignee, or project, or start a new PR.
+  * **Watched Projects tab**: choose which repositories feed the Pull Requests tab, or clone a workspace repository over SSH with **Checkout Project**.
+  * **Recent Projects tab**: IDE recent projects and PR Work Trees in one list.
+  * **Notifications tab**: Bitbucket notifications captured by the [Chrome](https://github.com/fnunezkanut/diffy/tree/main/diffy-chrome-ext) or [Firefox](https://github.com/fnunezkanut/diffy/tree/main/diffy-firefox-ext) extension, newest first.
+* **PR Kanban**: a **`kanban.pr`** board with Draft, Pending Review, Requires Changes, and Resolved columns. Drag cards between Draft and the review columns to change draft status.
 
-* 🔐 **Secure sign-in**: OAuth to Bitbucket Cloud, with tokens stored by the IDE.
-* ![plugin icon](docs/icon16.png) **Diffy - Bitbucket PR Review tool window**: triage pull requests from the IDE instead of the browser.
-* 🌳 **PR Work Trees**: each PR opens in its own window on a separate git [work tree](docs/worktrees.md), leaving your main checkout untouched.
-* 🌿 **Branch Work Trees**: in Visual Git, right-click a local branch and choose **Attach to Work Tree** to open it in its own [work tree](docs/worktrees.md) window.
-* 📋 **Pull Requests tab**: PRs from the current repository, your own PRs, and your watched projects in one list. Filter by author, assignee, or project, or start a new PR.
-* 👀 **Watched Projects tab**: choose which repositories feed the Pull Requests tab, or clone a workspace repository over SSH with **Checkout Project**.
-* 🕘 **Recent Projects tab**: IDE recent projects and PR Work Trees in one list.
-* 🔖 **PR editor tab**: each PR opens as a **`<prNum>.pr`** tab with line-change stats and buttons to merge, approve, toggle draft, or decline.
-* 🕐 **Activity timeline**: commits, approvals, tasks, builds, and comment threads in time order. Comment on the PR or reply in any thread.
-* 🤖 **Send this comment to Air**: copies a comment and its file location into the JetBrains Air chat. Requires the JetBrains Air plugin.
-* 🔍 **Review this PR with AI**: starts an Air chat with a code review prompt that honors the target branch's `codereview.md`, skips points already raised in unresolved comments, and ends in a verdict. Requires the JetBrains Air plugin.
-* ✨ **Explain this PR with AI**: starts an Air chat that explains the PR with Mermaid diagrams. Requires the JetBrains Air plugin.
-* 📁 **PR Changes tool window**: every file in the diff, opened in the editor or a diff view.
-* ✏️ **Modified File View and Diff View**: read and add line comments, see line counts, and mark files as reviewed.
-* 📝 **Rendered Markdown diff**: changed Markdown files render side by side, with optional line wrapping.
-* ![Visual Git icon](src/main/resources/icons/gitView.svg) **Visual Git**: a **`visual.git`** tab and tool window with the commit graph, branches, remotes, tags, stashes, work trees, and staging of pending files.
-* ![PR Kanban icon](src/main/resources/icons/prKanban.svg) **PR Kanban**: a **`kanban.pr`** board with Draft, Pending Review, Requires Changes, and Resolved columns. Drag cards between Draft and review columns to change draft status.
-* 🆚 **Diff this file against main**: on a feature branch, right-click a file or its tab to compare it with main.
-* 🚀 **Create Pull Request**: set branches, title, description, and reviewers, then open the new PR in a work tree window.
-* 🔔 **Notifications tab**: Bitbucket notifications captured by the [Chrome](https://github.com/fnunezkanut/diffy/tree/main/diffy-chrome-ext) or [Firefox](https://github.com/fnunezkanut/diffy/tree/main/diffy-firefox-ext) extension, newest first.
-* 📄 **.worktreeinclude files**: new PR and branch work trees copy the local files matched by `.worktreeinclude`, such as run configurations and `.env` files.
+### Review a pull request
+* **PR Work Trees**: each PR opens in its own window on a separate git [work tree](docs/worktrees.md), leaving your main checkout untouched.
+* **PR editor tab**: each PR opens as a **`<prNum>.pr`** tab with line-change stats and buttons to merge, approve, toggle draft, or decline.
+* **Activity timeline**: commits, approvals, tasks, builds, and comment threads in time order. Comment on the PR or reply in any thread.
+* **PR Changes tool window**: every file in the diff, opened in the editor or a diff view.
+* **Modified File View and Diff View**: read and add inline comments, see line counts, and mark files as reviewed.
+* **Rendered Markdown diff**: changed Markdown files render side by side, with optional line wrapping.
 
+### AI review with JetBrains Air (requires the Air plugin)
+* **Send this comment to Air**: copies a comment and its file location into the Air chat.
+* **Review this PR with AI**: starts an Air chat with a code review prompt that honors the target branch's `codereview.md`, skips points already raised in unresolved comments, and ends in a verdict.
+* **Explain this PR with AI**: starts an Air chat that explains the PR with Mermaid diagrams.
+
+### Git tools
+* **Visual Git**: a **`visual.git`** tab and tool window with the commit graph, branches, remotes, tags, stashes, rebase backups (with rollback), and work trees. Stage, unstage, or discard whole files or single hunks, and squash commits.
+* **Branch Work Trees**: right-click a local branch in Visual Git and choose **Attach to Work Tree** to open it in its own [work tree](docs/worktrees.md) window.
+* **`.worktreeinclude` files**: new PR and branch work trees copy the local files it matches, such as run configurations and `.env` files.
+* **Diff this file against main**: on a feature branch, right-click a file or its tab to compare it with main.
+* **Create Pull Request**: set branches, title, description, and reviewers, then open the new PR in a work tree window.
+
+### Sign-in
+* **Secure sign-in**: OAuth to Bitbucket Cloud, with tokens stored by the IDE.
 
 ## Notice
 This project is not affiliated, associated, authorized, endorsed by, or in any way officially connected with Atlassian, or any of its subsidiaries or its affiliates.
@@ -62,7 +69,7 @@ This plugin is not for the hosted version of Bitbucket and only works with Bitbu
 ### Requirements
 
 - **JDK 25.** The build uses `jvmToolchain(25)`, matching the JetBrains Runtime bundled with IntelliJ IDEA 2026.3. [`.sdkmanrc`](.sdkmanrc) pins `java=25.0.4-amzn`; run `sdk env` to switch to it.
-- **Gradle 9.8.2.** Provided by the Gradle wrapper (`./gradlew`), so no separate install is needed. It is also pinned in `.sdkmanrc`.
+- **Gradle 9.9.4.** Provided by the Gradle wrapper (`./gradlew`), so no separate install is needed. It is also pinned in `.sdkmanrc`.
 - **IntelliJ IDEA 2026.3 (build `263.7307.200`) and newer**
 
 ### Build

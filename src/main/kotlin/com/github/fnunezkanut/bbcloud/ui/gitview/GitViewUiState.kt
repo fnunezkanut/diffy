@@ -2,6 +2,7 @@ package com.github.fnunezkanut.bbcloud.ui.gitview
 
 import com.github.fnunezkanut.bbcloud.git.MainBranchChooser
 import com.github.fnunezkanut.bbcloud.git.PrWorktreeBranchNaming
+import com.github.fnunezkanut.bbcloud.git.RebaseBackupEntry
 import com.github.fnunezkanut.bbcloud.git.WorktreeEntry
 import com.github.fnunezkanut.bbcloud.git.view.BranchWorktreeIndicator
 import com.github.fnunezkanut.bbcloud.git.view.BranchWorktreeState
@@ -33,7 +34,8 @@ enum class SidebarSection {
     LOCAL,
     REMOTES,
     TAGS,
-    STASHES
+    STASHES,
+    REBASE_BACKUPS
 }
 
 /** A git operation that is in progress in the repository, shown in the branch header. */
@@ -80,6 +82,11 @@ data class GitViewUiState(
     val canLoadMore: Boolean = false,
     val highlightedCommitHash: String? = null,
     /**
+     * The commit row where a Shift+click range starts; null for a single selection. The selection is every commit row
+     * between this anchor and [highlightedCommitHash] in [commits] order. Never set while [workingTreeSelected].
+     */
+    val commitSelectionAnchorHash: String? = null,
+    /**
      * True when the Uncommitted changes row is the selection; the changes view (pending files, diff and commit panel)
      * shows only then. Never true together with a highlighted commit.
      */
@@ -110,6 +117,8 @@ data class GitViewUiState(
     val currentWorktree: CurrentWorktreeInfo? = null,
     val statusEntries: List<GitStatusEntry> = emptyList(),
     val selectedStatusPath: String? = null,
+    /** The hunks of [selectedStatusPath]; [FileHunksState.None] while the changes view is hidden. */
+    val fileHunks: FileHunksState = FileHunksState.None,
     val stagingInProgress: Boolean = false,
     val pruneInProgress: Boolean = false,
     val branchDeletionInProgress: Boolean = false,
@@ -122,18 +131,34 @@ data class GitViewUiState(
     val branchRenameInProgress: Boolean = false,
     /** True while a tag is being created (and optionally pushed), so a second request is ignored. */
     val tagCreationInProgress: Boolean = false,
+    /** True while a squash (and its tag moves and optional force push) runs. */
+    val squashInProgress: Boolean = false,
+    /** True while Undo squash runs. */
+    val squashUndoInProgress: Boolean = false,
+    /** The last squash that can still be undone; see [SquashUndo]. */
+    val squashUndo: SquashUndo? = null,
     /** True while a local branch checkout is being confirmed or run, so a second request is ignored. */
     val branchCheckoutInProgress: Boolean = false,
     /** True while a branch is being attached to a new work tree, so a second request is ignored. */
     val worktreeAttachInProgress: Boolean = false,
     /** True while a branch is being detached from its work tree, so concurrent work tree writes are ignored. */
     val worktreeDetachInProgress: Boolean = false,
+    /** The work tree paths (`Path.toString()`) whose window Open in Another Window is opening now. */
+    val worktreeWindowOpeningPaths: Set<String> = emptySet(),
     /** True while a stash is being applied (and deleted), so a second apply is ignored. */
     val stashApplyInProgress: Boolean = false,
     /** True while a stash is being deleted, so a second delete is ignored. */
     val stashDeletionInProgress: Boolean = false,
     /** True while a stash is being created, so a second stash is ignored. */
     val stashInProgress: Boolean = false,
+    /** The snapshots of "Rebase onto latest with AI" in `refs/diffy/backups`, newest first. */
+    val rebaseBackups: List<RebaseBackupEntry> = emptyList(),
+    /** The head ref of the selected row of the Rebase Backups section; null when no row is selected. */
+    val selectedRebaseBackupRef: String? = null,
+    /** The source branches of the open pull requests of [rebaseBackups], by pull request id, when Bitbucket knows them. */
+    val rebaseBackupSourceBranches: Map<Long, String> = emptyMap(),
+    /** True while a rollback to a rebase backup runs, so a second rollback and other writes are ignored. */
+    val rebaseBackupRollbackInProgress: Boolean = false,
     /** True while the native Push dialog's request runs. */
     val pushInProgress: Boolean = false,
     /** True while the toolbar Pull runs, so a second pull is ignored and other writes can wait for it. */
@@ -146,6 +171,8 @@ data class GitViewUiState(
     val commitMessage: String = "",
     val pushAfterCommit: Boolean = false,
     val commitInProgress: Boolean = false,
+    /** True while the commit author setting is being written to the repository config. */
+    val commitAuthorUpdateInProgress: Boolean = false,
     /** The files and message of the highlighted commit; [CommitDetailState.None] while no commit is highlighted. */
     val commitDetail: CommitDetailState = CommitDetailState.None,
     val selectedCommitFilePath: String? = null
@@ -157,16 +184,23 @@ fun changesViewVisible(state: GitViewUiState): Boolean {
 }
 
 /**
- * True when the bottom area has useful content: the selected commit's detail, or the selected changes view while the
- * working tree has pending files. A clean working tree has no bottom content, even if its selection is still active.
+ * True when the bottom area has useful content: the selected commit's detail, the multi-commit selection summary, or
+ * the selected changes view while the working tree has pending files. A clean working tree has no bottom content,
+ * even if its selection is still active.
  */
 fun bottomAreaVisible(state: GitViewUiState): Boolean {
-    return commitDetailVisible(state = state) || (changesViewVisible(state = state) && state.statusEntries.isNotEmpty())
+    return commitDetailVisible(state = state) || multiCommitSelectionVisible(state = state) ||
+        (changesViewVisible(state = state) && state.statusEntries.isNotEmpty())
 }
 
 /** The commit panel shows while the working tree has pending files, or while a commit is running. */
 fun commitPanelVisible(state: GitViewUiState): Boolean {
     return state.statusEntries.isNotEmpty() || state.commitInProgress
+}
+
+/** True when the commit author dialog may open: the author was read, and no commit or author update is running. */
+fun commitAuthorSettingsAvailable(state: GitViewUiState): Boolean {
+    return state.commitAuthor != null && !state.commitInProgress && !state.commitAuthorUpdateInProgress
 }
 
 /** Why the Commit button is disabled. */
@@ -182,7 +216,8 @@ enum class CommitBlocker {
 /** The first reason the commit cannot run, or null when Commit is enabled. */
 fun commitBlocker(state: GitViewUiState): CommitBlocker? {
     return when {
-        state.commitInProgress || state.stagingInProgress -> CommitBlocker.IN_PROGRESS
+        state.commitInProgress || state.stagingInProgress || state.commitAuthorUpdateInProgress ||
+            state.squashInProgress || state.squashUndoInProgress -> CommitBlocker.IN_PROGRESS
         state.statusEntries.any { entry -> entry.isConflicted } -> CommitBlocker.CONFLICTS
         state.operationState == GitOperationState.REBASING -> CommitBlocker.REBASING
         state.statusEntries.none { entry -> entry.stageState != GitStageState.UNSTAGED } -> CommitBlocker.NOTHING_STAGED
@@ -270,12 +305,13 @@ fun pushAllowed(state: GitViewUiState): Boolean {
 /** False while a push or pull runs or when there is no remote or local branch to push. */
 fun pushAvailable(state: GitViewUiState): Boolean {
     return !state.pushInProgress && !state.pullInProgress && !state.branchRenameInProgress &&
+        !state.squashInProgress && !state.squashUndoInProgress &&
         state.remoteNames.isNotEmpty() && state.refs.any { ref -> ref.kind == GitRefKind.LOCAL }
 }
 
 /** False while a pull or push runs. An unclear target is still clickable because the IntelliJ Pull dialog is useful. */
 fun pullAvailable(state: GitViewUiState): Boolean {
-    return !state.pullInProgress && !state.pushInProgress
+    return !state.pullInProgress && !state.pushInProgress && !state.squashInProgress && !state.squashUndoInProgress
 }
 
 /** The change kind of a file row, which selects its icon and color. */
@@ -303,6 +339,7 @@ data class SidebarContent(
     val tags: List<GitRefEntry>,
     val remoteTree: List<RemoteRefNode>,
     val stashes: List<GitStashEntry>,
+    val rebaseBackups: List<RebaseBackupEntry>,
     val pullRequests: List<SidebarPullRequest>
 )
 
@@ -321,11 +358,16 @@ fun filteredSidebar(state: GitViewUiState): SidebarContent {
         tags = state.refs.filter { ref -> ref.kind == GitRefKind.TAG && matches(ref.shortName) }.sortedWith(byName.reversed()),
         remoteTree = RemoteRefTree.build(remoteRefs = state.refs.filter { ref -> ref.kind == GitRefKind.REMOTE && matches(ref.shortName) }),
         stashes = state.stashes.filter { stash -> matches(stash.message) || matches(stash.selector) },
+        rebaseBackups = state.rebaseBackups.filter { backup -> matches("PR #${backup.pullRequestId}") },
         pullRequests = when (pullRequestsState) {
-            is SidebarPullRequestsState.Loaded -> pullRequestsState.pullRequests.filter { pullRequest ->
-                matches(sidebarPullRequestLabel(pullRequest = pullRequest))
+            is SidebarPullRequestsState.Loaded -> {
+                pullRequestsState.pullRequests.filter { pullRequest ->
+                    matches(sidebarPullRequestLabel(pullRequest = pullRequest))
+                }
             }
-            else -> emptyList()
+            else -> {
+                emptyList()
+            }
         }
     )
 }
@@ -400,40 +442,52 @@ data class RefChip(
 fun refChipsFor(commit: GitLogCommit, branchWorktreeStates: Map<String, BranchWorktreeState>, selected: Boolean = false): List<RefChip> {
     val chips = commit.decorations.mapNotNull { decoration ->
         when (decoration) {
-            GitRefDecoration.Head -> RefChip(
-                kind = RefChipKind.HEAD,
-                label = "HEAD",
-                isHead = true,
-                isLockedByOtherWorktree = false,
-                tint = if (selected) RefChipTint.SELECTED else RefChipTint.DEFAULT
-            )
-            is GitRefDecoration.LocalBranch -> RefChip(
-                kind = RefChipKind.LOCAL_BRANCH,
-                label = decoration.name,
-                isHead = decoration.isHead,
-                isLockedByOtherWorktree = branchWorktreeStates[decoration.name] is BranchWorktreeState.LockedByOtherWorktree,
-                tint = branchTint(branchName = decoration.name, selected = selected)
-            )
-            is GitRefDecoration.Tag -> RefChip(
-                kind = RefChipKind.TAG,
-                label = decoration.name,
-                isHead = false,
-                isLockedByOtherWorktree = false
-            )
-            is GitRefDecoration.RemoteBranch -> RefChip(
-                kind = RefChipKind.REMOTE_BRANCH,
-                label = "${decoration.remote}/${decoration.name}",
-                isHead = false,
-                isLockedByOtherWorktree = false,
-                tint = branchTint(branchName = decoration.name, selected = selected)
-            )
-            is GitRefDecoration.RemoteHead -> RefChip(
-                kind = RefChipKind.REMOTE_HEAD,
-                label = "${decoration.remote}/HEAD",
-                isHead = false,
-                isLockedByOtherWorktree = false
-            )
-            GitRefDecoration.Stash -> null
+            GitRefDecoration.Head -> {
+                RefChip(
+                    kind = RefChipKind.HEAD,
+                    label = "HEAD",
+                    isHead = true,
+                    isLockedByOtherWorktree = false,
+                    tint = if (selected) RefChipTint.SELECTED else RefChipTint.DEFAULT
+                )
+            }
+            is GitRefDecoration.LocalBranch -> {
+                RefChip(
+                    kind = RefChipKind.LOCAL_BRANCH,
+                    label = decoration.name,
+                    isHead = decoration.isHead,
+                    isLockedByOtherWorktree = branchWorktreeStates[decoration.name] is BranchWorktreeState.LockedByOtherWorktree,
+                    tint = branchTint(branchName = decoration.name, selected = selected)
+                )
+            }
+            is GitRefDecoration.Tag -> {
+                RefChip(
+                    kind = RefChipKind.TAG,
+                    label = decoration.name,
+                    isHead = false,
+                    isLockedByOtherWorktree = false
+                )
+            }
+            is GitRefDecoration.RemoteBranch -> {
+                RefChip(
+                    kind = RefChipKind.REMOTE_BRANCH,
+                    label = "${decoration.remote}/${decoration.name}",
+                    isHead = false,
+                    isLockedByOtherWorktree = false,
+                    tint = branchTint(branchName = decoration.name, selected = selected)
+                )
+            }
+            is GitRefDecoration.RemoteHead -> {
+                RefChip(
+                    kind = RefChipKind.REMOTE_HEAD,
+                    label = "${decoration.remote}/HEAD",
+                    isHead = false,
+                    isLockedByOtherWorktree = false
+                )
+            }
+            GitRefDecoration.Stash -> {
+                null
+            }
         }
     }
     return chips.sortedBy { chip -> chipOrder(chip = chip) }

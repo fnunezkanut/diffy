@@ -1,8 +1,13 @@
 package com.github.fnunezkanut.bbcloud.git.view
 
+import com.github.fnunezkanut.bbcloud.git.RebaseBackupEntry
+import com.github.fnunezkanut.bbcloud.git.RebaseBackupResult
 import com.github.fnunezkanut.bbcloud.git.WorktreeEntry
 
-/** Which commits the git view lists: local branches, tags and HEAD, plus remote-tracking refs when [includeRemotes] is true. */
+/**
+ * Which commits the git view lists: local branches, tags and HEAD, plus remote-tracking refs when [includeRemotes] is
+ * true. Refs outside `refs/heads`, `refs/remotes` and `refs/tags` are never listed.
+ */
 data class HistoryScope(val includeRemotes: Boolean)
 
 /**
@@ -22,8 +27,20 @@ sealed interface GitViewResult<out T> {
     data class Failure(val message: String) : GitViewResult<Nothing>
 }
 
-/** The identity `git commit` will record, from `git config user.name` and `user.email`. Either part may be blank. */
-data class GitCommitAuthor(val name: String, val email: String)
+/**
+ * The identity `git commit` will record, from `git config user.name` and `user.email`. Either part may be blank.
+ * [repositoryOverride] is true when this repository's own config (`git config --local`) sets either key.
+ */
+data class GitCommitAuthor(val name: String, val email: String, val repositoryOverride: Boolean = false)
+
+/**
+ * The commit identity split by where it comes from. [repositoryName] / [repositoryEmail] are the values in this
+ * repository's own config (null when unset). [inheritedName] / [inheritedEmail] are what git uses without them
+ * (global, system or included config); blank when unset.
+ */
+data class GitCommitAuthorSettings(val repositoryName: String?, val repositoryEmail: String?, val inheritedName: String, val inheritedEmail: String) {
+    val hasRepositoryOverride: Boolean get() = repositoryName != null || repositoryEmail != null
+}
 
 /** Whether `git branch -d` would accept a branch. [UNKNOWN] when the check failed. */
 enum class BranchMergeState {
@@ -40,6 +57,24 @@ data class GitPushRefStatus(val localBranch: String, val accepted: Boolean, val 
 
 /** The outcome of [GitViewDataSource.pushBranches]. */
 data class GitPushOutcome(val refs: List<GitPushRefStatus>, val trackingFailures: List<String>, val tagsPushed: Boolean?)
+
+/**
+ * One ref that contains a commit, from `git for-each-ref --contains`. [targetHash] is the commit for a branch and the
+ * peeled commit for an annotated tag; [annotatedTag] is true for a tag object.
+ */
+data class GitContainingRef(val fullName: String, val targetHash: String, val annotatedTag: Boolean)
+
+/**
+ * The successful outcome of [GitViewDataSource.squashCommits]. [rewritten] maps every old commit of the rewritten range
+ * (the squash and the recreated commits above it) to its new commit.
+ */
+data class GitSquashResult(val squashCommitHash: String, val newTipHash: String, val previousTipHash: String, val rewritten: Map<String, String>)
+
+/** One compare-and-swap ref update for [GitViewDataSource.updateRefs]. */
+data class GitRefUpdate(val fullName: String, val newHash: String, val expectedOldHash: String)
+
+/** The outcome of one [GitRefUpdate]; [reason] is git's error line when [updated] is false. */
+data class GitRefUpdateOutcome(val fullName: String, val updated: Boolean, val reason: String?)
 
 /** How far [GitViewDataSource.renameRemoteBranch] got. Failures carry git's error line. */
 sealed interface RemoteRenameOutcome {
@@ -88,6 +123,17 @@ interface GitViewDataSource {
     suspend fun loadFirstParentHistory(refNames: List<String>, limit: Int): GitViewResult<Set<String>>
 
     /**
+     * The number of merge commits on the first-parent history of [refName] (a full ref name such as
+     * `refs/remotes/origin/main`) committed in the last [sinceDays] days.
+     */
+    suspend fun loadFirstParentMergeCount(refName: String, sinceDays: Int): GitViewResult<Int>
+
+    /**
+     * The best common ancestor of [first] and [second], or null when the two histories have none.
+     */
+    suspend fun loadMergeBase(first: String, second: String): GitViewResult<String?>
+
+    /**
      * The hashes of at most [limit] commits that are reachable from a local branch but from no remote-tracking branch
      * (`git rev-list --branches --not --remotes`). An empty [remoteNames] returns an empty set without running git:
      * without a remote nothing can be pushed.
@@ -101,6 +147,33 @@ interface GitViewDataSource {
     suspend fun loadRemoteOnlyHashes(remoteNames: List<String>, limit: Int): GitViewResult<Set<String>>
 
     suspend fun loadStashes(): GitViewResult<List<GitStashEntry>>
+
+    /**
+     * The snapshots in `refs/diffy/backups`, newest first. Each snapshot pairs its `HEAD` ref with the `-wip` ref of the
+     * uncommitted tracked changes when one was saved.
+     */
+    suspend fun loadRebaseBackups(): GitViewResult<List<RebaseBackupEntry>>
+
+    /**
+     * The commit that the rebase backup ref [ref] currently points at
+     * (`git rev-parse --verify --quiet <ref>^{commit}`). A name that is not a backup ref fails without running git.
+     */
+    suspend fun resolveRebaseBackupRef(ref: String): GitViewResult<String>
+
+    /**
+     * Saves `HEAD` (and the uncommitted tracked changes) of pull request [pullRequestId] as a new backup snapshot,
+     * without pruning older snapshots. Used to make a rollback undoable.
+     */
+    suspend fun createRebaseBackup(pullRequestId: Long): GitViewResult<RebaseBackupResult.Created>
+
+    /** `git reset --hard <commitHash>`. An invalid [commitHash] fails without running git. */
+    suspend fun resetHard(commitHash: String): GitViewResult<Unit>
+
+    /**
+     * `git stash apply <commitHash>` for the `git stash create` commit of a backup. An invalid [commitHash] fails
+     * without running git.
+     */
+    suspend fun applyStashCommit(commitHash: String): GitViewResult<Unit>
 
     /**
      * The full commit hash that the stash [selector] (`stash@{N}`) currently points at
@@ -122,6 +195,31 @@ interface GitViewDataSource {
     suspend fun dropStash(selector: String): GitViewResult<Unit>
 
     suspend fun loadStatus(): GitViewResult<GitStatusSnapshot>
+
+    /**
+     * The hunks of [path] on one side: [staged] false compares the index with the working tree,
+     * true compares HEAD with the index. [originalPath] adds the old path of a staged rename so git can pair the two
+     * into one entry. Empty when that side has no changes.
+     */
+    suspend fun loadFileDiff(path: String, originalPath: String?, staged: Boolean): GitViewResult<GitFileDiff>
+
+    /** The synthetic all-added diff of an untracked file; a directory or a path outside the repository fails. */
+    suspend fun loadUntrackedFileDiff(path: String): GitViewResult<GitFileDiff>
+
+    /** True when git runs [path] through a clean/smudge filter (`git check-attr filter`), such as Git LFS. */
+    suspend fun hasFilterAttribute(path: String): GitViewResult<Boolean>
+
+    /**
+     * Stages only [hunk] of [path], identified in the index-vs-working-tree diff. [HunkWriteOutcome.Changed] when the
+     * diff or the index entry no longer matches; nothing is written in that case.
+     */
+    suspend fun stageHunk(path: String, hunk: GitDiffHunk): GitViewResult<HunkWriteOutcome>
+
+    /**
+     * Removes only [hunk] from the index version of [path], identified in the HEAD-vs-index diff. [originalPath] adds
+     * the old path of a staged rename. [HunkWriteOutcome.Changed] when the diff or index entry no longer matches.
+     */
+    suspend fun unstageHunk(path: String, originalPath: String?, hunk: GitDiffHunk): GitViewResult<HunkWriteOutcome>
 
     suspend fun loadWorktrees(): GitViewResult<List<WorktreeEntry>>
 
@@ -149,10 +247,84 @@ interface GitViewDataSource {
     suspend fun loadCommitAuthor(): GitViewResult<GitCommitAuthor>
 
     /**
+     * The repository's and inherited commit identities, for the commit author dialog. The repository values are null
+     * when this repository's config does not set them; the inherited values are blank when no global, system or
+     * included config sets them.
+     */
+    suspend fun loadCommitAuthorSettings(): GitViewResult<GitCommitAuthorSettings>
+
+    /**
+     * Sets `user.name` and `user.email` in this repository's config (`git config --local --replace-all`), so only this
+     * repository and its work trees commit with them.
+     */
+    suspend fun setRepositoryCommitAuthor(name: String, email: String): GitViewResult<Unit>
+
+    /**
+     * Removes `user.name` and `user.email` from this repository's config (`git config --local --unset-all`), so git
+     * uses the inherited identity again. Succeeds when a key was already absent.
+     */
+    suspend fun clearRepositoryCommitAuthor(): GitViewResult<Unit>
+
+    /**
      * The full message and the files changed by the commit [hash]: against the first parent for a merge commit, every
      * file for a root commit. Needs git 2.31 or newer (`--diff-merges=first-parent`). An invalid [hash] fails without running git.
      */
     suspend fun loadCommitDetail(hash: String): GitViewResult<GitCommitDetail>
+
+    /**
+     * The full raw messages of [hashes], keyed by full hash. An empty [hashes] returns an empty map without running
+     * git; a hash that is not a full hex object id fails without running git.
+     */
+    suspend fun loadCommitMessages(hashes: List<String>): GitViewResult<Map<String, String>>
+
+    /**
+     * The local branches, remote-tracking branches and tags that contain [commitHash] (`for-each-ref --contains`), with
+     * the commit each ref points at. An invalid [commitHash] fails without running git.
+     */
+    suspend fun loadRefsContaining(commitHash: String): GitViewResult<List<GitContainingRef>>
+
+    /**
+     * Fetches one [branch] of [remote] into its remote-tracking ref and returns that ref's commit. Returns null when
+     * the branch no longer exists on the remote; another failure is a [GitViewResult.Failure].
+     */
+    suspend fun fetchRemoteBranchTip(remote: String, branch: String): GitViewResult<String?>
+
+    /**
+     * Squashes the first-parent chain from [oldestHash] to [newestHash] into one commit and moves
+     * `refs/heads/<branch>` to it, recreating the commits up to [expectedTipHash] above it. Never touches the index,
+     * the working tree, a tag or a remote; never forces. Fails without moving the ref when the branch is not the
+     * current one, the tip is not [expectedTipHash], the commits are not one first-parent chain based on [baseHash],
+     * or any rewritten commit has more than one parent.
+     */
+    suspend fun squashCommits(
+        branch: String,
+        expectedTipHash: String,
+        newestHash: String,
+        oldestHash: String,
+        baseHash: String,
+        message: String
+    ): GitViewResult<GitSquashResult>
+
+    /**
+     * Runs each [updates] entry as an atomic compare-and-swap (`git update-ref <ref> <new> <old>`). Names outside
+     * `refs/heads/` and `refs/tags/`, and invalid hashes, are refused without running git. Every update is attempted
+     * unless an earlier one fails; the outcomes are returned in input order.
+     */
+    suspend fun updateRefs(updates: List<GitRefUpdate>, reason: String): GitViewResult<List<GitRefUpdateOutcome>>
+
+    /**
+     * `git push --porcelain --force-with-lease=refs/heads/<remoteBranch>:<expectedRemoteHash> <remote>
+     * refs/heads/<localBranch>:refs/heads/<remoteBranch>`. Refuses a pull request alias, a main/master branch and a
+     * protected branch ([isProtected] is the IDE setting for the remote branch) without running git. A per-ref
+     * rejection is a successful result; a connection, authentication or hook failure is a [GitViewResult.Failure].
+     */
+    suspend fun forcePushWithLease(
+        remote: String,
+        localBranch: String,
+        remoteBranch: String,
+        expectedRemoteHash: String,
+        isProtected: Boolean
+    ): GitViewResult<GitPushRefStatus>
 
     /**
      * `git commit` of the staged changes with [message]. On success the value is the number of files in the resulting

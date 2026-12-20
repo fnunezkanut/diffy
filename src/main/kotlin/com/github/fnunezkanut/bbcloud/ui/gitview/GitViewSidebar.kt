@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.git.MainBranchChooser
+import com.github.fnunezkanut.bbcloud.git.RebaseBackupEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitLogCommit
 import com.github.fnunezkanut.bbcloud.git.view.GitRefEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitRemoteProvider
@@ -58,6 +60,7 @@ import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.contextHelpForeground
 import com.github.fnunezkanut.bbcloud.ui.components.panelBackground
 import com.github.fnunezkanut.bbcloud.ui.components.treeInactiveSelectionBackground
+import kotlinx.datetime.TimeZone
 import org.jetbrains.jewel.bridge.retrieveColor
 import org.jetbrains.jewel.foundation.ExperimentalJewelApi
 import org.jetbrains.jewel.foundation.theme.JewelTheme
@@ -73,6 +76,7 @@ import org.jetbrains.jewel.ui.component.TextField
 import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import java.nio.file.Path
+import kotlin.time.Clock
 
 private val ROW_INDENT: Dp = 14.dp
 
@@ -92,8 +96,29 @@ internal fun sidebarRowBackground(highlighted: Boolean, contextMenuOpen: Boolean
     }
 }
 
+/** The two compare entries of the branch and commit context menus, in the same order everywhere. */
+internal fun MutableList<ContextMenuItem>.addCompareWithMainItems(onCompare: (CompareWithMainMode) -> Unit) {
+    add(
+        ContextMenuItemOption(
+            icon = AllIconsKeys.Actions.Diff,
+            actionType = null,
+            label = DiffyBundle.message("gitView.compareMain.menu"),
+            action = { onCompare(CompareWithMainMode.SINCE_BRANCHING) }
+        )
+    )
+    add(
+        ContextMenuItemOption(
+            icon = AllIconsKeys.Diff.Compare3LeftRight,
+            actionType = null,
+            label = DiffyBundle.message("gitView.compareMainTip.menu"),
+            action = { onCompare(CompareWithMainMode.WITH_MAIN_TIP) }
+        )
+    )
+}
+
 /**
- * The sidebar: Pull Requests, Local, Remotes, Tags and Stashes, each collapsible, with a name filter at the top. Pull
+ * The sidebar: Pull Requests, Local, Remotes, Tags, Stashes and Rebase Backups, each collapsible, with a name filter
+ * at the top. Pull
  * Requests is shown only for a repository with a Bitbucket remote; it starts collapsed and loads the first time it is
  * expanded. It lists the open pull requests, newest updated first, and clicking one opens it in its own PR work tree
  * window. The clicked row is highlighted and shows a spinner for five seconds. The row of the pull request whose work
@@ -106,9 +131,10 @@ internal fun sidebarRowBackground(highlighted: Boolean, contextMenuOpen: Boolean
  * clicking a stash asks to apply it; clicking any other entry also highlights its commit in the commit table. The
  * Remotes header shows the icon of the hosting service when every
  * remote is on it. Right-clicking a local branch offers Checkout (disabled for the current branch, while a checkout
- * or work tree detach runs, and while a merge, rebase, cherry-pick or revert is in progress), Branch (unless a merge,
+ * or work tree detach runs, and while a merge, rebase, cherry-pick or revert is in progress), Copy Branch Name, Branch (unless a merge,
  * rebase, cherry-pick or revert is in progress), Create Tag (under the same availability rule), Create Pull Request,
- * Attach to Work Tree (or Detach from Work Tree when a linked work tree holds the branch; disabled while a merge,
+ * Compare with main and Compare with main tip (both hidden for `main`, `master` and `<remote>/HEAD`), Attach to Work
+ * Tree (or Detach from Work Tree when a linked work tree holds the branch; disabled while a merge,
  * rebase, cherry-pick or revert is in progress) and, for a branch no existing worktree has checked out, Delete Branch.
  * Rename Branch sits directly above Delete Branch. It is hidden for `main` and `master`; for every other local
  * branch it is shown disabled while a merge, rebase, cherry-pick or revert is in progress, while another branch
@@ -116,13 +142,24 @@ internal fun sidebarRowBackground(highlighted: Boolean, contextMenuOpen: Boolean
  * Right-clicking a linked PR work tree row offers Open Directory (folder icon, hidden when the folder is missing) and
  * Remove PR Work Tree (delete icon). A missing PR work tree row offers only Remove PR Work Tree. The `diffy/pr<N>`
  * branch row under that work tree offers Remove PR Work Tree directly below Attach/Detach to Work Tree.
+ * Right-clicking an existing, non-bare work tree row offers Open in Another Window (IntelliJ project icon) above Open
+ * Directory: every linked work tree (disabled for this window's own work tree, while that window is being opened and
+ * while a detach or prune runs) and the main checkout when this window is a linked work tree. The branch row checked
+ * out by such a work tree offers the same item directly below Attach/Detach to Work Tree. It opens or focuses that
+ * work tree's window with its `visual.git` tab; a pull request work tree opens through the pull request flow with its
+ * pull request tab.
  * Right-clicking a branch under Remotes offers Checkout, Copy Branch Name,
- * Delete and Create Pull Request. Right-clicking a stash offers Apply Stash and Delete Stash.
+ * Delete, Create Pull Request, Compare with main and Compare with main tip. Right-clicking a stash offers Apply Stash and Delete Stash.
+ * Rebase Backups appears under Stashes when the clone has backups saved by "Rebase onto latest with AI". Clicking a
+ * backup selects it; double-clicking it, or right-clicking "Rollback to this backup", asks to reset the current work
+ * tree to it and restore its uncommitted changes. It is available only in the pull request's work tree or on its
+ * branch with no uncommitted changes and no git operation in progress.
  * Rows with a context menu use the IDE's inactive tree selection fill while the menu is open.
  * When the repository has at least one linked work tree, a "Cleanup All Work Trees" button sits at the bottom of the
  * sidebar; it removes every linked work tree (the work tree of this window last, closing it) after one confirmation
  * that warns about uncommitted changes.
  */
+
 @Composable
 internal fun GitViewSidebar(
     viewModel: GitViewViewModel,
@@ -132,6 +169,8 @@ internal fun GitViewSidebar(
     onCreateTag: (GitTagTarget) -> Unit,
     onDeleteTag: (GitRefEntry) -> Unit,
     onCreatePullRequest: (GitRefEntry) -> Unit,
+    /** Compares the right-clicked branch with the main branch. */
+    onCompareWithMain: (CompareWithMainTarget, CompareWithMainMode) -> Unit,
     /** Attaches the right-clicked local branch to a new work tree; see [attachWorktreeDecision]. */
     onAttachWorktree: (GitRefEntry) -> Unit,
     /** Detaches the right-clicked local branch from its work tree; see [detachWorktreeDecision]. */
@@ -141,6 +180,9 @@ internal fun GitViewSidebar(
     onRemoteBranchDelete: (GitRefEntry) -> Unit,
     onStashClick: (GitStashEntry) -> Unit,
     onStashDelete: (GitStashEntry) -> Unit,
+    onRebaseBackupSelect: (RebaseBackupEntry) -> Unit,
+    onRebaseBackupOpen: (RebaseBackupEntry) -> Unit,
+    onRebaseBackupRollback: (RebaseBackupEntry) -> Unit,
     onOpenWorktreeDirectory: (Path) -> Unit,
     onRemovePullRequestWorktree: (LocalWorktreeNode) -> Unit,
     onCleanupWorktrees: () -> Unit,
@@ -153,6 +195,9 @@ internal fun GitViewSidebar(
     val missingOnRemote = localBranchesMissingOnRemote(refs = state.refs)
     val syncBadges = branchSyncBadges(refs = state.refs, remoteNames = state.remoteNames)
     val tagCreationEnabled = tagCreationAvailable(state = state)
+    val rebaseBackupDateFormatter = remember { GitViewDateFormatter() }
+    val rebaseBackupNow = Clock.System.now()
+    val rebaseBackupZone = TimeZone.currentSystemDefault()
     Column(modifier = Modifier.fillMaxSize()) {
         SidebarFilter(value = state.sidebarFilter, onChange = viewModel::setSidebarFilter)
         Divider(orientation = Orientation.Horizontal)
@@ -236,6 +281,9 @@ internal fun GitViewSidebar(
                             collapsed = nodeCollapsed,
                             onToggle = { viewModel.toggleWorktreeNode(path = path) },
                             onOpenWorktreeDirectory = onOpenWorktreeDirectory,
+                            openInAnotherWindowOffered = worktreeWindowOpenOffered(node = node),
+                            openInAnotherWindowEnabled = worktreeWindowOpenEnabled(node = node, state = state),
+                            onOpenInAnotherWindow = { viewModel.openWorktreeInAnotherWindow(node = node) },
                             removeOffered = pullRequestWorktreeRemovalOffered(node = node),
                             removeEnabled = pullRequestWorktreeRemovalEnabled(state = state),
                             onRemovePullRequestWorktree = { onRemovePullRequestWorktree(node) },
@@ -265,6 +313,7 @@ internal fun GitViewSidebar(
                                 tagCreationEnabled = tagCreationEnabled,
                                 checkoutEnabled = localBranchCheckoutEnabled(ref = ref, state = state),
                                 onDelete = { onDeleteBranch(ref) },
+                                onCopyBranchName = { viewModel.copyBranchName(branchName = ref.shortName) },
                                 renameOffered = renameOffered(ref = ref),
                                 renameEnabled = localBranchRenameEnabled(ref = ref, state = state),
                                 onRename = { onRenameBranch(ref) },
@@ -273,11 +322,20 @@ internal fun GitViewSidebar(
                                 createPullRequestEnabled = state.repository.hasBitbucketRemote &&
                                     ref.shortName !in missingOnRemote,
                                 onCreatePullRequest = { onCreatePullRequest(ref) },
+                                compareWithMainOffered = compareWithMainOffered(ref = ref),
+                                onCompareWithMain = { mode -> onCompareWithMain(localBranchCompareTarget(ref = ref), mode) },
                                 attachWorktreeEnabled = worktreeAttachEnabled(ref = ref, state = state),
                                 onAttachWorktree = { onAttachWorktree(ref) },
                                 detachWorktree = branchShowsDetach(ref = ref, state = state),
                                 detachWorktreeEnabled = worktreeDetachEnabled(ref = ref, state = state),
                                 onDetachWorktree = { onDetachWorktree(ref) },
+                                openInAnotherWindowOffered = worktreeWindowOpenOfferedForBranch(
+                                    node = node,
+                                    ref = ref,
+                                    worktrees = state.worktrees
+                                ),
+                                openInAnotherWindowEnabled = worktreeWindowOpenEnabled(node = node, state = state),
+                                onOpenInAnotherWindow = { viewModel.openWorktreeInAnotherWindow(node = node) },
                                 removePullRequestWorktree = pullRequestWorktreeRemovalOfferedForBranch(
                                     node = node,
                                     ref = ref
@@ -310,7 +368,10 @@ internal fun GitViewSidebar(
                                 onCheckout = onRemoteBranchCheckout,
                                 onCopyBranchName = viewModel::copyBranchName,
                                 onDelete = onRemoteBranchDelete,
-                                onCreatePullRequest = onCreatePullRequest
+                                onCreatePullRequest = onCreatePullRequest,
+                                onCompareWithMain = { ref, mode ->
+                                    onCompareWithMain(remoteBranchCompareTarget(ref = ref), mode)
+                                }
                             )
                         }
                     }
@@ -386,6 +447,57 @@ internal fun GitViewSidebar(
                                 onClick = { onStashClick(stash) },
                                 contextMenuOpen = contextMenuOpen
                             )
+                        }
+                    }
+                }
+            }
+            if (state.rebaseBackups.isNotEmpty()) {
+                section(
+                    section = SidebarSection.REBASE_BACKUPS,
+                    titleKey = "gitView.sidebar.rebaseBackups",
+                    icon = AllIconsKeys.General.History,
+                    collapsed = SidebarSection.REBASE_BACKUPS in collapsed,
+                    onToggle = viewModel::toggleSidebarSection
+                ) {
+                    items(items = content.rebaseBackups, key = { backup -> "rebase-backup:${backup.headRef}" }) { backup ->
+                        val availability = rebaseBackupRollbackAvailability(state = state, entry = backup)
+                        val label = rebaseBackupLabel(
+                            entry = backup,
+                            formattedDate = rebaseBackupDateFormatter.format(
+                                instant = backup.createdAt,
+                                now = rebaseBackupNow,
+                                timeZone = rebaseBackupZone
+                            )
+                        )
+                        CompositionLocalProvider(LocalContextMenuRepresentation provides ContextMenuRepresentation) {
+                            SidebarContextMenuArea(
+                                items = {
+                                    listOf(
+                                        ContextMenuItemOption(
+                                            icon = AllIconsKeys.Actions.Rollback,
+                                            actionType = null,
+                                            label = DiffyBundle.message("gitView.sidebar.rebaseBackup.rollback"),
+                                            enabled = availability == RebaseBackupRollbackAvailability.AVAILABLE,
+                                            action = { onRebaseBackupRollback(backup) }
+                                        )
+                                    )
+                                }
+                            ) { contextMenuOpen ->
+                                if (contextMenuOpen) {
+                                    LaunchedEffect(backup.headRef) {
+                                        onRebaseBackupSelect(backup)
+                                    }
+                                }
+                                SidebarRow(
+                                    depth = 1,
+                                    text = label,
+                                    muted = state.rebaseBackupRollbackInProgress,
+                                    highlighted = state.selectedRebaseBackupRef == backup.headRef,
+                                    onClick = { onRebaseBackupSelect(backup) },
+                                    onDoubleClick = { onRebaseBackupOpen(backup) },
+                                    contextMenuOpen = contextMenuOpen
+                                )
+                            }
                         }
                     }
                 }
@@ -620,6 +732,9 @@ private fun WorktreeNodeRow(
     collapsed: Boolean,
     onToggle: () -> Unit,
     onOpenWorktreeDirectory: (Path) -> Unit,
+    openInAnotherWindowOffered: Boolean,
+    openInAnotherWindowEnabled: Boolean,
+    onOpenInAnotherWindow: () -> Unit,
     removeOffered: Boolean,
     removeEnabled: Boolean,
     onRemovePullRequestWorktree: () -> Unit,
@@ -630,6 +745,17 @@ private fun WorktreeNodeRow(
         SidebarContextMenuArea(
             items = {
                 buildList {
+                    if (openInAnotherWindowOffered) {
+                        add(
+                            ContextMenuItemOption(
+                                icon = AllIconsKeys.Nodes.IdeaProject,
+                                actionType = null,
+                                enabled = openInAnotherWindowEnabled,
+                                label = DiffyBundle.message("gitView.sidebar.worktree.openInAnotherWindow"),
+                                action = onOpenInAnotherWindow
+                            )
+                        )
+                    }
                     if (!node.location.isMissing) {
                         add(
                             ContextMenuItemOption(
@@ -725,18 +851,24 @@ private fun LocalBranchRow(
     tagCreationEnabled: Boolean,
     checkoutEnabled: Boolean,
     createPullRequestEnabled: Boolean,
+    compareWithMainOffered: Boolean,
     attachWorktreeEnabled: Boolean,
     detachWorktree: Boolean,
     detachWorktreeEnabled: Boolean,
     onDelete: () -> Unit,
+    onCopyBranchName: () -> Unit,
     renameOffered: Boolean,
     renameEnabled: Boolean,
     onRename: () -> Unit,
     onBranch: () -> Unit,
     onCreateTag: () -> Unit,
     onCreatePullRequest: () -> Unit,
+    onCompareWithMain: (CompareWithMainMode) -> Unit,
     onAttachWorktree: () -> Unit,
     onDetachWorktree: () -> Unit,
+    openInAnotherWindowOffered: Boolean,
+    openInAnotherWindowEnabled: Boolean,
+    onOpenInAnotherWindow: () -> Unit,
     removePullRequestWorktree: Boolean,
     removePullRequestWorktreeEnabled: Boolean,
     onRemovePullRequestWorktree: () -> Unit,
@@ -761,6 +893,14 @@ private fun LocalBranchRow(
                             enabled = checkoutEnabled,
                             label = DiffyBundle.message("gitView.sidebar.branch.checkout"),
                             action = { onCheckout(LocalBranchCheckoutTrigger.CONTEXT_MENU) }
+                        )
+                    )
+                    add(
+                        ContextMenuItemOption(
+                            icon = AllIconsKeys.Actions.Copy,
+                            actionType = null,
+                            label = DiffyBundle.message("gitView.sidebar.branch.copyName"),
+                            action = onCopyBranchName
                         )
                     )
                     if (branchActionEnabled) {
@@ -792,6 +932,9 @@ private fun LocalBranchRow(
                             action = onCreatePullRequest
                         )
                     )
+                    if (compareWithMainOffered) {
+                        addCompareWithMainItems(onCompare = onCompareWithMain)
+                    }
                     if (detachWorktree) {
                         add(
                             ContextMenuItemOption(
@@ -810,6 +953,17 @@ private fun LocalBranchRow(
                                 enabled = attachWorktreeEnabled,
                                 label = DiffyBundle.message("gitView.sidebar.branch.attachWorktree"),
                                 action = onAttachWorktree
+                            )
+                        )
+                    }
+                    if (openInAnotherWindowOffered) {
+                        add(
+                            ContextMenuItemOption(
+                                icon = AllIconsKeys.Nodes.IdeaProject,
+                                actionType = null,
+                                enabled = openInAnotherWindowEnabled,
+                                label = DiffyBundle.message("gitView.sidebar.worktree.openInAnotherWindow"),
+                                action = onOpenInAnotherWindow
                             )
                         )
                     }
@@ -887,7 +1041,8 @@ private fun RemoteNode(
     onCheckout: (GitRefEntry) -> Unit,
     onCopyBranchName: (String) -> Unit,
     onDelete: (GitRefEntry) -> Unit,
-    onCreatePullRequest: (GitRefEntry) -> Unit
+    onCreatePullRequest: (GitRefEntry) -> Unit,
+    onCompareWithMain: (GitRefEntry, CompareWithMainMode) -> Unit
 ) {
     when (node) {
         is RemoteRefNode.Leaf -> {
@@ -897,34 +1052,48 @@ private fun RemoteNode(
                 CompositionLocalProvider(LocalContextMenuRepresentation provides ContextMenuRepresentation) {
                     SidebarContextMenuArea(
                         items = {
-                            listOf(
-                                ContextMenuItemOption(
-                                    icon = AllIconsKeys.Actions.CheckOut,
-                                    actionType = null,
-                                    label = DiffyBundle.message("gitView.sidebar.remoteBranch.checkout"),
-                                    action = { onCheckout(node.ref) }
-                                ),
-                                ContextMenuItemOption(
-                                    icon = AllIconsKeys.Actions.Copy,
-                                    actionType = null,
-                                    label = DiffyBundle.message("gitView.sidebar.remoteBranch.copyName"),
-                                    action = { onCopyBranchName(remoteBranchName(ref = node.ref)) }
-                                ),
-                                ContextMenuItemOption(
-                                    icon = AllIconsKeys.General.Delete,
-                                    actionType = null,
-                                    enabled = deleteEnabled,
-                                    label = DiffyBundle.message("gitView.sidebar.remoteBranch.delete"),
-                                    action = { onDelete(node.ref) }
-                                ),
-                                ContextMenuItemOption(
-                                    icon = DiffyPluginIcons.pr,
-                                    actionType = null,
-                                    enabled = createPullRequestRemoteName != null && node.ref.remote == createPullRequestRemoteName,
-                                    label = DiffyBundle.message("main.pullRequests.create"),
-                                    action = { onCreatePullRequest(node.ref) }
+                            buildList {
+                                add(
+                                    ContextMenuItemOption(
+                                        icon = AllIconsKeys.Actions.CheckOut,
+                                        actionType = null,
+                                        label = DiffyBundle.message("gitView.sidebar.remoteBranch.checkout"),
+                                        action = { onCheckout(node.ref) }
+                                    )
                                 )
-                            )
+                                add(
+                                    ContextMenuItemOption(
+                                        icon = AllIconsKeys.Actions.Copy,
+                                        actionType = null,
+                                        label = DiffyBundle.message("gitView.sidebar.remoteBranch.copyName"),
+                                        action = { onCopyBranchName(remoteBranchName(ref = node.ref)) }
+                                    )
+                                )
+                                add(
+                                    ContextMenuItemOption(
+                                        icon = AllIconsKeys.General.Delete,
+                                        actionType = null,
+                                        enabled = deleteEnabled,
+                                        label = DiffyBundle.message("gitView.sidebar.remoteBranch.delete"),
+                                        action = { onDelete(node.ref) }
+                                    )
+                                )
+                                add(
+                                    ContextMenuItemOption(
+                                        icon = DiffyPluginIcons.pr,
+                                        actionType = null,
+                                        enabled = createPullRequestRemoteName != null &&
+                                            node.ref.remote == createPullRequestRemoteName,
+                                        label = DiffyBundle.message("main.pullRequests.create"),
+                                        action = { onCreatePullRequest(node.ref) }
+                                    )
+                                )
+                                if (compareWithMainOffered(ref = node.ref)) {
+                                    addCompareWithMainItems(
+                                        onCompare = { mode -> onCompareWithMain(node.ref, mode) }
+                                    )
+                                }
+                            }
                         }
                     ) { contextMenuOpen ->
                         SidebarRow(
@@ -959,7 +1128,8 @@ private fun RemoteNode(
                         onCheckout = onCheckout,
                         onCopyBranchName = onCopyBranchName,
                         onDelete = onDelete,
-                        onCreatePullRequest = onCreatePullRequest
+                        onCreatePullRequest = onCreatePullRequest,
+                        onCompareWithMain = onCompareWithMain
                     )
                 }
             }

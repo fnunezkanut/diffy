@@ -133,12 +133,18 @@ private class JdkOAuthCallbackServer(private val server: HttpServer, private val
         respondRedirect(exchange = exchange)
 
         val result = when {
-            hasError -> OAuthCallbackResult.Denied(
-                error = params["error"].orEmpty(),
-                description = params["error_description"]
-            )
-            hasCode -> OAuthCallbackResult.Code(code = params["code"].orEmpty())
-            else -> OAuthCallbackResult.Invalid(reason = "no code or error in callback")
+            hasError -> {
+                OAuthCallbackResult.Denied(
+                    error = params["error"].orEmpty(),
+                    description = params["error_description"]
+                )
+            }
+            hasCode -> {
+                OAuthCallbackResult.Code(code = params["code"].orEmpty())
+            }
+            else -> {
+                OAuthCallbackResult.Invalid(reason = "no code or error in callback")
+            }
         }
         callbackDeferred.complete(result)
     }

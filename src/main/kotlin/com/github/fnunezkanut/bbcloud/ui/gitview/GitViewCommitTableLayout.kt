@@ -34,13 +34,23 @@ data class GitViewCommitTableLayout(
     /** Returns a layout with [column] set to the clamped [widthDp]; all other column choices are preserved. */
     fun withWidthDp(column: GitViewCommitColumn, widthDp: Int): GitViewCommitTableLayout {
         return when (column) {
-            GitViewCommitColumn.GRAPH -> copy(graphWidthDp = widthDp.coerceIn(MIN_GRAPH_WIDTH_DP, MAX_GRAPH_WIDTH_DP))
-            GitViewCommitColumn.DATE -> copy(dateWidthDp = widthDp.coerceIn(MIN_DATE_WIDTH_DP, MAX_DATE_WIDTH_DP))
-            GitViewCommitColumn.AUTHOR -> copy(authorWidthDp = widthDp.coerceIn(MIN_AUTHOR_WIDTH_DP, MAX_AUTHOR_WIDTH_DP))
-            GitViewCommitColumn.COMMIT -> copy(commitWidthDp = widthDp.coerceIn(MIN_COMMIT_WIDTH_DP, MAX_COMMIT_WIDTH_DP))
-            GitViewCommitColumn.DESCRIPTION -> copy(
-                descriptionWidthDp = widthDp.coerceIn(MIN_DESCRIPTION_WIDTH_DP, MAX_DESCRIPTION_WIDTH_DP)
-            )
+            GitViewCommitColumn.GRAPH -> {
+                copy(graphWidthDp = widthDp.coerceIn(MIN_GRAPH_WIDTH_DP, MAX_GRAPH_WIDTH_DP))
+            }
+            GitViewCommitColumn.DATE -> {
+                copy(dateWidthDp = widthDp.coerceIn(MIN_DATE_WIDTH_DP, MAX_DATE_WIDTH_DP))
+            }
+            GitViewCommitColumn.AUTHOR -> {
+                copy(authorWidthDp = widthDp.coerceIn(MIN_AUTHOR_WIDTH_DP, MAX_AUTHOR_WIDTH_DP))
+            }
+            GitViewCommitColumn.COMMIT -> {
+                copy(commitWidthDp = widthDp.coerceIn(MIN_COMMIT_WIDTH_DP, MAX_COMMIT_WIDTH_DP))
+            }
+            GitViewCommitColumn.DESCRIPTION -> {
+                copy(
+                    descriptionWidthDp = widthDp.coerceIn(MIN_DESCRIPTION_WIDTH_DP, MAX_DESCRIPTION_WIDTH_DP)
+                )
+            }
         }
     }
 

@@ -13,7 +13,6 @@ import com.intellij.openapi.project.Project
 
 /** Persists and exposes the viewed state of changed files for one pull-request worktree project. */
 @Service(Service.Level.PROJECT)
-// State name kept as "BbCloud..." so existing user settings keep loading.
 @State(name = "BbCloudViewedFiles", storages = [Storage("bbcloud-viewed-files.xml")])
 class DiffyPullRequestViewedFiles(private val project: Project) : SimplePersistentStateComponent<DiffyPullRequestViewedFiles.State>(State()) {
     /** The persisted state of viewed file keys and their source-branch revisions. */

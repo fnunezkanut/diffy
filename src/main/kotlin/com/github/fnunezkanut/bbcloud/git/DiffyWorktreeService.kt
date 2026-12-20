@@ -513,12 +513,16 @@ class DiffyWorktreeService {
                         branchName = branchName
                     )
                 ) {
-                    is BranchTipForDeletion.Ready -> deleteBranch(
-                        sourceProject = sourceProject,
-                        sourceCheckoutRoot = normalizedSource,
-                        branchName = branchName
-                    )
-                    is BranchTipForDeletion.Terminal -> precheck.result
+                    is BranchTipForDeletion.Ready -> {
+                        deleteBranch(
+                            sourceProject = sourceProject,
+                            sourceCheckoutRoot = normalizedSource,
+                            branchName = branchName
+                        )
+                    }
+                    is BranchTipForDeletion.Terminal -> {
+                        precheck.result
+                    }
                 }
             }
         }

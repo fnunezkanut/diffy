@@ -4,6 +4,7 @@ import com.github.fnunezkanut.bbcloud.bitbucket.DiffyOpenPullRequestService
 import com.github.fnunezkanut.bbcloud.cache.PullRequestCacheRefresh
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeOpener
+import com.intellij.openapi.diagnostic.logger
 
 /**
  * The production [GitViewPullRequestSource]. The listing is one page of 50 pull requests of every state, so an open pull
@@ -39,5 +40,19 @@ internal class PlatformGitViewPullRequestSource(
 
     override fun openPullRequest(workspace: String, repoSlug: String, prNumber: Long) {
         worktreeOpener().openInBackground(workspace = workspace, repoSlug = repoSlug, prNumber = prNumber)
+    }
+
+    override suspend fun loadMainBranchName(workspace: String, repoSlug: String): String? {
+        if (!configurationService().isConfigured()) {
+            LOG.info("Visual Git compare with main: Bitbucket is not configured, using the local heuristic")
+            return null
+        }
+        return openPullRequestService().mainBranchNameFor(workspace = workspace, repoSlug = repoSlug)
+            ?.trim()
+            ?.takeIf { name -> name.isNotEmpty() }
+    }
+
+    companion object {
+        private val LOG = logger<PlatformGitViewPullRequestSource>()
     }
 }

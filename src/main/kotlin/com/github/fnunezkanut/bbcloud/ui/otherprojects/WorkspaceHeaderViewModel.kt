@@ -55,7 +55,7 @@ class WorkspaceHeaderViewModel(private val onRefreshRequested: () -> Unit, priva
     /**
      * Updates the open-count pill from a pull request list's counts callback. [openCount] is the number of visible open
      * rows after the Exclude filters, so toggling an Exclude checkbox that hides open rows updates the pill. The pill is
-     * hidden on the Hidden, Loading, and Error cards, 
+     * hidden on the Hidden, Loading, and Error cards,
      */
     fun setOpenCount(openCount: Int, card: PullRequestsCard) {
         setOpenCount(

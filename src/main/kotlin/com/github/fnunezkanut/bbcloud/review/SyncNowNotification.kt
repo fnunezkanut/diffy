@@ -11,71 +11,87 @@ data class SyncNowNotification(val title: String, val content: String?, val type
 /** Builds the balloon of a finished sync from [outcome], or null when nothing should be shown. */
 internal fun syncNowNotificationOf(state: BehindDestinationBarUiState, outcome: SyncNowOutcome): SyncNowNotification? {
     return when (outcome) {
-        is SyncNowOutcome.Pushed -> SyncNowNotification(
-            title = DiffyBundle.message(
-                "worktree.behindDestinationBar.syncNow.success.title",
-                state.destinationBranch,
-                state.sourceBranch
-            ),
-            content = null,
-            type = NotificationType.INFORMATION
-        )
-        SyncNowOutcome.AlreadyUpToDate -> SyncNowNotification(
-            title = DiffyBundle.message(
-                "worktree.behindDestinationBar.syncNow.upToDate",
-                state.destinationBranch
-            ),
-            content = null,
-            type = NotificationType.INFORMATION
-        )
-        is SyncNowOutcome.NotReady -> SyncNowNotification(
-            title = DiffyBundle.message("worktree.behindDestinationBar.syncNow.failed.title"),
-            content = notReadyMessage(state = state, reason = outcome.reason),
-            type = NotificationType.WARNING
-        )
-        SyncNowOutcome.FetchFailed -> SyncNowNotification(
-            title = DiffyBundle.message("worktree.behindDestinationBar.syncNow.failed.title"),
-            content = DiffyBundle.message(
-                "worktree.behindDestinationBar.syncNow.fetchFailed",
-                state.destinationBranch,
-                state.sourceBranch
-            ),
-            type = NotificationType.WARNING
-        )
-        SyncNowOutcome.Conflicts -> SyncNowNotification(
-            title = DiffyBundle.message("worktree.behindDestinationBar.syncNow.failed.title"),
-            content = DiffyBundle.message(
-                "worktree.behindDestinationBar.syncNow.conflicts",
-                state.destinationBranch,
-                state.sourceBranch
-            ),
-            type = NotificationType.WARNING
-        )
-        SyncNowOutcome.CheckFailed -> SyncNowNotification(
-            title = DiffyBundle.message("worktree.behindDestinationBar.syncNow.failed.title"),
-            content = DiffyBundle.message("worktree.behindDestinationBar.syncNow.checkFailed"),
-            type = NotificationType.WARNING
-        )
-        is SyncNowOutcome.MergeFailed -> SyncNowNotification(
-            title = DiffyBundle.message("worktree.behindDestinationBar.syncNow.mergeFailed.title"),
-            content = DiffyBundle.message(
-                if (outcome.aborted) {
-                    "worktree.behindDestinationBar.syncNow.mergeFailed.aborted"
-                } else {
-                    "worktree.behindDestinationBar.syncNow.mergeFailed.notAborted"
-                },
-                detailOrGeneric(gitMessage = outcome.gitMessage)
-            ),
-            type = NotificationType.ERROR
-        )
-        is SyncNowOutcome.PushFailed -> SyncNowNotification(
-            title = DiffyBundle.message("worktree.behindDestinationBar.syncNow.pushFailed.title"),
-            content = DiffyBundle.message(
-                "worktree.behindDestinationBar.syncNow.pushFailed",
-                detailOrGeneric(gitMessage = outcome.gitMessage)
-            ),
-            type = NotificationType.ERROR
-        )
+        is SyncNowOutcome.Pushed -> {
+            SyncNowNotification(
+                title = DiffyBundle.message(
+                    "worktree.behindDestinationBar.syncNow.success.title",
+                    state.destinationBranch,
+                    state.sourceBranch
+                ),
+                content = null,
+                type = NotificationType.INFORMATION
+            )
+        }
+        SyncNowOutcome.AlreadyUpToDate -> {
+            SyncNowNotification(
+                title = DiffyBundle.message(
+                    "worktree.behindDestinationBar.syncNow.upToDate",
+                    state.destinationBranch
+                ),
+                content = null,
+                type = NotificationType.INFORMATION
+            )
+        }
+        is SyncNowOutcome.NotReady -> {
+            SyncNowNotification(
+                title = DiffyBundle.message("worktree.behindDestinationBar.syncNow.failed.title"),
+                content = notReadyMessage(state = state, reason = outcome.reason),
+                type = NotificationType.WARNING
+            )
+        }
+        SyncNowOutcome.FetchFailed -> {
+            SyncNowNotification(
+                title = DiffyBundle.message("worktree.behindDestinationBar.syncNow.failed.title"),
+                content = DiffyBundle.message(
+                    "worktree.behindDestinationBar.syncNow.fetchFailed",
+                    state.destinationBranch,
+                    state.sourceBranch
+                ),
+                type = NotificationType.WARNING
+            )
+        }
+        SyncNowOutcome.Conflicts -> {
+            SyncNowNotification(
+                title = DiffyBundle.message("worktree.behindDestinationBar.syncNow.failed.title"),
+                content = DiffyBundle.message(
+                    "worktree.behindDestinationBar.syncNow.conflicts",
+                    state.destinationBranch,
+                    state.sourceBranch
+                ),
+                type = NotificationType.WARNING
+            )
+        }
+        SyncNowOutcome.CheckFailed -> {
+            SyncNowNotification(
+                title = DiffyBundle.message("worktree.behindDestinationBar.syncNow.failed.title"),
+                content = DiffyBundle.message("worktree.behindDestinationBar.syncNow.checkFailed"),
+                type = NotificationType.WARNING
+            )
+        }
+        is SyncNowOutcome.MergeFailed -> {
+            SyncNowNotification(
+                title = DiffyBundle.message("worktree.behindDestinationBar.syncNow.mergeFailed.title"),
+                content = DiffyBundle.message(
+                    if (outcome.aborted) {
+                        "worktree.behindDestinationBar.syncNow.mergeFailed.aborted"
+                    } else {
+                        "worktree.behindDestinationBar.syncNow.mergeFailed.notAborted"
+                    },
+                    detailOrGeneric(gitMessage = outcome.gitMessage)
+                ),
+                type = NotificationType.ERROR
+            )
+        }
+        is SyncNowOutcome.PushFailed -> {
+            SyncNowNotification(
+                title = DiffyBundle.message("worktree.behindDestinationBar.syncNow.pushFailed.title"),
+                content = DiffyBundle.message(
+                    "worktree.behindDestinationBar.syncNow.pushFailed",
+                    detailOrGeneric(gitMessage = outcome.gitMessage)
+                ),
+                type = NotificationType.ERROR
+            )
+        }
     }
 }
 

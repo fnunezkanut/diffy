@@ -1,8 +1,11 @@
 package com.github.fnunezkanut.bbcloud.ui.main
 
 import io.kotest.assertions.assertSoftly
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
@@ -138,5 +141,89 @@ class PullRequestChangesTreeTest {
             commentCount = 0,
             statusColorArgb = null
         )
+    }
+
+    @Nested
+    inner class RowsInTreeOrder {
+        @Test
+        fun `rowsInTreeOrder - should be empty for no rows`() {
+            // WHEN
+            val ordered = rowsInTreeOrder(rows = emptyList())
+
+            // THEN
+            ordered shouldBe emptyList()
+        }
+
+        @Test
+        fun `rowsInTreeOrder - should sort the root files by name`() {
+            // GIVEN
+            val rows = listOf(rowFor("b.kt").copy(changeId = 0), rowFor("a.kt").copy(changeId = 1))
+
+            // WHEN
+            val ordered = rowsInTreeOrder(rows = rows)
+
+            // THEN
+            ordered.map { row -> row.relativePath } shouldContainExactly listOf("a.kt", "b.kt")
+        }
+
+        @Test
+        fun `rowsInTreeOrder - should put directory files before root files`() {
+            // GIVEN
+            val rows = listOf(rowFor("ARCHITECTURE.md"), rowFor("src/x/Y.kt"))
+
+            // WHEN
+            val ordered = rowsInTreeOrder(rows = rows)
+
+            // THEN
+            ordered.map { row -> row.relativePath } shouldContainExactly listOf("src/x/Y.kt", "ARCHITECTURE.md")
+        }
+
+        @Test
+        fun `rowsInTreeOrder - should walk sub-directories before the files of the same level`() {
+            // GIVEN
+            val rows = listOf(
+                rowFor("b/1.kt"),
+                rowFor("a/3.kt"),
+                rowFor("a/z/2.kt")
+            )
+
+            // WHEN
+            val ordered = rowsInTreeOrder(rows = rows)
+
+            // THEN
+            ordered.map { row -> row.relativePath } shouldContainExactly listOf("a/z/2.kt", "a/3.kt", "b/1.kt")
+        }
+
+        @Test
+        fun `rowsInTreeOrder - should keep the change id of each row`() {
+            // GIVEN
+            val rows = listOf(
+                rowFor("b.kt").copy(changeId = 7),
+                rowFor("a.kt").copy(changeId = 3)
+            )
+
+            // WHEN
+            val ordered = rowsInTreeOrder(rows = rows)
+
+            // THEN
+            ordered.map { row -> row.changeId } shouldContainExactly listOf(3, 7)
+        }
+
+        @Test
+        fun `rowsInTreeOrder - should append a row with an empty path and keep every row`() {
+            // GIVEN
+            val rootRow = rowFor("src/App.kt")
+            val emptyPathRow = rowFor("").copy(changeId = 5)
+
+            // WHEN
+            val ordered = rowsInTreeOrder(rows = listOf(rootRow, emptyPathRow))
+
+            // THEN
+            assertSoftly {
+                ordered shouldHaveSize 2
+                ordered.last() shouldBe emptyPathRow
+                ordered.first() shouldBe rootRow
+            }
+        }
     }
 }

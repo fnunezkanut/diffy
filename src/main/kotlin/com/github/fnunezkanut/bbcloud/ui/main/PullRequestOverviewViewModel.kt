@@ -285,21 +285,27 @@ class PullRequestOverviewViewModel(
 
     private fun renderBuilds(builds: List<PullRequestBuildStatus>?) {
         val section = when {
-            builds == null -> BuildsSectionState(
-                title = DiffyBundle.message("main.branch.builds.title"),
-                isExpanded = state.value.builds.isExpanded,
-                message = DiffyBundle.message("main.branch.builds.error")
-            )
-            builds.isEmpty() -> BuildsSectionState(
-                title = DiffyBundle.message("main.branch.builds.title"),
-                isExpanded = state.value.builds.isExpanded,
-                message = DiffyBundle.message("main.branch.builds.empty")
-            )
-            else -> BuildsSectionState(
-                title = buildsSummaryText(BuildStatusSummary.of(builds)),
-                isExpanded = state.value.builds.isExpanded,
-                rows = builds.map { build -> toBuildRow(build) }
-            )
+            builds == null -> {
+                BuildsSectionState(
+                    title = DiffyBundle.message("main.branch.builds.title"),
+                    isExpanded = state.value.builds.isExpanded,
+                    message = DiffyBundle.message("main.branch.builds.error")
+                )
+            }
+            builds.isEmpty() -> {
+                BuildsSectionState(
+                    title = DiffyBundle.message("main.branch.builds.title"),
+                    isExpanded = state.value.builds.isExpanded,
+                    message = DiffyBundle.message("main.branch.builds.empty")
+                )
+            }
+            else -> {
+                BuildsSectionState(
+                    title = buildsSummaryText(BuildStatusSummary.of(builds)),
+                    isExpanded = state.value.builds.isExpanded,
+                    rows = builds.map { build -> toBuildRow(build) }
+                )
+            }
         }
         state.value = state.value.copy(builds = section)
     }

@@ -394,19 +394,23 @@ private fun AuthenticationStatus(state: SettingsUiState) {
     val method = state.authenticationMethod
     val text = AuthenticationStatusText.build(method = method, workspaceSlug = state.workspaceSlug)
     when (method) {
-        DiffyAuthenticationMethod.None -> StatusContent(
-            icon = AllIconsKeys.General.Warning,
-            iconDescription = "Not authenticated",
-            text = text,
-            color = JewelTheme.globalColors.text.warning
-        )
+        DiffyAuthenticationMethod.None -> {
+            StatusContent(
+                icon = AllIconsKeys.General.Warning,
+                iconDescription = "Not authenticated",
+                text = text,
+                color = JewelTheme.globalColors.text.warning
+            )
+        }
 
-        DiffyAuthenticationMethod.OAuth -> StatusContent(
-            icon = AllIconsKeys.General.InspectionsOK,
-            iconDescription = "Authenticated with OAuth",
-            text = text,
-            color = OAUTH_COLOR
-        )
+        DiffyAuthenticationMethod.OAuth -> {
+            StatusContent(
+                icon = AllIconsKeys.General.InspectionsOK,
+                iconDescription = "Authenticated with OAuth",
+                text = text,
+                color = OAUTH_COLOR
+            )
+        }
     }
 }
 

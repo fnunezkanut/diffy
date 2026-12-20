@@ -64,9 +64,9 @@ import org.jetbrains.jewel.ui.theme.outlinedButtonStyle
  * a double click opens its diff (HEAD against the working tree) in the IntelliJ diff viewer. Conflicted files cannot
  * be staged here; an Open Merge Tool link opens the IntelliJ conflict resolver.
  *
- * Checked rows (fully or partially staged) are the selection for the header's Stash selected, Discard selected and
- * Delete selected actions. Stash selected is the only stash entry point and stashes only the checked files; the action
- * buttons are right-aligned. Right-clicking a row selects it and offers Discard changes, Remove file, Jump to source
+ * Checked rows (fully or partially staged) are the selection for the Stash selected, Discard selected and Delete
+ * selected actions. Stash selected is the only stash entry point and stashes only the checked files; the action buttons
+ * sit right-aligned under the list. Right-clicking a row selects it and offers Discard changes, Remove file, Jump to source
  * and Show diff for that row only. Discard and Remove always ask for confirmation, and Remove only accepts new files.
  */
 @Composable
@@ -101,61 +101,6 @@ internal fun GitViewFileList(viewModel: GitViewViewModel, actions: GitViewScreen
                     onClick = { actions.onPlatformAction(GitViewPlatformAction.RESOLVE_CONFLICTS) }
                 )
             }
-            if (selection.checked.isNotEmpty()) {
-                PendingFileActionButton(
-                    label = DiffyBundle.message("gitView.files.stashSelected"),
-                    iconKey = AllIconsKeys.Vcs.ShelveSilent,
-                    borderColor = fileKindColor(kind = PendingFileIconKind.MODIFIED),
-                    enabled = stashEnabled,
-                    disabledTooltip = if (selection.stashable.isEmpty()) {
-                        DiffyBundle.message("gitView.files.stashSelected.disabled")
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        LOG.info("User clicked Stash selected in the Visual Git: count=${selection.stashable.size}")
-                        actions.onStashRequested()
-                    }
-                )
-                val discardEnabled = selection.discardable.isNotEmpty() && actionsEnabled
-                PendingFileActionButton(
-                    label = DiffyBundle.message("gitView.files.discardSelected"),
-                    iconKey = AllIconsKeys.Actions.Rollback,
-                    borderColor = fileKindColor(kind = PendingFileIconKind.DELETED),
-                    enabled = discardEnabled,
-                    disabledTooltip = if (selection.discardable.isEmpty()) {
-                        DiffyBundle.message("gitView.files.discardSelected.disabled")
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        LOG.info("User clicked Discard selected in the Visual Git: count=${selection.discardable.size}")
-                        actions.onDiscardRequested(
-                            selection.discardable.map { entry -> entry.path },
-                            selection.checked.size - selection.discardable.size
-                        )
-                    }
-                )
-                val deleteEnabled = selection.removable.isNotEmpty() && actionsEnabled
-                PendingFileActionButton(
-                    label = DiffyBundle.message("gitView.files.deleteSelected"),
-                    iconKey = AllIconsKeys.Actions.GC,
-                    borderColor = fileKindColor(kind = PendingFileIconKind.CONFLICTED),
-                    enabled = deleteEnabled,
-                    disabledTooltip = if (selection.removable.isEmpty()) {
-                        DiffyBundle.message("gitView.files.deleteSelected.disabled")
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        LOG.info("User clicked Delete selected in the Visual Git: count=${selection.removable.size}")
-                        actions.onRemoveRequested(
-                            selection.removable.map { entry -> entry.path },
-                            selection.checked.size - selection.removable.size
-                        )
-                    }
-                )
-            }
         }
         if (entries.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -165,20 +110,31 @@ internal fun GitViewFileList(viewModel: GitViewViewModel, actions: GitViewScreen
         }
         LazyColumn(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .weight(weight = 1f)
                 .focusRequester(focusRequester)
                 .focusable()
                 .onKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                     val current = entries.indexOfFirst { entry -> entry.path == state.selectedStatusPath }
                     when (event.key) {
-                        Key.DirectionDown -> entries.getOrNull((current + 1).coerceAtMost(entries.lastIndex))?.let { entry ->
-                            viewModel.selectStatusFile(path = entry.path)
+                        Key.DirectionDown -> {
+                            entries.getOrNull((current + 1).coerceAtMost(entries.lastIndex))?.let { entry ->
+                                viewModel.selectStatusFile(path = entry.path)
+                            }
                         }
-                        Key.DirectionUp -> entries.getOrNull((current - 1).coerceAtLeast(0))?.let { entry -> viewModel.selectStatusFile(path = entry.path) }
-                        Key.Spacebar -> state.selectedStatusPath?.let { path -> viewModel.toggleStaged(path = path) }
-                        Key.Enter -> state.selectedStatusPath?.let { path -> actions.onOpenFile(path) }
-                        else -> return@onKeyEvent false
+                        Key.DirectionUp -> {
+                            entries.getOrNull((current - 1).coerceAtLeast(0))?.let { entry -> viewModel.selectStatusFile(path = entry.path) }
+                        }
+                        Key.Spacebar -> {
+                            state.selectedStatusPath?.let { path -> viewModel.toggleStaged(path = path) }
+                        }
+                        Key.Enter -> {
+                            state.selectedStatusPath?.let { path -> actions.onOpenFile(path) }
+                        }
+                        else -> {
+                            return@onKeyEvent false
+                        }
                     }
                     true
                 }
@@ -263,6 +219,78 @@ internal fun GitViewFileList(viewModel: GitViewViewModel, actions: GitViewScreen
                 }
             }
         }
+        if (selection.checked.isNotEmpty()) {
+            PendingFileActionsRow(
+                selection = selection,
+                actionsEnabled = actionsEnabled,
+                stashEnabled = stashEnabled,
+                actions = actions
+            )
+        }
+    }
+}
+
+/** The Stash selected, Discard selected and Delete selected buttons, right-aligned under the pending files. */
+@Composable
+private fun PendingFileActionsRow(selection: PendingFileSelection, actionsEnabled: Boolean, stashEnabled: Boolean, actions: GitViewScreenActions) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(space = 6.dp, alignment = Alignment.End)
+    ) {
+        PendingFileActionButton(
+            label = DiffyBundle.message("gitView.files.stashSelected"),
+            iconKey = AllIconsKeys.Vcs.ShelveSilent,
+            borderColor = fileKindColor(kind = PendingFileIconKind.MODIFIED),
+            enabled = stashEnabled,
+            disabledTooltip = if (selection.stashable.isEmpty()) {
+                DiffyBundle.message("gitView.files.stashSelected.disabled")
+            } else {
+                null
+            },
+            onClick = {
+                LOG.info("User clicked Stash selected in the Visual Git: count=${selection.stashable.size}")
+                actions.onStashRequested()
+            }
+        )
+        val discardEnabled = selection.discardable.isNotEmpty() && actionsEnabled
+        PendingFileActionButton(
+            label = DiffyBundle.message("gitView.files.discardSelected"),
+            iconKey = AllIconsKeys.Actions.Rollback,
+            borderColor = fileKindColor(kind = PendingFileIconKind.DELETED),
+            enabled = discardEnabled,
+            disabledTooltip = if (selection.discardable.isEmpty()) {
+                DiffyBundle.message("gitView.files.discardSelected.disabled")
+            } else {
+                null
+            },
+            onClick = {
+                LOG.info("User clicked Discard selected in the Visual Git: count=${selection.discardable.size}")
+                actions.onDiscardRequested(
+                    selection.discardable.map { entry -> entry.path },
+                    selection.checked.size - selection.discardable.size
+                )
+            }
+        )
+        val deleteEnabled = selection.removable.isNotEmpty() && actionsEnabled
+        PendingFileActionButton(
+            label = DiffyBundle.message("gitView.files.deleteSelected"),
+            iconKey = AllIconsKeys.Actions.GC,
+            borderColor = fileKindColor(kind = PendingFileIconKind.CONFLICTED),
+            enabled = deleteEnabled,
+            disabledTooltip = if (selection.removable.isEmpty()) {
+                DiffyBundle.message("gitView.files.deleteSelected.disabled")
+            } else {
+                null
+            },
+            onClick = {
+                LOG.info("User clicked Delete selected in the Visual Git: count=${selection.removable.size}")
+                actions.onRemoveRequested(
+                    selection.removable.map { entry -> entry.path },
+                    selection.checked.size - selection.removable.size
+                )
+            }
+        )
     }
 }
 

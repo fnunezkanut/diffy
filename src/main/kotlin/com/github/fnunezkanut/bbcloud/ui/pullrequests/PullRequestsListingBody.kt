@@ -36,39 +36,51 @@ internal fun PullRequestsListingBody(
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.weight(1f)) {
             when (state.card) {
-                PullRequestsCard.Hidden -> Unit
-                PullRequestsCard.Loading -> CenteredMessage(
-                    message = DiffyBundle.message("main.pullRequests.loading")
-                )
-
-                PullRequestsCard.Empty -> CenteredMessage(
-                    message = DiffyBundle.message(emptyMessageKey)
-                )
-
-                PullRequestsCard.FilteredEmpty -> CenteredMessage(
-                    message = DiffyBundle.message("pullRequests.noneMatchFilters")
-                )
-
-                PullRequestsCard.CurrentProjectUnavailable -> CenteredMessage(
-                    message = DiffyBundle.message("pullRequests.overview.currentProjectUnavailable")
-                )
-
-                PullRequestsCard.Error -> CenteredError(
-                    message = DiffyBundle.message(errorMessageKey)
-                )
-
-                PullRequestsCard.Listing -> PullRequestCardListing(
-                    rows = state.rows,
-                    avatarRevision = state.avatarRevision,
-                    // Merged and declined rows now appear next to open rows; the badge is None for open rows.
-                    showStateBadge = true,
-                    avatarIconFor = viewModel::avatarIconFor,
-                    actions = PullRequestCardActions(
-                        onOpenTitle = viewModel::onOpenTitle,
-                        onOpenPrOnWeb = viewModel::onOpenPrOnWeb,
-                        onOpenRepository = viewModel::onOpenRepository
+                PullRequestsCard.Hidden -> {}
+                PullRequestsCard.Loading -> {
+                    CenteredMessage(
+                        message = DiffyBundle.message("main.pullRequests.loading")
                     )
-                )
+                }
+
+                PullRequestsCard.Empty -> {
+                    CenteredMessage(
+                        message = DiffyBundle.message(emptyMessageKey)
+                    )
+                }
+
+                PullRequestsCard.FilteredEmpty -> {
+                    CenteredMessage(
+                        message = DiffyBundle.message("pullRequests.noneMatchFilters")
+                    )
+                }
+
+                PullRequestsCard.CurrentProjectUnavailable -> {
+                    CenteredMessage(
+                        message = DiffyBundle.message("pullRequests.overview.currentProjectUnavailable")
+                    )
+                }
+
+                PullRequestsCard.Error -> {
+                    CenteredError(
+                        message = DiffyBundle.message(errorMessageKey)
+                    )
+                }
+
+                PullRequestsCard.Listing -> {
+                    PullRequestCardListing(
+                        rows = state.rows,
+                        avatarRevision = state.avatarRevision,
+                        // Merged and declined rows now appear next to open rows; the badge is None for open rows.
+                        showStateBadge = true,
+                        avatarIconFor = viewModel::avatarIconFor,
+                        actions = PullRequestCardActions(
+                            onOpenTitle = viewModel::onOpenTitle,
+                            onOpenPrOnWeb = viewModel::onOpenPrOnWeb,
+                            onOpenRepository = viewModel::onOpenRepository
+                        )
+                    )
+                }
             }
         }
         footer(state)

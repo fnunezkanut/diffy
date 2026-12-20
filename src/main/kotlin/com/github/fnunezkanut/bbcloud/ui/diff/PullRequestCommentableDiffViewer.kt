@@ -50,21 +50,27 @@ internal class PullRequestCommentableDiffViewer private constructor(
         /** Wraps [viewer] when it is a side-by-side text diff or a oneside text diff of an added file. */
         fun from(viewer: Any?): PullRequestCommentableDiffViewer? {
             return when (viewer) {
-                is TwosideTextDiffViewer -> PullRequestCommentableDiffViewer(
-                    viewer = viewer,
-                    beforeEditor = viewer.getEditor(Side.LEFT),
-                    afterEditor = viewer.getEditor(Side.RIGHT)
-                )
-                is OnesideTextDiffViewer -> if (viewer.side == Side.RIGHT) {
+                is TwosideTextDiffViewer -> {
                     PullRequestCommentableDiffViewer(
                         viewer = viewer,
-                        beforeEditor = null,
-                        afterEditor = viewer.getEditor()
+                        beforeEditor = viewer.getEditor(Side.LEFT),
+                        afterEditor = viewer.getEditor(Side.RIGHT)
                     )
-                } else {
+                }
+                is OnesideTextDiffViewer -> {
+                    if (viewer.side == Side.RIGHT) {
+                        PullRequestCommentableDiffViewer(
+                            viewer = viewer,
+                            beforeEditor = null,
+                            afterEditor = viewer.getEditor()
+                        )
+                    } else {
+                        null
+                    }
+                }
+                else -> {
                     null
                 }
-                else -> null
             }
         }
     }

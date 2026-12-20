@@ -385,17 +385,21 @@ private fun PullRequestTitleRow(row: WorkspacePullRequestRow, showStateBadge: Bo
             }
             if (showStateBadge) {
                 when (PullRequestBadgeStyles.stateBadgeKind(row.state, row.isDraft)) {
-                    PullRequestBadgeStyles.StateBadgeKind.None -> Unit
-                    PullRequestBadgeStyles.StateBadgeKind.Merged -> Badge(
-                        style = PullRequestBadgeStyles.merged()
-                    ) {
-                        Text(text = row.stateLabel)
+                    PullRequestBadgeStyles.StateBadgeKind.None -> {}
+                    PullRequestBadgeStyles.StateBadgeKind.Merged -> {
+                        Badge(
+                            style = PullRequestBadgeStyles.merged()
+                        ) {
+                            Text(text = row.stateLabel)
+                        }
                     }
 
-                    PullRequestBadgeStyles.StateBadgeKind.Declined -> Badge(
-                        style = PullRequestBadgeStyles.declined()
-                    ) {
-                        Text(text = row.stateLabel)
+                    PullRequestBadgeStyles.StateBadgeKind.Declined -> {
+                        Badge(
+                            style = PullRequestBadgeStyles.declined()
+                        ) {
+                            Text(text = row.stateLabel)
+                        }
                     }
                 }
             }

@@ -76,6 +76,23 @@ class RebaseBackupWriterTest {
         return writer.create(project = null, workTree = workTree, pullRequestId = 7)
     }
 
+    @Test
+    fun `create - should not list or prune refs when prune is false`() {
+        // GIVEN
+        val runner = runner()
+        val writer = RebaseBackupWriter(gitRunner = runner, clock = { Instant.fromEpochMilliseconds(1_795_694_861_000) })
+
+        // WHEN
+        val result = writer.create(project = null, workTree = workTree, pullRequestId = 7, prune = false)
+
+        // THEN
+        assertSoftly {
+            result.shouldBeInstanceOf<RebaseBackupResult.Created>()
+            runner.calls.map { (command, _) -> command }.contains(GitCommand.FOR_EACH_REF) shouldBe false
+            runner.deletedRefs().shouldBeEmpty()
+        }
+    }
+
     private fun RecordingGitRunner.updateRefCalls(): List<List<String>> {
         return calls.filter { (command, _) -> command == GitCommand.UPDATE_REF }.map { (_, parameters) -> parameters }
     }

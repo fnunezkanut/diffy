@@ -64,6 +64,9 @@ fun branchCreationAvailable(state: GitViewUiState): Boolean {
     if (state.operationState != GitOperationState.NONE) {
         return false
     }
+    if (state.squashInProgress || state.squashUndoInProgress) {
+        return false
+    }
     if (state.branchInfo?.isInitial == true) {
         return false
     }
