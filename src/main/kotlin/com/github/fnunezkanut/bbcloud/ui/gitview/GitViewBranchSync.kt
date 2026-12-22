@@ -25,6 +25,7 @@ enum class BranchSyncBadgeKind {
     DIVERGED,
     UNPUBLISHED,
     LOCAL_ONLY,
+    NOT_TRACKING,
     NO_REMOTE,
     NO_UPSTREAM,
     SYNC_UNKNOWN
@@ -45,11 +46,20 @@ data class BranchSyncBadge(
     val matchingRemotes: List<String> = emptyList()
 )
 
+/** One remote branch a "Track" menu item would set as the upstream of [localBranch]. */
+data class BranchTrackTarget(val localBranch: String, val remote: String, val remoteBranch: String) {
+    val displayName: String
+        get() {
+            return "$remote/$remoteBranch"
+        }
+}
+
 /**
  * Maps [ref] to its sync pill using the configured [remoteNames] and the remote-tracking refs in [refs].
  *
  * The counts come from `git for-each-ref`'s upstream tracking data. A same-name remote branch is never used as a
- * substitute upstream, so no invented counts are shown for a branch without an upstream.
+ * substitute upstream, so no invented counts are shown for a branch without an upstream. When such a branch exists,
+ * the pill says "Not tracking" instead of "Local only".
  */
 fun branchSyncBadge(ref: GitRefEntry, refs: List<GitRefEntry>, remoteNames: List<String>): BranchSyncBadge? {
     if (ref.kind != GitRefKind.LOCAL) {
@@ -106,6 +116,28 @@ private fun matchingRemoteBranches(localName: String, remoteRefs: List<GitRefEnt
         .sortedBy { ref -> ref.shortName }
 }
 
+/**
+ * The remote branches a "Track" item is offered for: one per same-name remote-tracking branch of a
+ * [BranchSyncBadgeKind.NOT_TRACKING] badge, `origin` first and then by remote name. Empty for every other badge.
+ */
+fun branchTrackTargets(badge: BranchSyncBadge?, refs: List<GitRefEntry>, remoteNames: List<String>): List<BranchTrackTarget> {
+    if (badge?.kind != BranchSyncBadgeKind.NOT_TRACKING) {
+        return emptyList()
+    }
+    val preferredRemote = "origin"
+    return refs
+        .filter { ref -> ref.kind == GitRefKind.REMOTE }
+        .filter { ref -> ref.remote != null && ref.remote in remoteNames }
+        .filter { ref -> remoteBranchName(ref = ref) == badge.branchName }
+        .mapNotNull { ref ->
+            ref.remote?.let { remote ->
+                BranchTrackTarget(localBranch = badge.branchName, remote = remote, remoteBranch = badge.branchName)
+            }
+        }
+        .distinctBy { target -> target.remote }
+        .sortedWith(compareBy<BranchTrackTarget> { target -> target.remote != preferredRemote }.thenBy { target -> target.remote })
+}
+
 private fun branchSyncBadge(ref: GitRefEntry, remoteNames: List<String>, remoteShortNames: Set<String>, matchingRemotes: List<GitRefEntry>): BranchSyncBadge? {
     val base = BranchSyncBadge(
         kind = BranchSyncBadgeKind.SYNC_UNKNOWN,
@@ -122,7 +154,8 @@ private fun branchSyncBadge(ref: GitRefEntry, remoteNames: List<String>, remoteS
         ref.upstream == null -> {
             when {
                 remoteNames.isEmpty() -> base.copy(kind = BranchSyncBadgeKind.NO_REMOTE)
-                ref.isHead && matchingRemotes.isEmpty() -> base.copy(kind = BranchSyncBadgeKind.UNPUBLISHED)
+                matchingRemotes.isNotEmpty() -> base.copy(kind = BranchSyncBadgeKind.NOT_TRACKING)
+                ref.isHead -> base.copy(kind = BranchSyncBadgeKind.UNPUBLISHED)
                 else -> base.copy(kind = BranchSyncBadgeKind.LOCAL_ONLY)
             }
         }
@@ -157,6 +190,7 @@ private fun BranchSyncBadge.compactText(): String {
         BranchSyncBadgeKind.DIVERGED -> DiffyBundle.message("gitView.branch.sync.diverged", ahead, behind)
         BranchSyncBadgeKind.UNPUBLISHED -> DiffyBundle.message("gitView.branch.sync.unpublished")
         BranchSyncBadgeKind.LOCAL_ONLY -> DiffyBundle.message("gitView.branch.sync.localOnly")
+        BranchSyncBadgeKind.NOT_TRACKING -> DiffyBundle.message("gitView.branch.sync.notTracking")
         BranchSyncBadgeKind.NO_REMOTE -> DiffyBundle.message("gitView.branch.sync.noRemote")
         BranchSyncBadgeKind.NO_UPSTREAM -> DiffyBundle.message("gitView.branch.sync.noUpstream")
         BranchSyncBadgeKind.SYNC_UNKNOWN -> DiffyBundle.message("gitView.branch.sync.unknown")
@@ -190,16 +224,11 @@ private fun branchSyncTooltip(badge: BranchSyncBadge): String {
             withFreshness(DiffyBundle.message("gitView.branch.sync.unpublished.tooltip", badge.branchName))
         }
         BranchSyncBadgeKind.LOCAL_ONLY -> {
-            val message = if (badge.matchingRemotes.isEmpty()) {
-                DiffyBundle.message("gitView.branch.sync.localOnly.tooltip", badge.branchName)
-            } else {
-                DiffyBundle.message(
-                    "gitView.branch.sync.localOnly.matching.tooltip",
-                    badge.branchName,
-                    badge.matchingRemotes.joinToString(separator = ", ")
-                )
-            }
-            withFreshness(message)
+            withFreshness(DiffyBundle.message("gitView.branch.sync.localOnly.tooltip", badge.branchName))
+        }
+        BranchSyncBadgeKind.NOT_TRACKING -> {
+            val remotes = badge.matchingRemotes.joinToString(separator = ", ")
+            withFreshness(DiffyBundle.message("gitView.branch.sync.notTracking.tooltip", badge.branchName, remotes))
         }
         BranchSyncBadgeKind.NO_REMOTE -> {
             DiffyBundle.message("gitView.branch.sync.noRemote.tooltip")
@@ -240,6 +269,7 @@ private fun branchSyncPillColors(kind: BranchSyncBadgeKind): BranchSyncPillColor
         }
         BranchSyncBadgeKind.UNPUBLISHED,
         BranchSyncBadgeKind.LOCAL_ONLY,
+        BranchSyncBadgeKind.NOT_TRACKING,
         BranchSyncBadgeKind.NO_REMOTE,
         BranchSyncBadgeKind.NO_UPSTREAM,
         BranchSyncBadgeKind.SYNC_UNKNOWN -> {

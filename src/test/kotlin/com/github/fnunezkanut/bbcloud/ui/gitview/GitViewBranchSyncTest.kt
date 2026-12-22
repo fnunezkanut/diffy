@@ -4,6 +4,7 @@ import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.git.view.GitRefEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitRefKind
 import io.kotest.assertions.assertSoftly
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -188,7 +189,7 @@ class GitViewBranchSyncTest {
         }
 
         @Test
-        fun `branchSyncBadge - should use local only when a matching remote exists without an upstream`() {
+        fun `branchSyncBadge - should mark the current branch as not tracking when a matching remote exists`() {
             // GIVEN
             val current = local(name = "feature/demo", isHead = true)
             val origin = remote(remoteName = "origin", branchName = "feature/demo")
@@ -200,8 +201,25 @@ class GitViewBranchSyncTest {
             // THEN
             result.shouldNotBeNull()
             assertSoftly(result) {
-                kind shouldBe BranchSyncBadgeKind.LOCAL_ONLY
+                kind shouldBe BranchSyncBadgeKind.NOT_TRACKING
                 matchingRemotes shouldContainExactly listOf("origin/feature/demo", "upstream/feature/demo")
+            }
+        }
+
+        @Test
+        fun `branchSyncBadge - should mark a non-current branch as not tracking when a matching remote exists`() {
+            // GIVEN
+            val branch = local(name = "feature/demo")
+            val origin = remote(remoteName = "origin", branchName = "feature/demo")
+
+            // WHEN
+            val result = badge(ref = branch, refs = listOf(branch, origin))
+
+            // THEN
+            result.shouldNotBeNull()
+            assertSoftly(result) {
+                kind shouldBe BranchSyncBadgeKind.NOT_TRACKING
+                matchingRemotes shouldContainExactly listOf("origin/feature/demo")
             }
         }
 
@@ -258,6 +276,121 @@ class GitViewBranchSyncTest {
     }
 
     @Nested
+    inner class TrackTargets {
+        @Test
+        fun `branchTrackTargets - should offer the single matching remote branch`() {
+            // GIVEN
+            val branch = local(name = "feature/demo")
+            val origin = remote(remoteName = "origin", branchName = "feature/demo")
+            val badge = badge(ref = branch, refs = listOf(branch, origin))
+
+            // WHEN
+            val result = branchTrackTargets(
+                badge = badge,
+                refs = listOf(branch, origin),
+                remoteNames = listOf("origin")
+            )
+
+            // THEN
+            result shouldContainExactly listOf(
+                BranchTrackTarget(localBranch = "feature/demo", remote = "origin", remoteBranch = "feature/demo")
+            )
+        }
+
+        @Test
+        fun `branchTrackTargets - should put origin first and then sort the other remotes`() {
+            // GIVEN
+            val branch = local(name = "feature/demo")
+            val upstream = remote(remoteName = "upstream", branchName = "feature/demo")
+            val origin = remote(remoteName = "origin", branchName = "feature/demo")
+            val refs = listOf(branch, upstream, origin)
+            val badge = badge(ref = branch, refs = refs, remoteNames = listOf("upstream", "origin"))
+
+            // WHEN
+            val result = branchTrackTargets(
+                badge = badge,
+                refs = refs,
+                remoteNames = listOf("upstream", "origin")
+            )
+
+            // THEN
+            result.map { target -> target.remote } shouldContainExactly listOf("origin", "upstream")
+        }
+
+        @Test
+        fun `branchTrackTargets - should sort matching remotes by name when origin is absent`() {
+            // GIVEN
+            val branch = local(name = "feature/demo")
+            val upstream = remote(remoteName = "upstream", branchName = "feature/demo")
+            val fork = remote(remoteName = "fork", branchName = "feature/demo")
+            val refs = listOf(branch, upstream, fork)
+            val badge = badge(ref = branch, refs = refs, remoteNames = listOf("upstream", "fork"))
+
+            // WHEN
+            val result = branchTrackTargets(
+                badge = badge,
+                refs = refs,
+                remoteNames = listOf("upstream", "fork")
+            )
+
+            // THEN
+            result.map { target -> target.remote } shouldContainExactly listOf("fork", "upstream")
+        }
+
+        @Test
+        fun `branchTrackTargets - should ignore a remote ref whose remote is not configured`() {
+            // GIVEN
+            val branch = local(name = "feature/demo")
+            val origin = remote(remoteName = "origin", branchName = "feature/demo")
+            val stale = remote(remoteName = "removed", branchName = "feature/demo")
+            val refs = listOf(branch, origin, stale)
+            val badge = badge(ref = branch, refs = refs, remoteNames = listOf("origin"))
+
+            // WHEN
+            val result = branchTrackTargets(badge = badge, refs = refs, remoteNames = listOf("origin"))
+
+            // THEN
+            result shouldContainExactly listOf(
+                BranchTrackTarget(localBranch = "feature/demo", remote = "origin", remoteBranch = "feature/demo")
+            )
+        }
+
+        @Test
+        fun `branchTrackTargets - should be empty for other badge kinds and a null badge`() {
+            // GIVEN
+            val localOnly = local(name = "feature/demo")
+            val localOnlyBadge = badge(ref = localOnly)
+            val tracked = local(name = "main", upstream = "origin/main")
+            val origin = remote(remoteName = "origin", branchName = "main")
+            val trackedBadge = badge(ref = tracked, refs = listOf(tracked, origin))
+
+            // WHEN / THEN
+            assertSoftly {
+                branchTrackTargets(badge = localOnlyBadge, refs = listOf(localOnly), remoteNames = listOf("origin"))
+                    .shouldBeEmpty()
+                branchTrackTargets(badge = trackedBadge, refs = listOf(tracked, origin), remoteNames = listOf("origin"))
+                    .shouldBeEmpty()
+                branchTrackTargets(badge = null, refs = emptyList(), remoteNames = listOf("origin")).shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `branchTrackTargets - should expose the remote and branch in the display name`() {
+            // GIVEN
+            val branch = local(name = "feature/demo")
+            val upstream = remote(remoteName = "upstream", branchName = "feature/demo")
+            val refs = listOf(branch, upstream)
+            val badge = badge(ref = branch, refs = refs, remoteNames = listOf("upstream"))
+
+            // WHEN
+            val result = branchTrackTargets(badge = badge, refs = refs, remoteNames = listOf("upstream"))
+
+            // THEN
+            result.single().displayName shouldBe "upstream/feature/demo"
+        }
+    }
+
+    @Nested
     inner class UnknownSync {
         @Test
         fun `branchSyncBadge - should be unknown when the upstream ref is absent without a gone track`() {
@@ -301,7 +434,7 @@ class GitViewBranchSyncTest {
             // THEN
             result.shouldNotBeNull()
             assertSoftly(result) {
-                kind shouldBe BranchSyncBadgeKind.LOCAL_ONLY
+                kind shouldBe BranchSyncBadgeKind.NOT_TRACKING
                 matchingRemotes shouldContainExactly listOf("a/b/feature/demo")
             }
         }
@@ -331,6 +464,7 @@ class GitViewBranchSyncTest {
                 DiffyBundle.message("gitView.branch.sync.diverged", 3, 2) shouldBe "↑3 ↓2"
                 DiffyBundle.message("gitView.branch.sync.unpublished") shouldBe "↑*"
                 DiffyBundle.message("gitView.branch.sync.localOnly") shouldBe "Local only"
+                DiffyBundle.message("gitView.branch.sync.notTracking") shouldBe "Not tracking"
                 DiffyBundle.message("gitView.branch.sync.noRemote") shouldBe "No remote"
                 DiffyBundle.message("gitView.branch.sync.noUpstream") shouldBe "No upstream"
                 DiffyBundle.message("gitView.branch.sync.unknown") shouldBe "Sync unknown"
@@ -348,10 +482,11 @@ class GitViewBranchSyncTest {
                     "feature/demo"
                 ) shouldBe "No upstream is configured for feature/demo, and no matching remote branch is known."
                 DiffyBundle.message(
-                    "gitView.branch.sync.localOnly.matching.tooltip",
+                    "gitView.branch.sync.notTracking.tooltip",
                     "feature/demo",
                     "origin/feature/demo"
-                ) shouldBe "No upstream is configured for feature/demo. Matching remote branches: origin/feature/demo; ahead/behind is unknown."
+                ) shouldBe "feature/demo has no upstream, but origin/feature/demo exists on the remote. " +
+                    "Use Track in the branch menu to see ahead/behind."
                 DiffyBundle.message("gitView.branch.sync.freshness") shouldBe
                     "Based on local remote-tracking refs; fetch to refresh."
             }

@@ -385,6 +385,12 @@ interface GitViewDataSource {
     suspend fun renameBranch(oldName: String, newName: String): GitViewResult<Unit>
 
     /**
+     * `git branch --set-upstream-to=<remote>/<remoteBranch> <localBranch>`. Changes only local git config; never
+     * fetches or moves refs. Names that are blank or start with `-` fail without running git.
+     */
+    suspend fun setUpstream(localBranch: String, remote: String, remoteBranch: String): GitViewResult<Unit>
+
+    /**
      * Creates the lightweight local tag [name] at [commitHash]. Never forces, moves an existing tag, or changes the
      * working tree. Invalid names and non-commit-hash targets fail without running git.
      */

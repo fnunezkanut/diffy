@@ -48,14 +48,10 @@
 
     <change-notes><![CDATA[
         <ul>
-        <li>Added: Visual Git can squash commits. Shift+click selects a range, and Squash (toolbar or right-click) combines them without touching your working tree. Main and protected branches cannot be squashed, and Undo squash restores the previous history</li>
-        <li>Added: Visual Git's pending files have a hunk panel to stage, unstage or discard single hunks</li>
-        <li>Added: Visual Git lists every git clone in a Multi-Project Workspace or in a project folder that holds several clones</li>
-        <li>Added: the cog next to the commit author in Visual Git sets a git name and email for this repository only</li>
-        <li>Added: Visual Git's Rebase Backups section lists the backups saved by &quot;Rebase onto latest with AI&quot;. Right-click &quot;Rollback to this backup&quot; to restore one. Backups of merged or declined pull requests are deleted automatically</li>
-        <li>Fixed: with Remote Branches ticked, Visual Git no longer draws unlabeled lanes for rebase backups</li>
-        <li>Fixed: Create pull request and the Pull Requests tab now work in branch work trees</li>
-        <li>Changed: all AI actions share one new icon</li>
+        <li>Fixed: &quot;Rebase onto latest with AI&quot; works in pull request work trees that use a separate local branch</li>
+        <li>Changed: &quot;Rebase onto latest with AI&quot; force pushes only if the pull request branch has not changed since the agent checked it</li>
+        <li>Fixed: Visual Git's sidebar and commit list show a vertical scrollbar when they are longer than the pane</li>
+        <li>Fixed: Visual Git shows &quot;Not tracking&quot; instead of &quot;Local only&quot; for a branch that exists on the remote but has no upstream, and the branch menu offers &quot;Track &lt;remote&gt;/&lt;branch&gt;&quot;</li>
         </ul>
     ]]></change-notes>
 

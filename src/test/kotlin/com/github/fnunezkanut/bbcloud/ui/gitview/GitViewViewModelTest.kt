@@ -2952,6 +2952,78 @@ class GitViewViewModelTest {
     }
 
     @Nested
+    inner class BranchUpstream {
+        private fun target(): BranchTrackTarget {
+            return BranchTrackTarget(localBranch = "feature-x", remote = "origin", remoteBranch = "feature-x")
+        }
+
+        @Test
+        fun `setUpstream - should set the upstream, refresh Git4Idea and show the info`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            var git4IdeaRefreshes = 0
+            val model = viewModel(
+                dataSource = dataSource,
+                onRemoteRefsFetched = { git4IdeaRefreshes++ }
+            )
+
+            // WHEN
+            model.setUpstream(target = target())
+
+            // THEN
+            assertSoftly(model.state.value) {
+                dataSource.setUpstreamCalls shouldContainExactly listOf(
+                    SetUpstreamCall(localBranch = "feature-x", remote = "origin", remoteBranch = "feature-x")
+                )
+                upstreamSetInProgress shouldBe false
+                infoMessage shouldBe "feature-x now tracks origin/feature-x"
+                errorMessage.shouldBeNull()
+                git4IdeaRefreshes shouldBe 1
+            }
+        }
+
+        @Test
+        fun `setUpstream - should show the error when git fails`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            dataSource.setUpstreamResult = GitViewResult.Failure(message = "fatal: no upstream")
+            val model = viewModel(dataSource = dataSource)
+
+            // WHEN
+            model.setUpstream(target = target())
+
+            // THEN
+            assertSoftly(model.state.value) {
+                errorMessage shouldBe "fatal: no upstream"
+                infoMessage.shouldBeNull()
+                upstreamSetInProgress shouldBe false
+            }
+        }
+
+        @Test
+        fun `setUpstream - should ignore a second request while one runs`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            val gate = CompletableDeferred<Unit>()
+            dataSource.setUpstreamGate = gate
+            val model = viewModel(dataSource = dataSource)
+
+            // WHEN
+            model.setUpstream(target = target())
+            model.setUpstream(target = target())
+            val runningWhileHeld = model.state.value.upstreamSetInProgress
+            gate.complete(Unit)
+
+            // THEN
+            assertSoftly {
+                runningWhileHeld shouldBe true
+                dataSource.setUpstreamCalls shouldHaveSize 1
+                model.state.value.upstreamSetInProgress shouldBe false
+            }
+        }
+    }
+
+    @Nested
     inner class BranchRename {
         private fun localRef(name: String = "feature-x", isHead: Boolean = false): GitRefEntry {
             return GitRefEntry(
@@ -4034,8 +4106,8 @@ class GitViewViewModelTest {
             )
         }
 
-        private fun target(): GitViewPullTarget {
-            return GitViewPullTarget(remote = "origin", remoteBranch = "test", localBranch = "test", tracked = true)
+        private fun target(tracked: Boolean = true): GitViewPullTarget {
+            return GitViewPullTarget(remote = "origin", remoteBranch = "test", localBranch = "test", tracked = tracked)
         }
 
         @Test
@@ -4103,6 +4175,39 @@ class GitViewViewModelTest {
                 failedModel.state.value.pullInProgress shouldBe false
                 blankModel.state.value.errorMessage shouldBe "pull failed"
             }
+        }
+
+        @Test
+        fun `pull - should show the Track hint after an untracked pull without setting an upstream`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            dataSource.pullResult = GitViewResult.Success(value = GitPullOutcome(upToDate = false))
+            val model = pullModel(dataSource = dataSource)
+
+            // WHEN
+            model.pull(target = target(tracked = false))
+
+            // THEN
+            assertSoftly(model.state.value) {
+                infoMessage shouldBe "pulled test from origin origin/test is not tracked. " +
+                    "Use Track origin/test in the branch menu to see ahead/behind."
+                dataSource.setUpstreamCalls.shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `pull - should show the Track hint when an untracked pull is already up to date`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource()
+            dataSource.pullResult = GitViewResult.Success(value = GitPullOutcome(upToDate = true))
+            val model = pullModel(dataSource = dataSource)
+
+            // WHEN
+            model.pull(target = target(tracked = false))
+
+            // THEN
+            model.state.value.infoMessage shouldBe "test is already up to date with origin origin/test is not tracked. " +
+                "Use Track origin/test in the branch menu to see ahead/behind."
         }
 
         @Test
