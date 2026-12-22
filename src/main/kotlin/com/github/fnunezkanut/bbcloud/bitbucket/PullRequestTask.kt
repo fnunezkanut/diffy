@@ -10,7 +10,9 @@ data class PullRequestTask(
     val createdOn: Instant? = null,
     val creator: ActivityUser? = null,
     val resolvedOn: Instant? = null,
-    val resolvedBy: ActivityUser? = null
+    val resolvedBy: ActivityUser? = null,
+    /** The comment the task is shown under; null for a pull-request-level task. */
+    val commentId: Long? = null
 )
 
 data class TaskPage(val tasks: List<PullRequestTask>, val nextUrl: String?)

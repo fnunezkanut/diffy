@@ -14,6 +14,7 @@ import com.github.fnunezkanut.bbcloud.cache.PullRequestListingIds
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.git.BitbucketGitRemoteReader
 import com.github.fnunezkanut.bbcloud.project.ProjectRepositoryResolver
+import com.github.fnunezkanut.bbcloud.project.ResolvedProjectRepository
 import com.github.fnunezkanut.bbcloud.review.DiffyUserDisplayNameCache
 import com.intellij.openapi.diagnostic.logger
 import kotlinx.coroutines.CancellationException
@@ -26,6 +27,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration
 
@@ -37,7 +40,11 @@ class DiffyOpenPullRequestService(
     /** Read only when a comment mentions an account, so tests and callers without mentions never touch the IDE application. */
     private val userNameCache: () -> DiffyUserDisplayNameCache = { DiffyUserDisplayNameCache.getInstance() },
     /** Production callers pass [DiffyPullRequestCache.getInstance]. The default never stores anything, so tests run without an IDE. */
-    private val pullRequestCache: PullRequestCacheStore = NoOpPullRequestCacheStore
+    private val pullRequestCache: PullRequestCacheStore = NoOpPullRequestCacheStore,
+    /** Stores comment images in the repository Downloads. */
+    private val downloadsClient: BitbucketDownloadsClient = OkHttpBitbucketDownloadsClient(),
+    /** The random part of uploaded image names; tests pass a fixed value. */
+    private val uuidProvider: () -> String = CommentImagePolicy.DEFAULT_UUID_PROVIDER
 ) {
     @Volatile
     private var cachedCurrentUser: CachedCurrentUser? = null
@@ -393,7 +400,10 @@ class DiffyOpenPullRequestService(
             organizationUrl = organizationUrl
         ) ?: return PullRequestActionResult.Failed()
 
-        LOG.debug("Applying ${change::class.simpleName} task change to pull request #$pullRequestId in ${target.workspace}/${target.repoSlug}")
+        val commentContext = if (change is TaskChange.Create && change.commentId != null) " on comment ${change.commentId}" else ""
+        LOG.debug(
+            "Applying ${change::class.simpleName} task change$commentContext to pull request #$pullRequestId in ${target.workspace}/${target.repoSlug}"
+        )
         return when (change) {
             is TaskChange.Create -> {
                 pullRequestClient.createTask(
@@ -401,7 +411,8 @@ class DiffyOpenPullRequestService(
                     repoSlug = target.repoSlug,
                     pullRequestId = pullRequestId,
                     content = change.content,
-                    apiToken = target.apiToken
+                    apiToken = target.apiToken,
+                    commentId = change.commentId
                 )
             }
             is TaskChange.SetResolved -> {
@@ -1274,6 +1285,23 @@ class DiffyOpenPullRequestService(
         )
     }
 
+    /** Returns null when the target cannot be resolved or any page fails; tasks are sorted by id. */
+    suspend fun listPullRequestTasks(projectBasePath: String?, organizationUrl: String, pullRequestId: Long): List<PullRequestTask>? {
+        val target = resolveTarget(
+            operation = "list tasks of pull request",
+            projectBasePath = projectBasePath,
+            organizationUrl = organizationUrl
+        ) ?: return null
+
+        LOG.debug("Listing tasks for pull request #$pullRequestId in ${target.workspace}/${target.repoSlug}")
+        return pullRequestClient.listTasks(
+            workspace = target.workspace,
+            repoSlug = target.repoSlug,
+            pullRequestId = pullRequestId,
+            apiToken = target.apiToken
+        )
+    }
+
     suspend fun addComment(projectBasePath: String?, organizationUrl: String, pullRequestId: Long, content: String): PullRequestActionResult {
         return applyCommentChange(
             projectBasePath = projectBasePath,
@@ -1418,6 +1446,87 @@ class DiffyOpenPullRequestService(
         )
     }
 
+    /**
+     * Uploads the image [file] to the Downloads of the project's repository, for embedding in a comment or description.
+     *
+     * The type and size are checked first ([CommentImagePolicy]), so a refused file is never read in full or sent. The
+     * stored name is `diffy-<pullRequestId>-<uuid>.<ext>` (`diffy-new-...` when [pullRequestId] is null, on the new pull
+     * request form), and the result carries the web URL to embed with the fixed alt text. The user's file name and path
+     * are never logged or uploaded.
+     */
+    suspend fun uploadCommentImage(projectBasePath: String?, organizationUrl: String, pullRequestId: Long?, file: Path): CommentImageUploadResult {
+        val extension = CommentImagePolicy.extensionOf(fileName = file.fileName?.toString().orEmpty())
+        if (extension !in CommentImagePolicy.SUPPORTED_EXTENSIONS) {
+            LOG.info("Cannot upload a comment image: unsupported extension '$extension'")
+            return CommentImageUploadResult.Rejected(reason = CommentImageRejection.UnsupportedType)
+        }
+        val bytes = when (val read = readCommentImage(file = file, extension = extension)) {
+            is CommentImageRead.Refused -> return CommentImageUploadResult.Rejected(reason = read.reason)
+            is CommentImageRead.Bytes -> read.bytes
+        }
+        val operation = "upload comment image"
+        val repository = resolveRepository(operation = operation, projectBasePath = projectBasePath, organizationUrl = organizationUrl)
+            ?: return CommentImageUploadResult.Rejected(reason = CommentImageRejection.NoRepository)
+        val apiToken = accessTokenProvider.bearerTokenOrNull()
+        if (apiToken == null) {
+            LOG.info("Cannot $operation: no Bitbucket credentials")
+            return CommentImageUploadResult.Rejected(reason = CommentImageRejection.NoToken)
+        }
+        val fileName = CommentImagePolicy.downloadFileName(pullRequestId = pullRequestId, extension = extension, uuid = uuidProvider())
+        val result = downloadsClient.uploadFile(
+            workspace = repository.workspace,
+            repoSlug = repository.repoSlug,
+            apiToken = apiToken,
+            fileName = fileName,
+            bytes = bytes,
+            mediaType = CommentImagePolicy.MEDIA_TYPES.getValue(extension)
+        )
+        return when (result) {
+            is DownloadUploadResult.Uploaded -> {
+                LOG.debug("Uploaded a comment image (extension=$extension, size=${bytes.size} bytes) to ${repository.workspace}/${repository.repoSlug}")
+                CommentImageUploadResult.Uploaded(
+                    markdownUrl = BitbucketRepositoryUrls.repositoryDownloadWebUrl(
+                        workspace = repository.workspace,
+                        repoSlug = repository.repoSlug,
+                        fileName = result.fileName
+                    ),
+                    altText = CommentImagePolicy.COMMENT_IMAGE_ALT_TEXT
+                )
+            }
+            is DownloadUploadResult.Failed -> {
+                LOG.debug("Could not upload a comment image (extension=$extension, size=${bytes.size} bytes): ${result.reason}")
+                CommentImageUploadResult.Failed(reason = result.reason, cause = result.cause)
+            }
+        }
+    }
+
+    /** Reads [file] off the event dispatch thread, refusing it when it is above the upload limit or cannot be read. */
+    private suspend fun readCommentImage(file: Path, extension: String): CommentImageRead {
+        return withContext(Dispatchers.IO) {
+            try {
+                val size = Files.size(file)
+                if (size > CommentImagePolicy.MAX_UPLOAD_BYTES) {
+                    LOG.info("Cannot upload a comment image: $size bytes is above the ${CommentImagePolicy.MAX_UPLOAD_BYTES} byte limit (extension=$extension)")
+                    CommentImageRead.Refused(reason = CommentImageRejection.TooLarge)
+                } else {
+                    CommentImageRead.Bytes(bytes = Files.readAllBytes(file))
+                }
+            } catch (exception: IOException) {
+                LOG.debug("Could not read a comment image (extension=$extension)", exception)
+                CommentImageRead.Refused(reason = CommentImageRejection.Unreadable)
+            } catch (exception: UnsupportedOperationException) {
+                LOG.debug("Could not read a comment image (extension=$extension)", exception)
+                CommentImageRead.Refused(reason = CommentImageRejection.Unreadable)
+            }
+        }
+    }
+
+    private sealed interface CommentImageRead {
+        class Bytes(val bytes: ByteArray) : CommentImageRead
+
+        data class Refused(val reason: CommentImageRejection) : CommentImageRead
+    }
+
     /** Names the failure so the early-return logs read as the action the user attempted. */
     private fun commentChangeOperation(change: CommentChange): String {
         return when (change) {
@@ -1462,6 +1571,20 @@ class DiffyOpenPullRequestService(
     private data class CachedMembers(val workspace: String, val tokenHash: Int, val members: WorkspaceMembers)
 
     private suspend fun resolveTarget(operation: String, projectBasePath: String?, organizationUrl: String): RepositoryTarget? {
+        val resolved = resolveRepository(operation = operation, projectBasePath = projectBasePath, organizationUrl = organizationUrl)
+            ?: return null
+
+        val apiToken = accessTokenProvider.bearerTokenOrNull()
+        if (apiToken == null) {
+            LOG.info("Cannot $operation: no Bitbucket credentials")
+            return null
+        }
+
+        return RepositoryTarget(workspace = resolved.workspace, repoSlug = resolved.repoSlug, apiToken = apiToken)
+    }
+
+    /** The repository of [projectBasePath], or null (logged at info) when none resolves. */
+    private suspend fun resolveRepository(operation: String, projectBasePath: String?, organizationUrl: String): ResolvedProjectRepository? {
         val configuredWorkspace = BitbucketRepositoryUrls.workspaceFromOrganizationUrl(organizationUrl)
         // A confirmed worktree gets its slug from its known folder layout; other checkouts use the git remote first.
         val resolved = withContext(Dispatchers.IO) {
@@ -1476,14 +1599,7 @@ class DiffyOpenPullRequestService(
             LOG.info("Cannot $operation: no repository resolved for project base path $projectBasePath")
             return null
         }
-
-        val apiToken = accessTokenProvider.bearerTokenOrNull()
-        if (apiToken == null) {
-            LOG.info("Cannot $operation: no Bitbucket credentials")
-            return null
-        }
-
-        return RepositoryTarget(workspace = resolved.workspace, repoSlug = resolved.repoSlug, apiToken = apiToken)
+        return resolved
     }
 
     private data class RepositoryTarget(val workspace: String, val repoSlug: String, val apiToken: String) {

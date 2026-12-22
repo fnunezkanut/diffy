@@ -321,8 +321,15 @@ object BitbucketPullRequestResponseParser {
         )
     }
 
-    fun buildTaskCreateBody(content: String): String {
-        return buildTaskUpdateBody(content = content, resolved = null)
+    /** A non-null [commentId] attaches the task to that comment. */
+    fun buildTaskCreateBody(content: String, commentId: Long? = null): String {
+        val body = buildJsonObject {
+            put(key = "content", element = buildJsonObject { put(key = "raw", value = content) })
+            if (commentId != null) {
+                put(key = "comment", element = buildJsonObject { put(key = "id", value = commentId) })
+            }
+        }
+        return body.toString()
     }
 
     /** Leaves out the fields that are null so that a state change does not rewrite the task text and vice versa. */
@@ -775,7 +782,8 @@ object BitbucketPullRequestResponseParser {
         "values.state",
         "values.content.raw",
         "values.created_on",
-        "values.resolved_on"
+        "values.resolved_on",
+        "values.comment.id"
     ).plus(accountFields("values.creator")).plus(accountFields("values.resolved_by")).joinToString(separator = ",")
 
     private val COMMENT_FIELDS = listOf(
@@ -823,7 +831,8 @@ object BitbucketPullRequestResponseParser {
         @SerialName("resolved_on")
         val resolvedOn: String? = null,
         @SerialName("resolved_by")
-        val resolvedBy: AccountEntry? = null
+        val resolvedBy: AccountEntry? = null,
+        val comment: TaskCommentRef? = null
     ) {
         fun toTask(): PullRequestTask? {
             val taskId = id ?: return null
@@ -835,13 +844,17 @@ object BitbucketPullRequestResponseParser {
                 createdOn = parseInstant(createdOn),
                 creator = creator?.toActivityUser(),
                 resolvedOn = if (isResolved) parseInstant(resolvedOn) else null,
-                resolvedBy = if (isResolved) resolvedBy?.toActivityUser() else null
+                resolvedBy = if (isResolved) resolvedBy?.toActivityUser() else null,
+                commentId = comment?.id
             )
         }
     }
 
     @Serializable
     private data class TaskContent(val raw: String? = null)
+
+    @Serializable
+    private data class TaskCommentRef(val id: Long? = null)
 
     @Serializable
     private data class PaginatedComments(val values: List<CommentEntry> = emptyList(), val next: String? = null)

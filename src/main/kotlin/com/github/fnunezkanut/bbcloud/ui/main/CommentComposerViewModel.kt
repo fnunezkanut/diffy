@@ -11,13 +11,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.text.TextRange
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImagePolicy
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageRejection
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageUploadResult
 import com.github.fnunezkanut.bbcloud.bitbucket.CommentMentionResolver
+import com.github.fnunezkanut.bbcloud.bitbucket.DownloadFailureReason
 import com.github.fnunezkanut.bbcloud.bitbucket.MentionCandidate
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.nio.file.Path
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The state of one comment composer: the flags of the editor around the draft.
@@ -31,7 +37,11 @@ data class CommentComposerUiState(
     val isExpanded: Boolean = false,
     val isPreview: Boolean = false,
     val isSubmitting: Boolean = false,
-    val failureMessage: String? = null
+    val failureMessage: String? = null,
+    /** True while an image upload of this composer runs; submitting waits for it. */
+    val isUploadingImage: Boolean = false,
+    /** Shown under the editor when an image upload failed, while the draft is kept. */
+    val uploadFailureMessage: String? = null
 )
 
 /**
@@ -205,6 +215,52 @@ private fun shiftAt(lines: List<String>, shifts: List<Int>, lineStart: Int, offs
 }
 
 /**
+ * Inserts the Markdown image `![alt](url)` on its own line after [selectionEnd], so a selection is kept rather than
+ * replaced. A line break is added before it when the insertion point is not at the start of a line, and after it when the
+ * next character is neither a line break nor the end of the draft. The caret goes after the image and its line break.
+ */
+internal fun insertImageMarkdown(text: String, selectionStart: Int, selectionEnd: Int, alt: String, url: String): CommentMarkdownTransform {
+    val start = selectionStart.coerceIn(0, text.length)
+    val position = selectionEnd.coerceIn(start, text.length)
+    val before = if (position > 0 && text[position - 1] != '\n') "\n" else ""
+    val after = if (position < text.length && text[position] != '\n') "\n" else ""
+    val inserted = "$before![$alt]($url)$after"
+    val newText = text.substring(0, position) + inserted + text.substring(position)
+    val caret = position + inserted.length
+    return CommentMarkdownTransform(text = newText, selectionStart = caret, selectionEnd = caret)
+}
+
+/** The message shown under the editor for an image upload that did not succeed; null for a successful upload. */
+internal fun imageUploadFailureMessage(result: CommentImageUploadResult): String? {
+    val key = when (result) {
+        is CommentImageUploadResult.Uploaded -> return null
+        is CommentImageUploadResult.Rejected -> rejectionMessageKey(reason = result.reason)
+        is CommentImageUploadResult.Failed -> failureMessageKey(reason = result.reason)
+    }
+    return DiffyBundle.message(key)
+}
+
+private fun rejectionMessageKey(reason: CommentImageRejection): String {
+    return when (reason) {
+        CommentImageRejection.UnsupportedType -> "main.branch.comments.image.unsupported"
+        CommentImageRejection.TooLarge -> "main.branch.comments.image.tooLarge"
+        CommentImageRejection.Unreadable -> "main.branch.comments.image.unreadable"
+        CommentImageRejection.NoRepository -> "main.branch.comments.image.noRepository"
+        CommentImageRejection.NoToken -> "main.branch.comments.image.unauthorized"
+    }
+}
+
+private fun failureMessageKey(reason: DownloadFailureReason): String {
+    return when (reason) {
+        DownloadFailureReason.Forbidden -> "main.branch.comments.image.forbidden"
+        DownloadFailureReason.Unauthorized -> "main.branch.comments.image.unauthorized"
+        DownloadFailureReason.TooLarge -> "main.branch.comments.image.tooLarge"
+        DownloadFailureReason.RateLimited -> "main.branch.comments.image.rateLimited"
+        DownloadFailureReason.NotFound, DownloadFailureReason.Network, DownloadFailureReason.Other -> "main.branch.comments.image.failed"
+    }
+}
+
+/**
  * The notice of an empty preview; null when the draft holds something to render. The preview of a draft that is still empty
  * says so, instead of showing an empty page.
  */
@@ -222,7 +278,9 @@ class CommentComposerViewModel(
     // null turns @mention suggestions off; the PR description editors leave it null because description rendering does
     // not resolve mention tokens yet.
     private val mentionSource: CommentMentionSource? = null,
-    initialMentionNames: Map<String, String> = emptyMap()
+    initialMentionNames: Map<String, String> = emptyMap(),
+    /** Where the input callbacks run; null means the event dispatch thread. Tests pass an unconfined dispatcher. */
+    private val callbackContext: CoroutineContext? = null
 ) {
     val state: MutableState<CommentComposerUiState> = mutableStateOf(initialState())
 
@@ -256,6 +314,17 @@ class CommentComposerViewModel(
     /** Replaces the whole draft with [text] and places the caret at its end. Used to prefill the new pull request form. */
     fun replaceDraft(text: String) {
         editorState.setTextAndPlaceCursorAtEnd(text)
+    }
+
+    /** Whether this composer offers the Upload image button. */
+    val canUploadImage: Boolean
+        get() {
+            return input.uploadImage != null
+        }
+
+    /** Names this composer in the log, for example "comment" or "reply". */
+    fun label(): String {
+        return input.label
     }
 
     /** The placeholder of the collapsed field. */
@@ -294,7 +363,8 @@ class CommentComposerViewModel(
         state.value = state.value.copy(
             isExpanded = false,
             isPreview = false,
-            failureMessage = null
+            failureMessage = null,
+            uploadFailureMessage = null
         )
     }
 
@@ -365,7 +435,7 @@ class CommentComposerViewModel(
      * they wrote; the failure message of the input is shown instead.
      */
     suspend fun submit(): Boolean {
-        if (state.value.isSubmitting) {
+        if (state.value.isSubmitting || state.value.isUploadingImage) {
             return false
         }
         val content = currentDraft()
@@ -373,7 +443,7 @@ class CommentComposerViewModel(
             return false
         }
         mentionSuggestions?.close()
-        state.value = state.value.copy(isSubmitting = true, failureMessage = null)
+        state.value = state.value.copy(isSubmitting = true, failureMessage = null, uploadFailureMessage = null)
         val isAccepted = submitToBitbucket(content = content)
         state.value = state.value.copy(isSubmitting = false)
         if (!isAccepted) {
@@ -387,11 +457,84 @@ class CommentComposerViewModel(
     /** Runs on the view model scope; returns true when Bitbucket accepted the comment. */
     private suspend fun submitToBitbucket(content: String): Boolean {
         val result = CompletableDeferred<Boolean>()
-        withContext(Dispatchers.EDT) {
+        withContext(callbackContext ?: Dispatchers.EDT) {
             LOG.info("User submitted a ${input.label}")
             input.submit(content) { isAccepted -> result.complete(isAccepted) }
         }
         return result.await()
+    }
+
+    /**
+     * Uploads the image [file] to the repository Downloads and inserts it into the draft at the caret, on its own line.
+     *
+     * One upload runs at a time, and none while the draft is being submitted. The caret is read after the upload, so the
+     * image lands where the user is now, not where they were when the upload started. Nothing is inserted when the
+     * editor was closed meanwhile; the uploaded file stays in Downloads. A failed upload keeps the draft and shows a
+     * message under the editor.
+     */
+    suspend fun uploadImage(file: Path) {
+        val upload = input.uploadImage
+        if (upload == null) {
+            LOG.info("Cannot upload an image in the ${input.label} editor: the editor has no image upload")
+            return
+        }
+        val current = state.value
+        if (current.isUploadingImage || current.isSubmitting) {
+            LOG.info("Ignoring an image upload in the ${input.label} editor: an upload or a submission is already running")
+            return
+        }
+        LOG.info(
+            "User uploaded an image in the ${input.label} editor (extension=${CommentImagePolicy.extensionOf(fileName = file.fileName?.toString().orEmpty())})"
+        )
+        state.value = current.copy(isUploadingImage = true, uploadFailureMessage = null)
+        try {
+            val result = awaitUpload(upload = upload, file = file)
+            applyUploadResult(result = result)
+        } finally {
+            state.value = state.value.copy(isUploadingImage = false)
+        }
+    }
+
+    /** Shows the unreadable-file message, for a chosen file that is not on the local disk; the draft is kept. */
+    internal fun onImageUnreadable() {
+        val message = imageUploadFailureMessage(result = CommentImageUploadResult.Rejected(reason = CommentImageRejection.Unreadable))
+        state.value = state.value.copy(uploadFailureMessage = message)
+    }
+
+    private suspend fun awaitUpload(upload: (file: Path, onResult: (CommentImageUploadResult) -> Unit) -> Unit, file: Path): CommentImageUploadResult {
+        val result = CompletableDeferred<CommentImageUploadResult>()
+        withContext(callbackContext ?: Dispatchers.EDT) {
+            upload(file) { uploadResult -> result.complete(uploadResult) }
+        }
+        return result.await()
+    }
+
+    private fun applyUploadResult(result: CommentImageUploadResult) {
+        if (result !is CommentImageUploadResult.Uploaded) {
+            state.value = state.value.copy(uploadFailureMessage = imageUploadFailureMessage(result = result))
+            return
+        }
+        if (!state.value.isExpanded) {
+            LOG.info("Image upload finished after the ${input.label} editor closed; not inserting it")
+            return
+        }
+        val selection = editorState.selection
+        val transform = insertImageMarkdown(
+            text = editorState.text.toString(),
+            selectionStart = selection.start,
+            selectionEnd = selection.end,
+            alt = result.altText,
+            url = result.markdownUrl
+        )
+        editorState.edit {
+            replace(0, length, transform.text)
+            val caret = transform.selectionEnd.coerceIn(0, length)
+            if (caret >= length) {
+                placeCursorAtEnd()
+            } else {
+                placeCursorBeforeCharAt(caret)
+            }
+        }
     }
 
     private fun initialState(): CommentComposerUiState {

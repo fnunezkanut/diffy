@@ -17,6 +17,8 @@ import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.bitbucket.BitbucketRepositoryUrls
 import com.github.fnunezkanut.bbcloud.bitbucket.BuildState
 import com.github.fnunezkanut.bbcloud.bitbucket.CommentChange
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageRejection
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageUploadResult
 import com.github.fnunezkanut.bbcloud.bitbucket.DiffyOpenPullRequestService
 import com.github.fnunezkanut.bbcloud.bitbucket.ItemCount
 import com.github.fnunezkanut.bbcloud.bitbucket.MentionNames
@@ -63,6 +65,7 @@ import com.github.fnunezkanut.bbcloud.ui.diff.DiffyPullRequestDiffCommentService
 import com.github.fnunezkanut.bbcloud.ui.main.CheckedOutBranchPanel
 import com.github.fnunezkanut.bbcloud.ui.main.CommentEditor
 import com.github.fnunezkanut.bbcloud.ui.main.CommentMentionSource
+import com.github.fnunezkanut.bbcloud.ui.main.CommentTaskEditor
 import com.github.fnunezkanut.bbcloud.ui.main.DefaultCommentMentionSource
 import com.github.fnunezkanut.bbcloud.ui.main.DescriptionEditor
 import com.github.fnunezkanut.bbcloud.ui.main.GitRowStatus
@@ -115,6 +118,7 @@ import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import java.awt.BorderLayout
+import java.nio.file.Path
 import javax.swing.JComponent
 import javax.swing.JPanel
 import kotlin.time.Duration
@@ -259,13 +263,18 @@ class DiffyPullRequestEditorSession(
             override fun applyCommentChange(change: CommentChange, onResult: (Boolean) -> Unit) {
                 updateComment(change = change, onResult = onResult)
             }
+
+            override fun uploadCommentImage(file: Path, onResult: (CommentImageUploadResult) -> Unit) {
+                uploadPullRequestImage(file = file, onResult = onResult)
+            }
         },
         descriptionEditor = object : DescriptionEditor {
             override fun updateDescription(content: String, onResult: (Boolean) -> Unit) {
                 submitDescriptionUpdate(content = content, onResult = onResult)
             }
         },
-        mentionSource = mentionSource
+        mentionSource = mentionSource,
+        commentTaskEditor = CommentTaskEditor { change, onResult -> applyCommentTaskChange(change = change, onResult = onResult) }
     )
 
     val component: JPanel = JPanel(BorderLayout()).apply {
@@ -1069,6 +1078,9 @@ class DiffyPullRequestEditorSession(
                     inPlaceRefresh = inPlaceRefresh,
                     revealNewestActivity = revealNewestActivity
                 )
+                overview.tasks?.let { tasks ->
+                    DiffyWorktreePullRequestContext.getInstance(project).publishTasks(pullRequestId = summary.id, tasks = tasks)
+                }
                 showBehindDestinationBar(summary = summary, commitsBehind = overview.commitsBehind)
                 lastOverviewBuilds = overview.builds
                 unchangedBuildRefreshes = 0
@@ -1466,15 +1478,25 @@ class DiffyPullRequestEditorSession(
         return DiffyBundle.message(key, displayName, pullRequestId.toString())
     }
 
-    private fun updateTasks(change: TaskChange) {
+    /** A task change from a comment thread card; the Tasks section is disabled while it runs, as for its own changes. */
+    private fun applyCommentTaskChange(change: TaskChange, onResult: (Boolean) -> Unit) {
+        checkedOutBranchPanel.setTasksUpdating(true)
+        updateTasks(change = change, onResult = onResult)
+    }
+
+    private fun updateTasks(change: TaskChange, onResult: (Boolean) -> Unit = {}) {
         if (isTaskUpdateInProgress) {
+            LOG.debug("Ignoring a ${change::class.simpleName} task change; another task change is in progress")
+            onResult(false)
             return
         }
         val summary = displayedSummary
         val basePath = project.basePath
         val url = organizationUrl ?: configurationService.organizationUrlOrNull()
         if (summary == null || basePath == null || url == null) {
+            LOG.info("Cannot apply a ${change::class.simpleName} task change: the pull request, project path or organization URL is missing")
             checkedOutBranchPanel.setTasksUpdating(false)
+            onResult(false)
             return
         }
         isTaskUpdateInProgress = true
@@ -1488,10 +1510,12 @@ class DiffyPullRequestEditorSession(
             invokeOnEdt {
                 isTaskUpdateInProgress = false
                 if (summary.id != displayedPullRequestId) {
+                    onResult(false)
                     return@invokeOnEdt
                 }
                 when (result) {
                     PullRequestActionResult.Success -> {
+                        onResult(true)
                         loadPullRequestOverview(summary)
                     }
                     is PullRequestActionResult.Failed -> {
@@ -1500,6 +1524,7 @@ class DiffyPullRequestEditorSession(
                             title = taskFailureTitle(change = change, pullRequestId = summary.id),
                             message = result.message
                         )
+                        onResult(false)
                         loadPullRequestOverview(summary)
                     }
                 }
@@ -1508,6 +1533,9 @@ class DiffyPullRequestEditorSession(
     }
 
     private fun taskFailureTitle(change: TaskChange, pullRequestId: Long): String {
+        if (change is TaskChange.Create && change.commentId != null) {
+            return DiffyBundle.message("main.branch.tasks.failed.createOnComment", change.commentId.toString(), pullRequestId.toString())
+        }
         val key = when (change) {
             is TaskChange.Create -> "main.branch.tasks.failed.create"
             is TaskChange.SetResolved, is TaskChange.Edit -> "main.branch.tasks.failed.update"
@@ -1517,6 +1545,33 @@ class DiffyPullRequestEditorSession(
 
     private fun addPullRequestComment(content: String, onResult: (Boolean) -> Unit) {
         submitCommentChange(CommentChange.Create(content), onResult = onResult)
+    }
+
+    /**
+     * Uploads a comment or description image of the displayed pull request to its repository Downloads and calls
+     * [onResult] on the EDT. A failed upload is logged here, the layer that decides what the user sees.
+     */
+    private fun uploadPullRequestImage(file: Path, onResult: (CommentImageUploadResult) -> Unit) {
+        val pullRequestId = displayedSummary?.id ?: displayedPullRequestId
+        val basePath = project.basePath
+        val url = organizationUrl ?: configurationService.organizationUrlOrNull()
+        if (pullRequestId == null || basePath == null || url == null) {
+            LOG.info("Cannot upload a comment image: no pull request, project base path or organization URL")
+            onResult(CommentImageUploadResult.Rejected(reason = CommentImageRejection.NoRepository))
+            return
+        }
+        coroutineScope.launch {
+            val result = openPullRequestService.uploadCommentImage(
+                projectBasePath = basePath,
+                organizationUrl = url,
+                pullRequestId = pullRequestId,
+                file = file
+            )
+            if (result is CommentImageUploadResult.Failed) {
+                LOG.warn("Could not upload a comment image for pull request #$pullRequestId: ${result.reason}", result.cause)
+            }
+            invokeOnEdt { onResult(result) }
+        }
     }
 
     private fun updateComment(change: CommentChange, onResult: (Boolean) -> Unit) {

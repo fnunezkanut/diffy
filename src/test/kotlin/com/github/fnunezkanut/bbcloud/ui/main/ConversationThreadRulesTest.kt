@@ -533,6 +533,41 @@ class ConversationThreadRulesTest {
         }
     }
 
+    @Nested
+    inner class CanAddTaskTests {
+        private val author = ActivityUser(uuid = "{author}", displayName = "Author", avatarUrl = null)
+
+        @Test
+        fun `canAddTask - should be true for an open root comment when tasks are editable`() {
+            // WHEN
+            val result = ConversationThreadRules.canAddTask(root = comment(author = author, isResolved = false), tasksEditable = true)
+
+            // THEN
+            result shouldBe true
+        }
+
+        @Test
+        fun `canAddTask - should be false for a deleted root comment`() {
+            // GIVEN
+            val root = comment(author = author, isResolved = false).copy(isDeleted = true)
+
+            // WHEN
+            val result = ConversationThreadRules.canAddTask(root = root, tasksEditable = true)
+
+            // THEN
+            result shouldBe false
+        }
+
+        @Test
+        fun `canAddTask - should be false when tasks are not editable`() {
+            // WHEN
+            val result = ConversationThreadRules.canAddTask(root = comment(author = author, isResolved = false), tasksEditable = false)
+
+            // THEN
+            result shouldBe false
+        }
+    }
+
     private fun thread(rootAuthor: ActivityUser, replyAuthor: ActivityUser? = null, isResolved: Boolean = false): TimelineEntry.CommentThread {
         val root = comment(author = rootAuthor, isResolved = isResolved)
         val replies = listOfNotNull(replyAuthor?.let { replier -> comment(author = replier, isResolved = false) })

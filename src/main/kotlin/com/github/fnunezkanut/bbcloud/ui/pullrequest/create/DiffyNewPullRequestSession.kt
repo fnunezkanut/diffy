@@ -3,6 +3,8 @@ package com.github.fnunezkanut.bbcloud.ui.pullrequest.create
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.awt.ComposePanel
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageRejection
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageUploadResult
 import com.github.fnunezkanut.bbcloud.bitbucket.CreatePullRequestResult
 import com.github.fnunezkanut.bbcloud.bitbucket.DiffyOpenPullRequestService
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestSummary
@@ -99,6 +101,25 @@ class DiffyNewPullRequestSession(
                 organizationUrl = file.context.organizationUrl,
                 request = request
             )
+        },
+        uploadDescriptionImage = { imageFile ->
+            val basePath = repositoryBasePath
+            if (basePath == null) {
+                LOG.info("Cannot upload a description image: the new pull request form has no repository path")
+                CommentImageUploadResult.Rejected(reason = CommentImageRejection.NoRepository)
+            } else {
+                // No pull request exists yet, so the image is named diffy-new-<uuid>.<ext>.
+                val result = openPullRequestService.uploadCommentImage(
+                    projectBasePath = basePath,
+                    organizationUrl = file.context.organizationUrl,
+                    pullRequestId = null,
+                    file = imageFile
+                )
+                if (result is CommentImageUploadResult.Failed) {
+                    LOG.warn("Could not upload a description image for a new pull request: ${result.reason}", result.cause)
+                }
+                result
+            }
         },
         currentLocalBranch = file.context.currentLocalBranch,
         initialSourceBranch = file.context.initialSourceBranch,

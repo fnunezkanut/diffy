@@ -128,7 +128,8 @@ class DiffyPullRequestDiffCommentService(private val project: Project) : Disposa
                                 if (accepted) Disposer.dispose(session)
                             }
                         )
-                    }
+                    },
+                    uploadImage = { file, onResult -> context.uploadCommentImage(pullRequestId = pullRequestId, file = file, onResult = onResult) }
                 )
             },
             onInserted = {
@@ -174,7 +175,8 @@ class DiffyPullRequestDiffCommentService(private val project: Project) : Disposa
                                 }
                             }
                         )
-                    }
+                    },
+                    uploadImage = { file, onResult -> context.uploadCommentImage(pullRequestId = pullRequestId, file = file, onResult = onResult) }
                 )
             },
             onInserted = {
@@ -303,7 +305,8 @@ class DiffyPullRequestDiffCommentService(private val project: Project) : Disposa
                         if (accepted) Disposer.dispose(session)
                     }
                 )
-            }
+            },
+            uploadImage = { file, onResult -> context.uploadCommentImage(pullRequestId = pullRequestId, file = file, onResult = onResult) }
         )
         val composerViewModel = CommentComposerViewModel(
             input = input,
@@ -747,6 +750,7 @@ class DiffyPullRequestDiffCommentService(private val project: Project) : Disposa
      * composer that is still shown in another editor.
      */
     private fun closeComposerIfOrphaned(controller: EditorCommentThreadController, anchors: List<InlineCommentAnchor>, pullRequestId: Long) {
+        controller.closeOrphanedTaskComposer()
         val openCommentId = controller.openComposer?.commentId ?: return
         val shownIds = anchors.flatMap { anchor -> threadCommentIds(anchor = anchor) }.toSet()
         if (ComposerDraftCache.isOrphaned(openCommentId = openCommentId, shownIds = shownIds)) {

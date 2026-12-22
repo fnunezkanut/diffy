@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImagePolicy
 import com.github.fnunezkanut.bbcloud.bitbucket.CommentMentionResolver
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.commentThreadContentBackground
@@ -68,11 +69,14 @@ import com.github.fnunezkanut.bbcloud.ui.components.dottedBorder
 import com.github.fnunezkanut.bbcloud.ui.components.reviewBarPurple
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.toComposeImageBitmap
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.fileChooser.FileChooser
+import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.ui.awt.RelativePoint
 import kotlinx.coroutines.launch
 import org.jetbrains.jewel.foundation.LocalComponent
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.Orientation
+import org.jetbrains.jewel.ui.component.CircularProgressIndicator
 import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Divider
 import org.jetbrains.jewel.ui.component.Icon
@@ -84,6 +88,8 @@ import org.jetbrains.jewel.ui.component.TextField
 import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import org.jetbrains.jewel.ui.theme.textAreaStyle
+import java.awt.Component
+import java.nio.file.Path
 import javax.swing.Icon
 
 /** Log category for the top-level composables of this file; `thisLogger()` would bind to the wrong Compose receiver. */
@@ -127,6 +133,9 @@ private val COMPOSER_TOOLBAR_STYLES = listOf(
     CommentMarkdownStyle.InlineCode,
     CommentMarkdownStyle.Link
 )
+
+/** The size of the spinner shown while an image uploads. */
+private val COMPOSER_UPLOAD_SPINNER_SIZE = 12.dp
 
 /** The height of the separator that divides the toolbar from the preview button. */
 private val COMPOSER_TOOLBAR_DIVIDER_HEIGHT = 16.dp
@@ -272,6 +281,7 @@ private fun ExpandedCommentEditor(
                 modifier = Modifier.padding(top = 4.dp)
             )
         }
+        CommentImageUploadStatus(state = state)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -292,7 +302,8 @@ private fun ExpandedCommentEditor(
                 DefaultButton(
                     modifier = composerActionButtonModifier,
                     onClick = submit,
-                    enabled = !state.isSubmitting
+                    // An image upload inserts into the draft when it finishes, so the draft is not submitted before that.
+                    enabled = !state.isSubmitting && !state.isUploadingImage
                 ) {
                     Text(text = viewModel.submitLabel())
                 }
@@ -318,6 +329,9 @@ private fun CommentMarkdownToolbar(viewModel: CommentComposerViewModel) {
     ) {
         COMPOSER_TOOLBAR_STYLES.forEach { style ->
             CommentMarkdownStyleButton(style = style, onClick = { viewModel.applyStyle(style) })
+        }
+        if (viewModel.canUploadImage) {
+            CommentUploadImageButton(viewModel = viewModel)
         }
         Divider(
             orientation = Orientation.Vertical,
@@ -357,6 +371,88 @@ private fun CommentMarkdownStyleButton(style: CommentMarkdownStyle, onClick: () 
                 contentDescription = tooltip
             )
         }
+    }
+}
+
+/**
+ * The Upload image button of the toolbar. It opens the platform file chooser for one PNG, JPEG, GIF or WebP file and
+ * hands it to the view model, which uploads it to the repository Downloads and inserts it into the draft. The upload runs
+ * on this composable's scope, so it stops waiting when the editor closes. The button is disabled while an upload or a
+ * submission runs.
+ */
+@Composable
+private fun CommentUploadImageButton(viewModel: CommentComposerViewModel) {
+    val state by viewModel.state
+    val tooltip = DiffyBundle.message("main.branch.comments.styling.image")
+    val parentComponent = LocalCommentPopupOwner.current?.invoke() ?: LocalComponent.current
+    val coroutineScope = rememberCoroutineScope()
+    DiffyTooltip(tooltip = { Text(text = tooltip) }) {
+        IconButton(
+            onClick = {
+                LOG.info("User clicked Upload image in the ${viewModel.label()} editor")
+                val file = chooseCommentImage(
+                    parentComponent = parentComponent,
+                    onUnreadable = { viewModel.onImageUnreadable() }
+                ) ?: return@IconButton
+                coroutineScope.launch { viewModel.uploadImage(file = file) }
+            },
+            enabled = !state.isUploadingImage && !state.isSubmitting,
+            modifier = Modifier.semantics { contentDescription = tooltip }
+        ) {
+            Icon(
+                key = DiffyCommentToolbarIcons.image,
+                contentDescription = tooltip
+            )
+        }
+    }
+}
+
+/**
+ * Shows the single-file chooser for a comment image. Returns null when the user cancelled, or when the file is not on
+ * the local disk, in which case [onUnreadable] is called first.
+ */
+private fun chooseCommentImage(parentComponent: Component, onUnreadable: () -> Unit): Path? {
+    val descriptor = FileChooserDescriptorFactory.singleFile()
+        .withTitle(DiffyBundle.message("main.branch.comments.image.chooser.title"))
+        .withDescription(DiffyBundle.message("main.branch.comments.image.chooser.description"))
+        .withExtensionFilter(
+            DiffyBundle.message("main.branch.comments.image.chooser.filter"),
+            *CommentImagePolicy.SUPPORTED_EXTENSIONS.toTypedArray()
+        )
+    val chosen = FileChooser.chooseFile(descriptor, parentComponent, null, null)
+    if (chosen == null) {
+        LOG.info("User cancelled the image file chooser")
+        return null
+    }
+    return try {
+        chosen.toNioPath()
+    } catch (exception: UnsupportedOperationException) {
+        LOG.info("The chosen image is not a local file; not uploading it")
+        LOG.debug("Could not resolve the chosen image to a local path", exception)
+        onUnreadable()
+        null
+    }
+}
+
+/** The upload progress row and the upload failure message, shown under the editor. */
+@Composable
+private fun CommentImageUploadStatus(state: CommentComposerUiState) {
+    if (state.isUploadingImage) {
+        Row(
+            modifier = Modifier.padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(COMPOSER_UPLOAD_SPINNER_SIZE))
+            Text(text = DiffyBundle.message("main.branch.comments.image.uploading"))
+        }
+    }
+    state.uploadFailureMessage?.let { message ->
+        Text(
+            text = message,
+            color = MainPanelStatusSupport.errorForeground(),
+            modifier = Modifier.padding(top = 4.dp)
+        )
     }
 }
 
@@ -608,6 +704,7 @@ internal fun MarkdownDraftEditor(viewModel: CommentComposerViewModel, modifier: 
         } else {
             CommentEditorArea(viewModel = viewModel, onSubmit = {}, editorMaxHeight = editorMaxHeight)
         }
+        CommentImageUploadStatus(state = state)
     }
 }
 

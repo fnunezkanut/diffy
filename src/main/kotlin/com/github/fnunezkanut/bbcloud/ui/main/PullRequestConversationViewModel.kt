@@ -1,13 +1,17 @@
 package com.github.fnunezkanut.bbcloud.ui.main
 
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.bitbucket.CommentChange
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageUploadResult
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestComment
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestCommentOptimisticChange
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestConversation
+import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestTask
 import com.github.fnunezkanut.bbcloud.bitbucket.TimelineEntry
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.review.DiffyPullRequestViewedThreads
@@ -22,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.file.Path
 import javax.swing.Icon
 
 /**
@@ -35,6 +40,8 @@ import javax.swing.Icon
 class PullRequestConversationViewModel(
     private val pullRequestId: () -> Long?,
     private val commentEditor: CommentEditor,
+    taskEditor: CommentTaskEditor? = null,
+    private val isPullRequestOpen: () -> Boolean = { false },
     override val mentionSource: CommentMentionSource? = null,
     private val avatarCache: AuthorAvatarCache = AuthorAvatarCache(avatarSize = CONVERSATION_AVATAR_SIZE),
     private val isLocalFile: (Project, String) -> Boolean = { project, path ->
@@ -47,6 +54,13 @@ class PullRequestConversationViewModel(
     private val fileExistence = mutableStateMapOf<String, Boolean>()
     private var fileExistenceRequestId = 0
     private val resolvedThreadExpansion = ResolvedThreadExpansion()
+
+    /** The tasks shown under the comments; null when no task editor is wired, which turns the task UI off. */
+    private val taskModel: CommentTasksModel? = taskEditor?.let { editor ->
+        CommentTasksModel(editor = editor, logContext = { "pull request #${pullRequestId()}" })
+    }
+    private var taskInputValue: TaskInputState? by mutableStateOf(null)
+    private var revealRequestId = 0
 
     override val currentUserUuid: String?
         get() = state.value.currentUserUuid
@@ -69,8 +83,16 @@ class PullRequestConversationViewModel(
      */
     private val draftCache = ComposerDraftCache { target, comment ->
         val input = when (target.kind) {
-            ConversationComposerKind.Reply -> replyInput(commentId = target.commentId)
-            ConversationComposerKind.Edit -> editInput(comment = comment)
+            ConversationComposerKind.Reply -> {
+                replyInput(commentId = target.commentId)
+            }
+            ConversationComposerKind.Edit -> {
+                editInput(comment = comment)
+            }
+            ConversationComposerKind.AddTask, ConversationComposerKind.EditTask -> {
+                LOG.warn("Task targets use the task field; not building a comment composer for $target")
+                CommentInput.unusedTaskInput()
+            }
         }
         CommentComposerViewModel(input = input, startsExpanded = true, mentionSource = mentionSource, initialMentionNames = mentions)
     }
@@ -95,9 +117,15 @@ class PullRequestConversationViewModel(
         conversation: PullRequestConversation?,
         coroutineScope: CoroutineScope,
         inPlaceRefresh: Boolean = false,
-        forceScrollToTop: Boolean = false
+        forceScrollToTop: Boolean = false,
+        tasks: List<PullRequestTask>? = null
     ) {
         bind(coroutineScope = coroutineScope)
+        // The tasks go first, so the first recomposition with the new threads already shows them.
+        taskModel?.show(tasks)
+        if (tasks != null) {
+            closeOrphanedTaskInput()
+        }
         conversationRevision++
         val currentPullRequestId = pullRequestId()
         val isSamePullRequest = displayedPullRequestId != null && displayedPullRequestId == currentPullRequestId
@@ -165,6 +193,8 @@ class PullRequestConversationViewModel(
     }
 
     fun reset() {
+        taskModel?.reset()
+        taskInputValue = null
         coroutineScope = null
         displayedPullRequestId = null
         conversationRevision++
@@ -284,14 +314,132 @@ class PullRequestConversationViewModel(
         if (state.value.openComposer != target) {
             draftCache.clear()
         }
+        if (taskInputValue?.target != target) {
+            taskInputValue = null
+        }
         state.value = state.value.copy(openComposer = target)
     }
 
-    /** Closes the open reply or edit editor and hands the row back. */
+    /** Closes the open reply, edit or task editor and hands the row back. */
     override fun closeComposer() {
         state.value = state.value.copy(openComposer = null)
+        taskInputValue = null
         draftCache.clear()
         draftCache.clearFocusRestore()
+    }
+
+    override val tasksVisible: Boolean
+        get() = taskModel != null && isPullRequestOpen()
+
+    override val tasksEditable: Boolean
+        get() = tasksVisible && currentUserUuid != null
+
+    override val tasksBusy: Boolean
+        get() = taskModel?.isBusy ?: false
+
+    override val taskInput: TaskInputState?
+        get() = taskInputValue
+
+    override fun tasksFor(commentId: Long): List<PullRequestTask> {
+        val model = taskModel
+        if (model == null || !tasksVisible) {
+            return emptyList()
+        }
+        return model.tasksFor(commentId = commentId)
+    }
+
+    override fun isTaskResolvedShown(task: PullRequestTask): Boolean {
+        return taskModel?.isResolvedShown(task = task) ?: task.isResolved
+    }
+
+    override fun openAddTask(rootCommentId: Long) {
+        LOG.info("User opened the add-task field on comment $rootCommentId in the conversation of pull request #${pullRequestId()}")
+        openTaskInput(target = ConversationComposerTarget(commentId = rootCommentId, kind = ConversationComposerKind.AddTask), initialText = "")
+    }
+
+    override fun openEditTask(task: PullRequestTask) {
+        val commentId = task.commentId ?: return
+        if (isTaskResolvedShown(task = task)) {
+            return
+        }
+        LOG.info("User opened the edit field of task ${task.id} in the conversation of pull request #${pullRequestId()}")
+        openTaskInput(
+            target = ConversationComposerTarget(commentId = commentId, kind = ConversationComposerKind.EditTask, taskId = task.id),
+            initialText = task.content
+        )
+    }
+
+    /** A second click on the same target keeps the typed text. */
+    private fun openTaskInput(target: ConversationComposerTarget, initialText: String) {
+        switchComposerTarget(target = target)
+        if (taskInputValue?.target != target) {
+            taskInputValue = TaskInputState(target = target, initialText = initialText)
+        }
+    }
+
+    override fun submitTaskInput() {
+        val input = taskInputValue ?: return
+        val model = taskModel ?: return
+        LOG.info("User saved the ${input.target.kind} field on comment ${input.target.commentId} in the conversation of pull request #${pullRequestId()}")
+        input.submit(model = model) {
+            if (taskInputValue === input) {
+                closeComposer()
+            }
+        }
+    }
+
+    override fun setTaskResolved(task: PullRequestTask, resolved: Boolean) {
+        taskModel?.setResolved(task = task, resolved = resolved)
+    }
+
+    override fun deleteTask(task: PullRequestTask) {
+        taskModel?.delete(task = task)
+    }
+
+    /** Closes an edit-task field whose task was deleted or resolved since it opened. */
+    private fun closeOrphanedTaskInput() {
+        val input = taskInputValue ?: return
+        if (input.target.kind != ConversationComposerKind.EditTask) {
+            return
+        }
+        val task = input.target.taskId?.let { taskId -> taskModel?.taskById(taskId = taskId) }
+        if (task == null || task.isResolved) {
+            LOG.info("Closing the edit field of task ${input.target.taskId} in pull request #${pullRequestId()}; the task was deleted or resolved")
+            closeComposer()
+        }
+    }
+
+    override val revealRequest: ThreadRevealRequest?
+        get() = state.value.revealRequest
+
+    override fun onRevealConsumed(requestId: Int) {
+        if (state.value.revealRequest?.id == requestId) {
+            state.value = state.value.copy(revealRequest = null)
+        }
+    }
+
+    /**
+     * Scrolls the Activity timeline to the thread that holds [commentId], expanding it first when it is resolved. The
+     * Viewed state is left alone. Does nothing when the comment is not in the shown conversation.
+     */
+    fun revealComment(commentId: Long) {
+        val thread = state.value.threads.firstOrNull { candidate ->
+            candidate.root.id == commentId || candidate.replies.any { reply -> reply.id == commentId }
+        }
+        if (thread == null) {
+            LOG.info("Cannot show comment $commentId of pull request #${pullRequestId()}; it is not in the shown conversation")
+            return
+        }
+        if (!ConversationThreadRules.showsThreadBody(thread)) {
+            setResolvedThreadExpanded(rootCommentId = thread.root.id, expanded = true)
+        }
+        revealRequestId += 1
+        state.value = state.value.copy(revealRequest = ThreadRevealRequest(id = revealRequestId, rootCommentId = thread.root.id))
+    }
+
+    /** The ids of every root comment and reply in the shown conversation. */
+    fun shownCommentIds(): Set<Long> {
+        return state.value.threads.flatMap { thread -> listOf(thread.root.id) + thread.replies.map { reply -> reply.id } }.toSet()
     }
 
     override fun composerViewModel(target: ConversationComposerTarget, comment: PullRequestComment, scope: Any): CommentComposerViewModel {
@@ -378,7 +526,8 @@ class PullRequestConversationViewModel(
             submitLabel = DiffyBundle.message("main.branch.comments.submit"),
             submitHint = DiffyBundle.message("main.branch.comments.submitHint", SUBMIT_SHORTCUT_HINT),
             failureMessage = DiffyBundle.message("main.branch.comments.failed.inline"),
-            submit = { content, onResult -> commentEditor.addComment(content = content, onResult = onResult) }
+            submit = { content, onResult -> commentEditor.addComment(content = content, onResult = onResult) },
+            uploadImage = ::uploadImage
         )
     }
 
@@ -392,7 +541,8 @@ class PullRequestConversationViewModel(
             failureMessage = DiffyBundle.message("main.branch.comments.failed.inline"),
             submit = { content, onResult ->
                 applyCommentChange(change = CommentChange.Reply(commentId = commentId, content = content), onResult = onResult)
-            }
+            },
+            uploadImage = ::uploadImage
         )
     }
 
@@ -407,8 +557,13 @@ class PullRequestConversationViewModel(
             initialText = comment.raw.orEmpty(),
             submit = { content, onResult ->
                 applyCommentChange(change = CommentChange.Edit(commentId = comment.id, content = content), onResult = onResult)
-            }
+            },
+            uploadImage = ::uploadImage
         )
+    }
+
+    private fun uploadImage(file: Path, onResult: (CommentImageUploadResult) -> Unit) {
+        commentEditor.uploadCommentImage(file = file, onResult = onResult)
     }
 
     private fun avatarUrls(thread: TimelineEntry.CommentThread): List<String> {

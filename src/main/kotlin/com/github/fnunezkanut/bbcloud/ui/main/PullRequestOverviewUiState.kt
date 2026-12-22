@@ -185,6 +185,7 @@ data class TasksSectionState(
     val saveEnabled: Boolean = false
 )
 
-data class TaskViewRow(val id: Long, val content: String, val resolved: Boolean, val enabled: Boolean)
+/** [commentId] is set when the task is shown under a comment of the loaded conversation, which offers "Show comment". */
+data class TaskViewRow(val id: Long, val content: String, val resolved: Boolean, val enabled: Boolean, val commentId: Long? = null)
 
 data class TaskEditRow(val id: Long, val content: String, val resolved: Boolean, val enabled: Boolean)

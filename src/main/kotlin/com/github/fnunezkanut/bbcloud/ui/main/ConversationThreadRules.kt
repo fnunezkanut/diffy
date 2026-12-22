@@ -37,6 +37,11 @@ object ConversationThreadRules {
         return !thread.root.isResolved
     }
 
+    /** Whether a thread offers Add Task: tasks are editable and the root comment, which the task attaches to, is not deleted. */
+    fun canAddTask(root: PullRequestComment, tasksEditable: Boolean): Boolean {
+        return tasksEditable && !root.isDeleted
+    }
+
     /** How far from the top an in-place refresh still counts as being at the top. */
     private val NEAR_TOP_THRESHOLD = JBUI.scale(48)
 

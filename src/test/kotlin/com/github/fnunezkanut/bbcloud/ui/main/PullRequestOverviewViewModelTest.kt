@@ -8,8 +8,10 @@ import com.github.fnunezkanut.bbcloud.bitbucket.MergeChecksFailure
 import com.github.fnunezkanut.bbcloud.bitbucket.MergeChecksResult
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestDetails
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestMergeCheck
+import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestOverview
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestState
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestSummary
+import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestTask
 import io.kotest.assertions.assertSoftly
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
@@ -1030,6 +1032,43 @@ class PullRequestOverviewViewModelTest {
         }
     }
 
+    @Nested
+    inner class TaskCommentLinkTests {
+        private val tasks = listOf(
+            PullRequestTask(id = 11, content = "On a shown comment", isResolved = false, commentId = 5),
+            PullRequestTask(id = 12, content = "On a comment that is not loaded", isResolved = false, commentId = 6),
+            PullRequestTask(id = 13, content = "On the pull request", isResolved = false)
+        )
+
+        @Test
+        fun `setLinkableCommentIds - should set the comment id only on tasks whose comment is shown`() {
+            // GIVEN
+            val viewModel = createViewModel()
+            viewModel.showOverview(pullRequestId = 273, overview = PullRequestOverview(commitsBehind = null, builds = null, tasks = tasks))
+
+            // WHEN
+            viewModel.setLinkableCommentIds(commentIds = setOf(5L))
+
+            // THEN
+            viewModel.state.value.tasks.viewRows.map { row -> row.commentId } shouldBe listOf(5L, null, null)
+        }
+
+        @Test
+        fun `onShowTaskComment - should forward the task's comment id`() {
+            // GIVEN
+            val shown = mutableListOf<Long>()
+            val viewModel = createViewModel(onShowTaskComment = { commentId -> shown += commentId })
+            viewModel.showOverview(pullRequestId = 273, overview = PullRequestOverview(commitsBehind = null, builds = null, tasks = tasks))
+
+            // WHEN
+            viewModel.onShowTaskComment(taskId = 11)
+            viewModel.onShowTaskComment(taskId = 13)
+
+            // THEN
+            shown shouldBe listOf(5L)
+        }
+    }
+
     private fun createViewModel(
         workspace: String = "acme",
         isAirAvailable: () -> Boolean = { false },
@@ -1039,6 +1078,7 @@ class PullRequestOverviewViewModelTest {
         onRebaseWithAi: () -> Unit = {},
         onRetryChecksRequested: () -> Unit = {},
         openSearchPopup: (ReviewerSearchRequest) -> Unit = {},
+        onShowTaskComment: (Long) -> Unit = {},
         clock: () -> Instant = { Instant.parse("2026-11-10T10:00:00Z") }
     ): PullRequestOverviewViewModel {
         return PullRequestOverviewViewModel(
@@ -1053,6 +1093,7 @@ class PullRequestOverviewViewModelTest {
             isRebaseAvailable = isRebaseAvailable,
             onRebaseWithAi = onRebaseWithAi,
             onRetryChecksRequested = onRetryChecksRequested,
+            showTaskComment = onShowTaskComment,
             clock = clock
         )
     }

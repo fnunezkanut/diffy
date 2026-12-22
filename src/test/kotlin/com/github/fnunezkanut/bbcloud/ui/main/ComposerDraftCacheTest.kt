@@ -231,6 +231,9 @@ class ComposerDraftCacheTest {
                         submit = { _, onResult -> onResult(true) }
                     )
                 }
+                ConversationComposerKind.AddTask, ConversationComposerKind.EditTask -> {
+                    CommentInput.unusedTaskInput()
+                }
             }
             CommentComposerViewModel(input = input, startsExpanded = true)
         }

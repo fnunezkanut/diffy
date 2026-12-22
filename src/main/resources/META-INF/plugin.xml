@@ -21,10 +21,11 @@
         <ul>
             <li>🌳 <b>PR Work Trees</b>: each PR opens in its own window on a separate git <a href="https://github.com/fnunezkanut/diffy/blob/main/docs/worktrees.md">work tree</a>, leaving your main checkout untouched.</li>
             <li>🔖 <b>PR editor tab</b>: each PR opens as a <b><code>&lt;prNum&gt;.pr</code></b> tab with line-change stats and buttons to merge, approve, toggle draft, or decline.</li>
-            <li>🕐 <b>Activity timeline</b>: commits, approvals, tasks, builds, and comment threads in time order. Comment on the PR or reply in any thread.</li>
+            <li>🕐 <b>Activity timeline</b>: commits, approvals, tasks, builds, and comment threads in time order. Comment on the PR or reply in any thread. Add tasks to comment threads.</li>
             <li>📁 <b>PR Changes tool window</b>: every file in the diff, opened in the editor or a diff view.</li>
             <li>✏ <b>Modified File View and Diff View</b>: read and add inline comments, see line counts, and mark files as reviewed.</li>
             <li>📝 <b>Rendered Markdown diff</b>: changed Markdown files render side by side, with optional line wrapping.</li>
+            <li>🖼 <b>Comment images</b>: upload an image from the comment editor to the repository Downloads. Downloads images show inline in comments and descriptions.</li>
         </ul>
         <p><b>AI review with JetBrains Air (requires the Air plugin)</b></p>
         <ul>
@@ -48,10 +49,10 @@
 
     <change-notes><![CDATA[
         <ul>
-        <li>Fixed: &quot;Rebase onto latest with AI&quot; works in pull request work trees that use a separate local branch</li>
-        <li>Changed: &quot;Rebase onto latest with AI&quot; force pushes only if the pull request branch has not changed since the agent checked it</li>
-        <li>Fixed: Visual Git's sidebar and commit list show a vertical scrollbar when they are longer than the pane</li>
-        <li>Fixed: Visual Git shows &quot;Not tracking&quot; instead of &quot;Local only&quot; for a branch that exists on the remote but has no upstream, and the branch menu offers &quot;Track &lt;remote&gt;/&lt;branch&gt;&quot;</li>
+        <li>Added: &quot;Add Task&quot; on comment threads, with tasks listed under their comment to resolve, edit or delete</li>
+        <li>Added: &quot;Show comment&quot; next to comment tasks in the pull request Tasks section</li>
+        <li>Added: Upload image button in the comment editor; the image is stored in the repository Downloads and linked in the comment</li>
+        <li>Added: Images stored in the repository Downloads now show inline in comments, descriptions and the comment preview; other images stay links</li>
         </ul>
     ]]></change-notes>
 

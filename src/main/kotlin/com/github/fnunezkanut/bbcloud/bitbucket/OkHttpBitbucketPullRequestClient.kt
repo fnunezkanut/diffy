@@ -513,9 +513,16 @@ class OkHttpBitbucketPullRequestClient(private val httpClient: OkHttpClient = sh
         return PagedItems(items = items, isTruncated = nextUrl != null)
     }
 
-    override suspend fun createTask(workspace: String, repoSlug: String, pullRequestId: Long, content: String, apiToken: String): PullRequestActionResult {
+    override suspend fun createTask(
+        workspace: String,
+        repoSlug: String,
+        pullRequestId: Long,
+        content: String,
+        apiToken: String,
+        commentId: Long?
+    ): PullRequestActionResult {
         return withContext(Dispatchers.IO) {
-            val body = BitbucketPullRequestResponseParser.buildTaskCreateBody(content)
+            val body = BitbucketPullRequestResponseParser.buildTaskCreateBody(content = content, commentId = commentId)
             val request = Request.Builder()
                 .header("Authorization", "Bearer $apiToken")
                 .url(BitbucketPullRequestResponseParser.buildTasksUrl(workspace = workspace, repoSlug = repoSlug, pullRequestId = pullRequestId))
@@ -915,7 +922,8 @@ class OkHttpBitbucketPullRequestClient(private val httpClient: OkHttpClient = sh
         /** The read timeout of the create pull request call, longer than the shared client's 30 seconds. */
         internal const val CREATE_READ_TIMEOUT_SECONDS = 60L
 
-        private val sharedHttpClient: OkHttpClient = OkHttpClient.Builder()
+        /** Shared by the Bitbucket API clients, so they reuse one connection pool and the bearer retry authenticator. */
+        internal val sharedHttpClient: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .authenticator(DiffyBearerRetryAuthenticator())

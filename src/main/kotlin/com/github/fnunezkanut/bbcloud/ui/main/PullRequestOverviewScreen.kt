@@ -10,6 +10,7 @@ package com.github.fnunezkanut.bbcloud.ui.main
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -768,7 +769,15 @@ private fun TasksViewContent(tasks: TasksSectionState, viewModel: PullRequestOve
                 onCheckedChange = { resolved -> viewModel.onTaskResolvedChanged(row.id, resolved) },
                 enabled = row.enabled
             )
-            SelectableText(text = remember(row.content) { CommentEmojiResolver.resolveEmoji(body = row.content) })
+            Box(modifier = Modifier.weight(1f, fill = false)) {
+                SelectableText(text = remember(row.content) { CommentEmojiResolver.resolveEmoji(body = row.content) })
+            }
+            if (row.commentId != null) {
+                Link(
+                    text = DiffyBundle.message("main.branch.tasks.showComment"),
+                    onClick = { viewModel.onShowTaskComment(row.id) }
+                )
+            }
         }
     }
     if (!tasks.isEditable) {

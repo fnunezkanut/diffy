@@ -1,7 +1,8 @@
 package com.github.fnunezkanut.bbcloud.bitbucket
 
 sealed interface TaskChange {
-    data class Create(val content: String) : TaskChange
+    /** [commentId] attaches the task to that comment; null creates a pull-request-level task. */
+    data class Create(val content: String, val commentId: Long? = null) : TaskChange
 
     /** Resolves or reopens every task in [taskIds]; used for a single checkbox and for the header bulk checkbox. */
     data class SetResolved(val taskIds: List<Long>, val resolved: Boolean) : TaskChange

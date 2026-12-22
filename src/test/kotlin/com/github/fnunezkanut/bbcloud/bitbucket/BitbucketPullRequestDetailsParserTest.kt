@@ -552,6 +552,44 @@ class BitbucketPullRequestDetailsParserTest {
         }
 
         @Test
+        fun `buildTaskCreateBody - should attach the task to a comment`() {
+            // WHEN
+            val body = BitbucketPullRequestResponseParser.buildTaskCreateBody(content = "Add tests", commentId = 42)
+
+            // THEN
+            body shouldBe """{"content":{"raw":"Add tests"},"comment":{"id":42}}"""
+        }
+
+        @Test
+        fun `parseTasksPage - should read the comment id of a comment task`() {
+            // GIVEN
+            val json =
+                """
+                {
+                  "values": [
+                    { "id": 11, "state": "UNRESOLVED", "content": { "raw": "on a comment" }, "comment": { "id": 42 } },
+                    { "id": 12, "state": "UNRESOLVED", "content": { "raw": "on the pull request" } }
+                  ]
+                }
+                """.trimIndent()
+
+            // WHEN
+            val tasks = BitbucketPullRequestResponseParser.parseTasksPage(json).tasks
+
+            // THEN
+            tasks.map { task -> task.commentId } shouldBe listOf(42L, null)
+        }
+
+        @Test
+        fun `buildTasksUrl - should request the comment id field`() {
+            // WHEN
+            val url = BitbucketPullRequestResponseParser.buildTasksUrl(workspace = "ws", repoSlug = "repo", pullRequestId = 273)
+
+            // THEN
+            url.toHttpUrl().queryParameter("fields").orEmpty().split(',').contains("values.comment.id") shouldBe true
+        }
+
+        @Test
         fun `buildTaskUpdateBody - should leave out the content when only the state changes`() {
             // WHEN
             val body = BitbucketPullRequestResponseParser.buildTaskUpdateBody(content = null, resolved = false)

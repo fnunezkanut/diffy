@@ -16,10 +16,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -171,10 +175,17 @@ private fun ActivityTimeline(
                 // The key keeps an open reply or edit composer alive when a refresh inserts rows above it.
                 is ActivityRow.Thread -> {
                     key(row.thread.root.id) {
+                        val requester = remember { BringIntoViewRequester() }
                         HistoryThreadRow(
                             thread = row.thread,
                             isLast = row.isLast,
-                            host = conversationViewModel
+                            host = conversationViewModel,
+                            modifier = Modifier.bringIntoViewRequester(requester)
+                        )
+                        ThreadRevealEffect(
+                            rootCommentId = row.thread.root.id,
+                            requester = requester,
+                            conversationViewModel = conversationViewModel
                         )
                     }
                 }
@@ -220,11 +231,30 @@ private fun HistoryEntryRow(entry: ActivityFeedEntry, isLast: Boolean, avatarRev
     }
 }
 
+/**
+ * Scrolls the thread of [rootCommentId] into view when the Tasks section asked for it with "Show comment", then reports
+ * the request as handled. One frame is awaited first, so a resolved thread that was just expanded is laid out.
+ */
+@Composable
+private fun ThreadRevealEffect(rootCommentId: Long, requester: BringIntoViewRequester, conversationViewModel: PullRequestConversationViewModel) {
+    val conversationState by conversationViewModel.state
+    val request = conversationState.revealRequest
+    if (request == null || request.rootCommentId != rootCommentId) {
+        return
+    }
+    LaunchedEffect(request.id) {
+        withFrameNanos { }
+        requester.bringIntoView()
+        conversationViewModel.onRevealConsumed(requestId = request.id)
+    }
+}
+
 /** A comment thread as a timeline row: the same gutter as the activity entries, with the thread card as its content. */
 @Composable
-private fun HistoryThreadRow(thread: TimelineEntry.CommentThread, isLast: Boolean, host: CommentThreadCardHost) {
+private fun HistoryThreadRow(thread: TimelineEntry.CommentThread, isLast: Boolean, host: CommentThreadCardHost, modifier: Modifier = Modifier) {
     HistoryTimelineRow(
         isLast = isLast,
+        modifier = modifier,
         icon = AllIconsKeys.General.Balloon,
         iconTint = Color.Unspecified
     ) {
@@ -242,11 +272,11 @@ private fun HistoryThreadRow(thread: TimelineEntry.CommentThread, isLast: Boolea
  * threads share this layout, so their gutters line up.
  */
 @Composable
-private fun HistoryTimelineRow(isLast: Boolean, icon: IconKey, iconTint: Color, content: @Composable RowScope.() -> Unit) {
+private fun HistoryTimelineRow(isLast: Boolean, icon: IconKey, iconTint: Color, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     val gutterLineColor = JewelTheme.globalColors.borders.normal
     val gutterCircleColor = JewelTheme.globalColors.panelBackground
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .drawBehind {
                 drawHistoryGutter(

@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## *1.27.0* - 2026-12-23
+* Added: "Add Task" on comment threads, with tasks listed under their comment to resolve, edit or delete
+* Added: "Show comment" next to comment tasks in the pull request Tasks section
+* Added: Upload image button in the comment editor; the image is stored in the repository Downloads and linked in the comment
+* Added: Images stored in the repository Downloads now show inline in comments, descriptions and the comment preview; other images stay links
+
 ## *1.26.0* - 2026-12-22
 * Fixed: "Rebase onto latest with AI" works in pull request work trees that use a separate local branch
 * Changed: "Rebase onto latest with AI" force pushes only if the pull request branch has not changed since the agent checked it

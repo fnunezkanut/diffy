@@ -8,22 +8,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.bitbucket.BitbucketRepositoryUrls
 import com.github.fnunezkanut.bbcloud.bitbucket.CommentEmojiResolver
 import com.github.fnunezkanut.bbcloud.bitbucket.MarkdownCodeRegions
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.util.text.StringUtil
 import org.jetbrains.jewel.intui.markdown.bridge.ProvideMarkdownStyling
+import org.jetbrains.jewel.intui.markdown.bridge.create
+import org.jetbrains.jewel.intui.markdown.bridge.styling.create
 import org.jetbrains.jewel.markdown.Markdown
 import org.jetbrains.jewel.markdown.processing.MarkdownProcessor
+import org.jetbrains.jewel.markdown.rendering.MarkdownBlockRenderer
+import org.jetbrains.jewel.markdown.rendering.MarkdownStyling
 import java.net.URI
 import java.net.URISyntaxException
 
 /**
- * Renders pull-request Markdown and shows any image references as clickable links, because Bitbucket serves inline
- * description images only to an authenticated browser session and exposes no plugin-usable download endpoint. Clicking
- * a link opens the image URL in the browser, where the user's session can resolve it. Raw HTML images remain sanitized
- * as plain text.
+ * Renders pull-request Markdown. Images stored in a repository's Downloads (`https://bitbucket.org/{ws}/{repo}/downloads/{file}`)
+ * render inline: [DiffyDownloadImageRendererExtension] loads them through the Bitbucket API with the access token, and
+ * one that fails to load shows as a link. Every other image reference shows as a clickable link, because Bitbucket serves
+ * those images only to an authenticated browser session and exposes no plugin-usable download endpoint. Clicking a link
+ * opens the image URL in the browser, where the user's session can resolve it. Raw HTML images remain sanitized as plain
+ * text.
  *
  * Bitbucket smart links (`{: data-inline-card='' }` and other kramdown attribute lists after a link) render as plain
  * links, because Jewel has no attribute-list support and the plugin cannot fetch the card preview.
@@ -35,7 +42,14 @@ import java.net.URISyntaxException
 internal fun MarkdownDescription(markdown: String) {
     val content = remember(markdown) { normalizeDescription(markdown) }
     val processor = remember { MarkdownProcessor() }
-    ProvideMarkdownStyling {
+    // Same styling and (no) extensions as the bridge's default renderer, plus the Downloads image renderer.
+    val blockRenderer = remember {
+        MarkdownBlockRenderer.create(
+            styling = MarkdownStyling.create(),
+            rendererExtensions = listOf(DiffyDownloadImageRendererExtension(loader = DiffyRepositoryImageLoader.instance()))
+        )
+    }
+    ProvideMarkdownStyling(markdownBlockRenderer = blockRenderer) {
         Markdown(
             markdown = content,
             modifier = Modifier.fillMaxWidth(),
@@ -44,7 +58,8 @@ internal fun MarkdownDescription(markdown: String) {
                 LOG.info("User opened a pull-request description link in browser")
                 BrowserUtil.browse(url)
             },
-            processor = processor
+            processor = processor,
+            blockRenderer = blockRenderer
         )
     }
 }
@@ -72,8 +87,8 @@ private fun normalizeProse(text: String): String {
     // Strip the trailing `{: ... }` attribute fragment after links and images first, so smart links render as plain links
     // and the image -> link transform sees a clean `![alt](url)`.
     val withoutAttributes = text.replace(LINK_ATTRIBUTE_FRAGMENT) { it.groupValues[1] }
-    // Convert Markdown images into Markdown links; Bitbucket images are not fetchable by the plugin, so we never
-    // render them inline.
+    // Convert Markdown images into Markdown links, except repository Downloads images, which the authenticated loader
+    // renders inline. Other Bitbucket images are not fetchable by the plugin, so they never render inline.
     val withLinks = imagesToLinks(withoutAttributes)
     // HTML `<img>` tags are intentionally dropped (no reliable alt/label, and the Swing precedent
     // `ConversationThreadRules.removeImages` already removes them for the same authentication reason).
@@ -81,20 +96,31 @@ private fun normalizeProse(text: String): String {
 }
 
 /**
- * Rewrites every Markdown image `![alt](url)` into a Markdown link `[label](url)`. The label is the alt text when it is
- * non-blank, otherwise the decoded file name taken from the URL, otherwise a localized generic label. The URL is
- * preserved exactly as received so the browser session can resolve the real image. Malformed URLs never throw; they
- * fall back to the generic label.
+ * Rewrites every Markdown image `![alt](url)` into a Markdown link `[label](url)`, except a repository Downloads image
+ * ([BitbucketRepositoryUrls.parseRepositoryDownloadUrl]), which is kept unchanged so it renders inline. The label is the
+ * alt text when it is non-blank, otherwise the decoded file name taken from the URL, otherwise a localized generic label.
+ * The URL is preserved exactly as received so the browser session can resolve the real image. Malformed URLs never
+ * throw; they fall back to the generic label.
  */
 internal fun imagesToLinks(markdown: String): String {
-    val conversions = MARKDOWN_IMAGE.findAll(markdown).count()
-    LOG.debug("Converting pull-request description images to links with conversionCount=$conversions")
+    val matches = MARKDOWN_IMAGE.findAll(markdown).toList()
+    val inlineCount = matches.count { match -> isInlineImage(url = match.groupValues[2]) }
+    LOG.debug("Converting pull-request description images to links with conversionCount=${matches.size - inlineCount}")
+    LOG.debug("Keeping repository Downloads images inline with inlineCount=$inlineCount")
     return MARKDOWN_IMAGE.replace(markdown) { match ->
         val alt = match.groupValues[1]
         val url = match.groupValues[2]
-        val label = linkLabel(alt = alt, url = url)
-        "[$label]($url)"
+        if (isInlineImage(url = url)) {
+            match.value
+        } else {
+            val label = linkLabel(alt = alt, url = url)
+            "[$label]($url)"
+        }
     }
+}
+
+private fun isInlineImage(url: String): Boolean {
+    return BitbucketRepositoryUrls.parseRepositoryDownloadUrl(url = url.trim()) != null
 }
 
 private fun linkLabel(alt: String, url: String): String {

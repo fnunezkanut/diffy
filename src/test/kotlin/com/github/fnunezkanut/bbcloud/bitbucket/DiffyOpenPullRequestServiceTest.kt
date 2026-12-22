@@ -25,6 +25,9 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.time.Instant
 
 @Tag("unit")
@@ -1923,7 +1926,79 @@ class DiffyOpenPullRequestServiceTest {
 
                 // THEN
                 result.shouldBeInstanceOf<PullRequestActionResult.Failed>()
-                coVerify(exactly = 0) { client.createTask(any(), any(), any(), any(), any()) }
+                coVerify(exactly = 0) { client.createTask(any(), any(), any(), any(), any(), any()) }
+            }
+
+        @Test
+        fun `applyTaskChange - should pass the comment id when creating a comment task`(): Unit =
+            runBlocking {
+                // GIVEN
+                val client = mockk<BitbucketPullRequestClient>()
+                coEvery {
+                    client.createTask(
+                        workspace = "my-workspace",
+                        repoSlug = "examplerepo",
+                        pullRequestId = 273,
+                        content = "Add tests",
+                        apiToken = "token",
+                        commentId = 42
+                    )
+                } returns PullRequestActionResult.Success
+                val service = DiffyOpenPullRequestService(storeWithToken("token"), client)
+
+                // WHEN
+                val result = service.applyTaskChange(
+                    projectBasePath = basePath,
+                    organizationUrl = organizationUrl,
+                    pullRequestId = 273,
+                    change = TaskChange.Create(content = "Add tests", commentId = 42)
+                )
+
+                // THEN
+                result shouldBe PullRequestActionResult.Success
+                coVerify(exactly = 1) {
+                    client.createTask(
+                        workspace = "my-workspace",
+                        repoSlug = "examplerepo",
+                        pullRequestId = 273,
+                        content = "Add tests",
+                        apiToken = "token",
+                        commentId = 42
+                    )
+                }
+            }
+
+        @Test
+        fun `listPullRequestTasks - should return the client's tasks`(): Unit =
+            runBlocking {
+                // GIVEN
+                val tasks = listOf(PullRequestTask(id = 11, content = "Add tests", isResolved = false, commentId = 42))
+                val client = mockk<BitbucketPullRequestClient>()
+                coEvery {
+                    client.listTasks(workspace = "my-workspace", repoSlug = "examplerepo", pullRequestId = 273, apiToken = "token")
+                } returns tasks
+                val service = DiffyOpenPullRequestService(storeWithToken("token"), client)
+
+                // WHEN
+                val result = service.listPullRequestTasks(projectBasePath = basePath, organizationUrl = organizationUrl, pullRequestId = 273)
+
+                // THEN
+                result shouldBe tasks
+            }
+
+        @Test
+        fun `listPullRequestTasks - should return null when the target cannot be resolved`(): Unit =
+            runBlocking {
+                // GIVEN
+                val client = mockk<BitbucketPullRequestClient>()
+                val service = DiffyOpenPullRequestService(storeWithToken(null), client)
+
+                // WHEN
+                val result = service.listPullRequestTasks(projectBasePath = basePath, organizationUrl = organizationUrl, pullRequestId = 273)
+
+                // THEN
+                result.shouldBeNull()
+                coVerify(exactly = 0) { client.listTasks(any(), any(), any(), any()) }
             }
 
         private fun storeWithToken(token: String?): DiffyAccessTokenProvider {
@@ -2728,6 +2803,245 @@ class DiffyOpenPullRequestServiceTest {
             coEvery { store.bearerTokenOrNull() } returns token
             return store
         }
+    }
+
+    @Nested
+    inner class UploadCommentImageTests {
+        private val uuid = "3f2c9a1e-7b4d-4c1a-9e2f-0a1b2c3d4e5f"
+
+        @Test
+        fun `uploadCommentImage - should upload and return the Downloads web address with the fixed alt text`(
+            @TempDir directory: Path
+        ): Unit =
+            runBlocking {
+                // GIVEN
+                val downloads = FakeDownloadsClient()
+                val file = Files.write(directory.resolve("My Screenshot.PNG"), byteArrayOf(1, 2, 3))
+                val service = uploadService(downloads = downloads, token = "token")
+
+                // WHEN
+                val result = service.uploadCommentImage(
+                    projectBasePath = "/Users/me/Projects/examplerepo",
+                    organizationUrl = organizationUrl,
+                    pullRequestId = 303,
+                    file = file
+                )
+
+                // THEN
+                val upload = downloads.uploads.single()
+                assertSoftly {
+                    result shouldBe CommentImageUploadResult.Uploaded(
+                        markdownUrl = "https://bitbucket.org/my-workspace/examplerepo/downloads/diffy-303-$uuid.png",
+                        altText = "image"
+                    )
+                    upload.workspace shouldBe "my-workspace"
+                    upload.repoSlug shouldBe "examplerepo"
+                    upload.apiToken shouldBe "token"
+                    upload.fileName shouldBe "diffy-303-$uuid.png"
+                    upload.bytes.toList() shouldBe listOf<Byte>(1, 2, 3)
+                    upload.mediaType shouldBe "image/png"
+                }
+            }
+
+        @Test
+        fun `uploadCommentImage - should name an image of a new pull request diffy-new`(
+            @TempDir directory: Path
+        ): Unit =
+            runBlocking {
+                // GIVEN
+                val downloads = FakeDownloadsClient()
+                val file = Files.write(directory.resolve("photo.jpeg"), byteArrayOf(1))
+                val service = uploadService(downloads = downloads, token = "token")
+
+                // WHEN
+                service.uploadCommentImage(
+                    projectBasePath = "/Users/me/Projects/examplerepo",
+                    organizationUrl = organizationUrl,
+                    pullRequestId = null,
+                    file = file
+                )
+
+                // THEN
+                assertSoftly {
+                    downloads.uploads.single().fileName shouldBe "diffy-new-$uuid.jpeg"
+                    downloads.uploads.single().mediaType shouldBe "image/jpeg"
+                }
+            }
+
+        @Test
+        fun `uploadCommentImage - should reject an unsupported extension without uploading`(
+            @TempDir directory: Path
+        ): Unit =
+            runBlocking {
+                // GIVEN
+                val downloads = FakeDownloadsClient()
+                val file = Files.write(directory.resolve("drawing.svg"), byteArrayOf(1))
+                val service = uploadService(downloads = downloads, token = "token")
+
+                // WHEN
+                val result = service.uploadCommentImage(
+                    projectBasePath = "/Users/me/Projects/examplerepo",
+                    organizationUrl = organizationUrl,
+                    pullRequestId = 1,
+                    file = file
+                )
+
+                // THEN
+                assertSoftly {
+                    result shouldBe CommentImageUploadResult.Rejected(reason = CommentImageRejection.UnsupportedType)
+                    downloads.uploads shouldBe emptyList()
+                }
+            }
+
+        @Test
+        fun `uploadCommentImage - should reject a file above 10 MiB`(
+            @TempDir directory: Path
+        ): Unit =
+            runBlocking {
+                // GIVEN
+                val downloads = FakeDownloadsClient()
+                val file = Files.write(directory.resolve("big.png"), ByteArray((CommentImagePolicy.MAX_UPLOAD_BYTES + 1).toInt()))
+                val service = uploadService(downloads = downloads, token = "token")
+
+                // WHEN
+                val result = service.uploadCommentImage(
+                    projectBasePath = "/Users/me/Projects/examplerepo",
+                    organizationUrl = organizationUrl,
+                    pullRequestId = 1,
+                    file = file
+                )
+
+                // THEN
+                assertSoftly {
+                    result shouldBe CommentImageUploadResult.Rejected(reason = CommentImageRejection.TooLarge)
+                    downloads.uploads shouldBe emptyList()
+                }
+            }
+
+        @Test
+        fun `uploadCommentImage - should reject a file that cannot be read`(
+            @TempDir directory: Path
+        ): Unit =
+            runBlocking {
+                // GIVEN
+                val service = uploadService(downloads = FakeDownloadsClient(), token = "token")
+
+                // WHEN
+                val result = service.uploadCommentImage(
+                    projectBasePath = "/Users/me/Projects/examplerepo",
+                    organizationUrl = organizationUrl,
+                    pullRequestId = 1,
+                    file = directory.resolve("missing.png")
+                )
+
+                // THEN
+                result shouldBe CommentImageUploadResult.Rejected(reason = CommentImageRejection.Unreadable)
+            }
+
+        @Test
+        fun `uploadCommentImage - should reject when no repository resolves`(
+            @TempDir directory: Path
+        ): Unit =
+            runBlocking {
+                // GIVEN
+                val file = Files.write(directory.resolve("a.png"), byteArrayOf(1))
+                val service = uploadService(downloads = FakeDownloadsClient(), token = "token")
+
+                // WHEN
+                val result = service.uploadCommentImage(
+                    projectBasePath = null,
+                    organizationUrl = organizationUrl,
+                    pullRequestId = 1,
+                    file = file
+                )
+
+                // THEN
+                result shouldBe CommentImageUploadResult.Rejected(reason = CommentImageRejection.NoRepository)
+            }
+
+        @Test
+        fun `uploadCommentImage - should reject when there is no token`(
+            @TempDir directory: Path
+        ): Unit =
+            runBlocking {
+                // GIVEN
+                val downloads = FakeDownloadsClient()
+                val file = Files.write(directory.resolve("a.png"), byteArrayOf(1))
+                val service = uploadService(downloads = downloads, token = null)
+
+                // WHEN
+                val result = service.uploadCommentImage(
+                    projectBasePath = "/Users/me/Projects/examplerepo",
+                    organizationUrl = organizationUrl,
+                    pullRequestId = 1,
+                    file = file
+                )
+
+                // THEN
+                assertSoftly {
+                    result shouldBe CommentImageUploadResult.Rejected(reason = CommentImageRejection.NoToken)
+                    downloads.uploads shouldBe emptyList()
+                }
+            }
+
+        @Test
+        fun `uploadCommentImage - should pass a client failure through`(
+            @TempDir directory: Path
+        ): Unit =
+            runBlocking {
+                // GIVEN
+                val failure = IllegalStateException("boom")
+                val downloads = FakeDownloadsClient(
+                    uploadResult = DownloadUploadResult.Failed(reason = DownloadFailureReason.Forbidden, message = "denied", cause = failure)
+                )
+                val file = Files.write(directory.resolve("a.gif"), byteArrayOf(1))
+                val service = uploadService(downloads = downloads, token = "token")
+
+                // WHEN
+                val result = service.uploadCommentImage(
+                    projectBasePath = "/Users/me/Projects/examplerepo",
+                    organizationUrl = organizationUrl,
+                    pullRequestId = 1,
+                    file = file
+                )
+
+                // THEN
+                result shouldBe CommentImageUploadResult.Failed(reason = DownloadFailureReason.Forbidden, cause = failure)
+            }
+
+        private fun uploadService(downloads: BitbucketDownloadsClient, token: String?): DiffyOpenPullRequestService {
+            val store = mockk<DiffyAccessTokenProvider>()
+            coEvery { store.bearerTokenOrNull() } returns token
+            return DiffyOpenPullRequestService(
+                accessTokenProvider = store,
+                pullRequestClient = mockk(),
+                readRemoteUrl = { null },
+                downloadsClient = downloads,
+                uuidProvider = { uuid }
+            )
+        }
+    }
+
+    private class FakeDownloadsClient(private val uploadResult: DownloadUploadResult? = null) : BitbucketDownloadsClient {
+        val uploads = mutableListOf<Upload>()
+
+        override suspend fun uploadFile(
+            workspace: String,
+            repoSlug: String,
+            apiToken: String,
+            fileName: String,
+            bytes: ByteArray,
+            mediaType: String
+        ): DownloadUploadResult {
+            uploads += Upload(workspace = workspace, repoSlug = repoSlug, apiToken = apiToken, fileName = fileName, bytes = bytes, mediaType = mediaType)
+            return uploadResult ?: DownloadUploadResult.Uploaded(fileName = fileName)
+        }
+
+        override suspend fun fetchFile(ref: RepositoryDownloadRef, apiToken: String, maxBytes: Long): DownloadFetchResult {
+            return DownloadFetchResult.Failed(reason = DownloadFailureReason.Other)
+        }
+
+        class Upload(val workspace: String, val repoSlug: String, val apiToken: String, val fileName: String, val bytes: ByteArray, val mediaType: String)
     }
 
     private fun pullRequest(id: Long, state: PullRequestState, updatedOn: String): PullRequestSummary {
