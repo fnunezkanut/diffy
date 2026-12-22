@@ -80,6 +80,9 @@ internal data class CreateBranchCall(val name: String, val startPoint: String, v
 /** One recorded call to [FakeGitViewDataSource.renameBranch]. */
 internal data class RenameBranchCall(val oldName: String, val newName: String)
 
+/** One recorded call to [FakeGitViewDataSource.setUpstream]. */
+internal data class SetUpstreamCall(val localBranch: String, val remote: String, val remoteBranch: String)
+
 /** One recorded call to [FakeGitViewDataSource.renameRemoteBranch]. */
 internal data class RenameRemoteBranchCall(val remote: String, val oldBranch: String, val newBranch: String, val localBranch: String)
 
@@ -219,6 +222,7 @@ internal class FakeGitViewDataSource(
     var deleteRemoteBranchResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
     var createBranchResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
     var renameBranchResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
+    var setUpstreamResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
     var renameRemoteBranchResult: GitViewResult<RemoteRenameOutcome> =
         GitViewResult.Success(RemoteRenameOutcome.Renamed)
     var createTagResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
@@ -228,6 +232,7 @@ internal class FakeGitViewDataSource(
     val deleteRemoteBranchCalls = mutableListOf<Pair<String, String>>()
     val createBranchCalls = mutableListOf<CreateBranchCall>()
     val renameBranchCalls = mutableListOf<RenameBranchCall>()
+    val setUpstreamCalls = mutableListOf<SetUpstreamCall>()
     val renameRemoteBranchCalls = mutableListOf<RenameRemoteBranchCall>()
     val createTagCalls = mutableListOf<CreateTagCall>()
     var deleteLocalTagResult: GitViewResult<Unit> = GitViewResult.Success(Unit)
@@ -260,6 +265,9 @@ internal class FakeGitViewDataSource(
     /** When set, [renameBranch] suspends until it completes; lets a test hold a rename open. */
     var renameBranchGate: CompletableDeferred<Unit>? = null
 
+    /** When set, [setUpstream] suspends until it completes; lets a test hold the upstream change open. */
+    var setUpstreamGate: CompletableDeferred<Unit>? = null
+
     /** When set, [renameRemoteBranch] suspends until it completes; lets a test hold the remote rename open. */
     var renameRemoteBranchGate: CompletableDeferred<Unit>? = null
 
@@ -274,6 +282,9 @@ internal class FakeGitViewDataSource(
 
     /** Runs at the start of [renameBranch]; a test throws a `CancellationException` here to cancel the rename. */
     var onRenameBranch: () -> Unit = {}
+
+    /** Runs at the start of [setUpstream]; a test throws a `CancellationException` here to cancel the change. */
+    var onSetUpstream: () -> Unit = {}
 
     /** Runs at the start of [deleteRemoteBranch]; a test throws a `CancellationException` here to cancel the deletion. */
     var onDeleteRemoteBranch: () -> Unit = {}
@@ -632,6 +643,13 @@ internal class FakeGitViewDataSource(
         renameBranchGate?.await()
         renameBranchCalls += RenameBranchCall(oldName = oldName, newName = newName)
         return renameBranchResult
+    }
+
+    override suspend fun setUpstream(localBranch: String, remote: String, remoteBranch: String): GitViewResult<Unit> {
+        onSetUpstream()
+        setUpstreamGate?.await()
+        setUpstreamCalls += SetUpstreamCall(localBranch = localBranch, remote = remote, remoteBranch = remoteBranch)
+        return setUpstreamResult
     }
 
     override suspend fun renameRemoteBranch(remote: String, oldBranch: String, newBranch: String, localBranch: String): GitViewResult<RemoteRenameOutcome> {

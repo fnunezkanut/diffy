@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## *1.26.0* - 2026-12-22
+* Fixed: "Rebase onto latest with AI" works in pull request work trees that use a separate local branch
+* Changed: "Rebase onto latest with AI" force pushes only if the pull request branch has not changed since the agent checked it
+* Fixed: Visual Git's sidebar and commit list show a vertical scrollbar when they are longer than the pane
+* Fixed: Visual Git shows "Not tracking" instead of "Local only" for a branch that exists on the remote but has no upstream, and the branch menu offers "Track <remote>/<branch>"
+
 ## *1.25.0* - 2026-12-20
 * Added: Visual Git can squash commits. Shift+click selects a range, and Squash (toolbar or right-click) combines them without touching your working tree. Main and protected branches cannot be squashed, and Undo squash restores the previous history
 * Added: Visual Git's pending files have a hunk panel to stage, unstage or discard single hunks

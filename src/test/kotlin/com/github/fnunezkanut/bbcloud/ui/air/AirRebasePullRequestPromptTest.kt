@@ -5,6 +5,7 @@ import io.kotest.matchers.collections.shouldBeStrictlyIncreasing
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
@@ -16,6 +17,7 @@ class AirRebasePullRequestPromptTest {
 
     private fun request(
         sourceBranch: String = "feature/foo",
+        localBranch: String = sourceBranch,
         destinationBranch: String = "main",
         remoteName: String = "origin",
         repositoryPath: String? = "/tmp/.worktrees/repo--pr-7",
@@ -26,6 +28,7 @@ class AirRebasePullRequestPromptTest {
         return RebasePullRequestRequest(
             pullRequestId = 7L,
             sourceBranch = sourceBranch,
+            localBranch = localBranch,
             destinationBranch = destinationBranch,
             remoteName = remoteName,
             repositoryPath = repositoryPath,
@@ -47,10 +50,11 @@ class AirRebasePullRequestPromptTest {
         val commands = listOf(
             "git fetch origin",
             "git rev-parse HEAD",
+            "git rev-parse --verify refs/remotes/origin/feature/foo",
             "git rev-list --count HEAD..origin/feature/foo",
             "git stash push --include-untracked --message ${quote}diffy: before rebase of PR #7$quote",
             "git rebase origin/main",
-            "git push --force-with-lease origin feature/foo",
+            "git push --force-with-lease=refs/heads/feature/foo:<remote-sha> origin feature/foo:refs/heads/feature/foo",
             "git stash pop"
         )
         commands.forEach { command -> prompt shouldContain command }
@@ -69,6 +73,7 @@ class AirRebasePullRequestPromptTest {
         assertSoftly(prompt) {
             shouldContain("git rebase upstream/develop")
             shouldContain("git fetch upstream")
+            shouldContain("git push --force-with-lease=refs/heads/feature/foo:<remote-sha> upstream feature/foo:refs/heads/feature/foo")
             shouldNotContain("origin/main")
             shouldNotContain("origin")
         }
@@ -137,7 +142,7 @@ class AirRebasePullRequestPromptTest {
         // THEN
         assertSoftly(prompt) {
             shouldContain("(``feat`x``)")
-            shouldContain("``git push --force-with-lease origin feat`x``")
+            shouldContain("``git push --force-with-lease=refs/heads/feat`x:<remote-sha> origin feat`x:refs/heads/feat`x``")
         }
     }
 
@@ -198,6 +203,163 @@ class AirRebasePullRequestPromptTest {
         assertSoftly(prompt) {
             shouldContain("the uncommitted changes backup `$wipRef`")
             shouldContain("`git reset --hard $backupRef && git stash apply $wipRef`")
+        }
+    }
+
+    @Test
+    fun `build - should pin the lease to the remote SHA from step 2`() {
+        // GIVEN
+        val request = request()
+
+        // WHEN
+        val prompt = AirRebasePullRequestPrompt.build(request)
+
+        // THEN
+        assertSoftly(prompt) {
+            shouldContain("`git rev-parse --verify refs/remotes/origin/feature/foo`")
+            shouldContain("remember the full commit SHA it prints as `<remote-sha>`")
+            shouldContain("If the command fails, the remote branch is missing or was deleted: stop and ask me.")
+            shouldContain("with `<remote-sha>` replaced by the full SHA from step 2")
+            shouldNotContain("`git push --force-with-lease origin ")
+        }
+    }
+
+    @Test
+    fun `build - should expect the source branch when the work tree uses no alias`() {
+        // GIVEN
+        val request = request()
+
+        // WHEN
+        val prompt = AirRebasePullRequestPrompt.build(request)
+
+        // THEN
+        assertSoftly(prompt) {
+            shouldContain("confirm that the current branch is `feature/foo`")
+            shouldNotContain("under the local name")
+            shouldNotContain("under its own name")
+        }
+    }
+
+    @Nested
+    inner class WithLocalAlias {
+        private val alias = "diffy/pr7__feature_foo"
+
+        @Test
+        fun `build - should confirm the local alias as the current branch`() {
+            // GIVEN
+            val request = request(localBranch = alias)
+
+            // WHEN
+            val prompt = AirRebasePullRequestPrompt.build(request)
+
+            // THEN
+            assertSoftly(prompt) {
+                shouldContain("confirm that the current branch is `$alias`")
+                shouldContain("under the local name `$alias`, which tracks `origin/feature/foo`")
+                shouldContain("if the current branch is not `$alias` (including a detached HEAD)")
+                shouldNotContain("confirm that the current branch is `feature/foo`")
+            }
+        }
+
+        @Test
+        fun `build - should push the alias to the source branch with a pinned lease`() {
+            // GIVEN
+            val request = request(localBranch = alias)
+
+            // WHEN
+            val prompt = AirRebasePullRequestPrompt.build(request)
+
+            // THEN
+            assertSoftly(prompt) {
+                shouldContain("`git push --force-with-lease=refs/heads/feature/foo:<remote-sha> origin $alias:refs/heads/feature/foo`")
+                shouldContain("Do not push `$alias` under its own name")
+                shouldNotContain("origin $alias`")
+            }
+        }
+
+        @Test
+        fun `build - should keep the remote tracking refs of the source branch`() {
+            // GIVEN
+            val request = request(localBranch = alias)
+
+            // WHEN
+            val prompt = AirRebasePullRequestPrompt.build(request)
+
+            // THEN
+            assertSoftly(prompt) {
+                shouldContain("git rev-parse --verify refs/remotes/origin/feature/foo")
+                shouldContain("git rev-list --count HEAD..origin/feature/foo")
+                shouldContain("git rebase origin/main")
+                shouldNotContain("origin/diffy/pr7")
+            }
+        }
+
+        @Test
+        fun `build - should list the git commands in order`() {
+            // GIVEN
+            val request = request(localBranch = alias)
+
+            // WHEN
+            val prompt = AirRebasePullRequestPrompt.build(request)
+
+            // THEN
+            val commands = listOf(
+                "git fetch origin",
+                "git branch --show-current",
+                "git rev-parse HEAD",
+                "git rev-parse --verify refs/remotes/origin/feature/foo",
+                "git rev-list --count HEAD..origin/feature/foo",
+                "git stash push --include-untracked --message ${quote}diffy: before rebase of PR #7$quote",
+                "git rebase origin/main",
+                "git push --force-with-lease=refs/heads/feature/foo:<remote-sha> origin $alias:refs/heads/feature/foo",
+                "git stash pop"
+            )
+            commands.forEach { command -> prompt shouldContain command }
+            commands.map { command -> prompt.indexOf(command) }.shouldBeStrictlyIncreasing()
+        }
+
+        @Test
+        fun `build - should handle the short alias`() {
+            // GIVEN
+            val request = request(localBranch = "diffy/pr7")
+
+            // WHEN
+            val prompt = AirRebasePullRequestPrompt.build(request)
+
+            // THEN
+            assertSoftly(prompt) {
+                shouldContain("confirm that the current branch is `diffy/pr7`")
+                shouldContain("origin diffy/pr7:refs/heads/feature/foo`")
+            }
+        }
+
+        @Test
+        fun `build - should render backticks in both names`() {
+            // GIVEN
+            val request = request(sourceBranch = "feat`x", localBranch = "diffy/pr7__feat`x")
+
+            // WHEN
+            val prompt = AirRebasePullRequestPrompt.build(request)
+
+            // THEN
+            prompt shouldContain "``git push --force-with-lease=refs/heads/feat`x:<remote-sha> origin diffy/pr7__feat`x:refs/heads/feat`x``"
+        }
+
+        @Test
+        fun `build - should use the given remote`() {
+            // GIVEN
+            val request = request(localBranch = alias, remoteName = "upstream")
+
+            // WHEN
+            val prompt = AirRebasePullRequestPrompt.build(request)
+
+            // THEN
+            assertSoftly(prompt) {
+                shouldContain("git push --force-with-lease=refs/heads/feature/foo:<remote-sha> upstream $alias:refs/heads/feature/foo")
+                shouldContain("which tracks `upstream/feature/foo`")
+                shouldContain("git rev-parse --verify refs/remotes/upstream/feature/foo")
+                shouldNotContain("origin")
+            }
         }
     }
 }

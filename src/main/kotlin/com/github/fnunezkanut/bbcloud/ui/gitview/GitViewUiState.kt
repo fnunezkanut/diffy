@@ -129,6 +129,8 @@ data class GitViewUiState(
     val branchCreationInProgress: Boolean = false,
     /** True while a local branch is being renamed, so a second request is ignored. */
     val branchRenameInProgress: Boolean = false,
+    /** True while a local branch's upstream is being set, so a second request is ignored. */
+    val upstreamSetInProgress: Boolean = false,
     /** True while a tag is being created (and optionally pushed), so a second request is ignored. */
     val tagCreationInProgress: Boolean = false,
     /** True while a squash (and its tag moves and optional force push) runs. */

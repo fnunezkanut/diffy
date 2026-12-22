@@ -114,7 +114,8 @@ class GitViewPullMessages(
     val pulled: (remote: String, branch: String) -> String,
     val upToDate: (remote: String, branch: String) -> String,
     val failed: () -> String,
-    val cancelled: () -> String
+    val cancelled: () -> String,
+    val untrackedHint: (remoteRef: String) -> String = { remoteRef -> "$remoteRef is not tracked" }
 ) {
     companion object {
         val DEFAULT = GitViewPullMessages(
@@ -122,7 +123,8 @@ class GitViewPullMessages(
             pulled = { remote, branch -> "pulled $branch from $remote" },
             upToDate = { remote, branch -> "$branch is already up to date with $remote" },
             failed = { "pull failed" },
-            cancelled = { "pull cancelled" }
+            cancelled = { "pull cancelled" },
+            untrackedHint = { remoteRef -> "$remoteRef is not tracked. Use Track $remoteRef in the branch menu to see ahead/behind." }
         )
     }
 }
@@ -155,6 +157,21 @@ class GitViewRemoteBranchDeletionMessages(val progressTitle: (String) -> String,
             progressTitle = { name -> "deleting $name" },
             deleted = { name -> "deleted $name" },
             cancelled = { "remote branch deletion cancelled" }
+        )
+    }
+}
+
+/** User-facing texts the view model shows while and after setting a branch upstream. */
+class GitViewUpstreamMessages(
+    val progressTitle: (remoteRef: String) -> String,
+    val tracked: (localBranch: String, remoteRef: String) -> String,
+    val cancelled: () -> String
+) {
+    companion object {
+        val DEFAULT = GitViewUpstreamMessages(
+            progressTitle = { remoteRef -> "setting upstream to $remoteRef" },
+            tracked = { localBranch, remoteRef -> "$localBranch now tracks $remoteRef" },
+            cancelled = { "setting the upstream cancelled" }
         )
     }
 }
@@ -526,6 +543,7 @@ class GitViewViewModel(
     private val branchDeletionMessages: GitViewBranchDeletionMessages = GitViewBranchDeletionMessages.DEFAULT,
     private val remoteBranchDeletionMessages: GitViewRemoteBranchDeletionMessages = GitViewRemoteBranchDeletionMessages.DEFAULT,
     private val branchCreationMessages: GitViewBranchCreationMessages = GitViewBranchCreationMessages.DEFAULT,
+    private val upstreamMessages: GitViewUpstreamMessages = GitViewUpstreamMessages.DEFAULT,
     private val branchRenameMessages: GitViewBranchRenameMessages = GitViewBranchRenameMessages.DEFAULT,
     private val tagCreationMessages: GitViewTagCreationMessages = GitViewTagCreationMessages.DEFAULT,
     private val tagDeletionMessages: GitViewTagDeletionMessages = GitViewTagDeletionMessages.DEFAULT,
@@ -1963,10 +1981,15 @@ class GitViewViewModel(
         } else {
             pullMessages.pulled(target.remote, target.remoteBranch)
         }
+        val infoWithHint = if (target.tracked) {
+            info
+        } else {
+            "$info ${pullMessages.untrackedHint("${target.remote}/${target.remoteBranch}")}"
+        }
         state.value = state.value.copy(
             pullInProgress = false,
             errorMessage = null,
-            infoMessage = info
+            infoMessage = infoWithHint
         )
         refresh()
     }
@@ -2218,6 +2241,76 @@ class GitViewViewModel(
         if (request.checkout) {
             onWorkingTreeChanged()
         }
+        refresh()
+    }
+
+    /**
+     * Sets the upstream of a local branch as a cancellable background task. Only local git config changes; the
+     * branch, remote refs and working tree are left alone.
+     */
+    fun setUpstream(target: BranchTrackTarget) {
+        if (state.value.upstreamSetInProgress) {
+            LOG.info("User tried to set a branch upstream in the Visual Git while another change runs")
+            return
+        }
+        if (state.value.branchRenameInProgress) {
+            LOG.info("User tried to set a branch upstream in the Visual Git while a rename runs")
+            return
+        }
+        if (state.value.branchDeletionInProgress) {
+            LOG.info("User tried to set a branch upstream in the Visual Git while a deletion runs")
+            return
+        }
+        if (state.value.pullInProgress || state.value.pushInProgress) {
+            LOG.info("User tried to set a branch upstream in the Visual Git while a pull or push runs")
+            return
+        }
+        LOG.info("User set the upstream of a branch in the Visual Git: remote=${target.remote}")
+        state.value = state.value.copy(upstreamSetInProgress = true)
+        coroutineScope.launch {
+            try {
+                runInBackground(upstreamMessages.progressTitle(target.displayName)) {
+                    val result = dataSource.setUpstream(
+                        localBranch = target.localBranch,
+                        remote = target.remote,
+                        remoteBranch = target.remoteBranch
+                    )
+                    refreshGit4IdeaAfter(action = "setting an upstream")
+                    runOnEdt { finishSetUpstream(target = target, result = result) }
+                }
+            } catch (exception: CancellationException) {
+                LOG.info("User cancelled setting a branch upstream in the Visual Git")
+                runOnEdt {
+                    state.value = state.value.copy(
+                        upstreamSetInProgress = false,
+                        errorMessage = null,
+                        infoMessage = upstreamMessages.cancelled()
+                    )
+                    refresh()
+                }
+                throw exception
+            }
+        }
+    }
+
+    private fun finishSetUpstream(target: BranchTrackTarget, result: GitViewResult<Unit>) {
+        if (result is GitViewResult.Failure) {
+            LOG.warn("Setting an upstream failed in the Visual Git")
+            errorToKeep = result.message
+            state.value = state.value.copy(
+                upstreamSetInProgress = false,
+                errorMessage = result.message,
+                infoMessage = null
+            )
+            refresh()
+            return
+        }
+        errorToKeep = null
+        state.value = state.value.copy(
+            upstreamSetInProgress = false,
+            infoMessage = upstreamMessages.tracked(target.localBranch, target.displayName),
+            errorMessage = null
+        )
         refresh()
     }
 

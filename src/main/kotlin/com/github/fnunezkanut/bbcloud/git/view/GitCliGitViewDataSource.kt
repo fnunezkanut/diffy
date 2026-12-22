@@ -1457,6 +1457,33 @@ class GitCliGitViewDataSource(
         }
     }
 
+    override suspend fun setUpstream(localBranch: String, remote: String, remoteBranch: String): GitViewResult<Unit> {
+        if (!isValidRefArgument(value = localBranch) || !isValidRefArgument(value = remote) ||
+            !isValidRefArgument(value = remoteBranch)
+        ) {
+            LOG.debug("Refusing to set an upstream with an invalid ref argument")
+            return GitViewResult.Failure(message = "Invalid branch name")
+        }
+        return withContext(ioDispatcher) {
+            val result = writeRunner.run(
+                project = project,
+                workingDir = root,
+                command = GitCommand.BRANCH,
+                parameters = setUpstreamToArguments(
+                    remote = remote,
+                    remoteBranch = remoteBranch,
+                    localBranch = localBranch
+                )
+            )
+            LOG.debug("git branch set-upstream succeeded=${result.success}")
+            if (result.success) {
+                GitViewResult.Success(value = Unit)
+            } else {
+                GitViewResult.Failure(message = deletionFailureMessage(combinedOutput = result.combinedOutput))
+            }
+        }
+    }
+
     override suspend fun createTag(name: String, commitHash: String): GitViewResult<Unit> {
         if (!isValidTagName(name = name)) {
             LOG.debug("Refusing to create a tag with an invalid name")

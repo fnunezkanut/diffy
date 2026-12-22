@@ -240,6 +240,11 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
             createdCheckedOut = { name -> DiffyBundle.message("gitView.branch.new.doneCheckedOut", name) },
             cancelled = { DiffyBundle.message("gitView.branch.new.cancelled") }
         ),
+        upstreamMessages = GitViewUpstreamMessages(
+            progressTitle = { remoteRef -> DiffyBundle.message("gitView.branch.track.progress", remoteRef) },
+            tracked = { localBranch, remoteRef -> DiffyBundle.message("gitView.branch.track.done", localBranch, remoteRef) },
+            cancelled = { DiffyBundle.message("gitView.branch.track.cancelled") }
+        ),
         branchRenameMessages = GitViewBranchRenameMessages(
             progressTitle = { name -> DiffyBundle.message("gitView.branch.rename.progress", name) },
             renamed = { oldName, newName -> DiffyBundle.message("gitView.branch.rename.done", oldName, newName) },
@@ -420,7 +425,8 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
             pulled = { remote, branch -> DiffyBundle.message("gitView.pull.done", remote, branch) },
             upToDate = { remote, branch -> DiffyBundle.message("gitView.pull.upToDate", remote, branch) },
             failed = { DiffyBundle.message("gitView.pull.failed") },
-            cancelled = { DiffyBundle.message("gitView.pull.cancelled") }
+            cancelled = { DiffyBundle.message("gitView.pull.cancelled") },
+            untrackedHint = { remoteRef -> DiffyBundle.message("gitView.toolbar.pull.untracked.hint", remoteRef) }
         ),
         onWorkingTreeChanged = ::refreshWorkingTree,
         deleteNewFiles = ::deleteNewFiles,

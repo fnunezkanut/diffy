@@ -2570,6 +2570,68 @@ class GitCliGitViewDataSourceTest {
         }
 
         @Test
+        fun `setUpstreamToArguments - should point the local branch at the remote branch`() {
+            // WHEN
+            val arguments = GitCliGitViewDataSource.setUpstreamToArguments(
+                remote = "origin",
+                remoteBranch = newBranch,
+                localBranch = localBranch
+            )
+
+            // THEN
+            arguments shouldContainExactly listOf("--set-upstream-to=origin/$newBranch", localBranch)
+        }
+
+        @Test
+        fun `setUpstream - should run git branch --set-upstream-to`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+
+            // WHEN
+            val result = runBlocking {
+                dataSource(writeRunner = writeRunner).setUpstream(
+                    localBranch = localBranch,
+                    remote = "origin",
+                    remoteBranch = newBranch
+                )
+            }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Success(value = Unit)
+                writeRunner.calls shouldContainExactly listOf(
+                    GitCommand.BRANCH to listOf("--set-upstream-to=origin/$newBranch", localBranch)
+                )
+            }
+        }
+
+        @Test
+        fun `setUpstream - should fail without running git for invalid refs`() {
+            // GIVEN
+            val writeRunner = RecordingWriteRunner()
+            val source = dataSource(writeRunner = writeRunner)
+
+            // WHEN
+            val invalidLocal = runBlocking {
+                source.setUpstream(localBranch = "--force", remote = "origin", remoteBranch = newBranch)
+            }
+            val invalidRemote = runBlocking {
+                source.setUpstream(localBranch = localBranch, remote = "--upload-pack=x", remoteBranch = newBranch)
+            }
+            val invalidRemoteBranch = runBlocking {
+                source.setUpstream(localBranch = localBranch, remote = "origin", remoteBranch = "")
+            }
+
+            // THEN
+            assertSoftly {
+                invalidLocal shouldBe GitViewResult.Failure(message = "Invalid branch name")
+                invalidRemote shouldBe GitViewResult.Failure(message = "Invalid branch name")
+                invalidRemoteBranch shouldBe GitViewResult.Failure(message = "Invalid branch name")
+                writeRunner.calls.shouldBeEmpty()
+            }
+        }
+
+        @Test
         fun `renameRemoteBranch - should fail without running git for invalid names`() {
             // GIVEN
             var processCalls = 0

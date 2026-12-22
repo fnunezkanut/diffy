@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -66,6 +67,7 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -91,6 +93,7 @@ import org.jetbrains.jewel.ui.component.Divider
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
+import org.jetbrains.jewel.ui.component.VerticalScrollbar
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import java.awt.Cursor
 import kotlin.math.roundToInt
@@ -103,6 +106,9 @@ private val RESIZE_KEYBOARD_STEP_DP = 10
 private const val LOAD_MORE_KEY = "load-more"
 private const val STRIPE_ALPHA = 0.12f
 
+/** Room kept free at the bottom of the commit list, and under the vertical scrollbar, for the horizontal scrollbar. */
+private val HORIZONTAL_SCROLLBAR_RESERVE: Dp = 12.dp
+
 /** The selection background of the uncommitted changes row, yellow so it differs from the blue commit selection. */
 private val WORKING_TREE_SELECTED_LIGHT = Color(0xFFFFF1B3)
 private val WORKING_TREE_SELECTED_DARK = Color(0xFF5C4F1E)
@@ -111,7 +117,8 @@ private val WORKING_TREE_SELECTED_DARK = Color(0xFF5C4F1E)
  * The commit table: Graph, Date, Author, Commit and Description, with the "Uncommitted changes" row first. Clicking a
  * row highlights it, and the Uncommitted changes row also shows the changes view below. Up and Down move the highlight
  * and include that row. Shift+clicking a commit extends the selection from the last plain click to that row. The next
- * page loads when the last row becomes visible.
+ * page loads when the last row becomes visible. A vertical scrollbar sits at the right edge below the header and stays
+ * in place while the table scrolls sideways.
  *
  * Every visible column has a trailing resize handle in the header. Widths persist as IDE-wide view preferences. The
  * Commit column shows the short hash while Show Commit Hashes is on; hiding it omits its width and handle but keeps
@@ -199,19 +206,23 @@ internal fun GitViewCommitTable(
         val tableWidthDp = maxOf(viewportWidthDp, contentWidthDp)
         val hasHorizontalOverflow = contentWidthDp > viewportWidthDp
         val horizontalScrollState = rememberScrollState()
+        var headerHeightPx by remember { mutableIntStateOf(0) }
+        val headerHeight = with(LocalDensity.current) { headerHeightPx.toDp() }
 
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().horizontalScroll(state = horizontalScrollState)) {
                 Column(modifier = Modifier.width(width = tableWidthDp.dp).fillMaxHeight()) {
-                    HeaderRow(
-                        layout = layout,
-                        graphWidthDp = graphWidthDp,
-                        descriptionWidthDp = descriptionWidthDp,
-                        showCommitHashes = showCommitHashes,
-                        onResize = viewModel::resizeCommitTableLayout,
-                        onResizeFinished = viewModel::commitTableLayoutResizeFinished
-                    )
-                    Divider(orientation = Orientation.Horizontal)
+                    Column(modifier = Modifier.fillMaxWidth().onSizeChanged { size -> headerHeightPx = size.height }) {
+                        HeaderRow(
+                            layout = layout,
+                            graphWidthDp = graphWidthDp,
+                            descriptionWidthDp = descriptionWidthDp,
+                            showCommitHashes = showCommitHashes,
+                            onResize = viewModel::resizeCommitTableLayout,
+                            onResizeFinished = viewModel::commitTableLayoutResizeFinished
+                        )
+                        Divider(orientation = Orientation.Horizontal)
+                    }
                     CompositionLocalProvider(LocalContextMenuRepresentation provides ContextMenuRepresentation) {
                         LazyColumn(
                             state = listState,
@@ -231,7 +242,7 @@ internal fun GitViewCommitTable(
                                     rows.getOrNull(next)?.let { row -> selectRow(viewModel = viewModel, row = row) }
                                     true
                                 },
-                            contentPadding = PaddingValues(bottom = if (hasHorizontalOverflow) 12.dp else 0.dp)
+                            contentPadding = PaddingValues(bottom = if (hasHorizontalOverflow) HORIZONTAL_SCROLLBAR_RESERVE else 0.dp)
                         ) {
                             itemsIndexed(items = rows, key = { _, row -> row.graph.commitHash }) { rowIndex, row ->
                                 val highlighted = isRowHighlighted(
@@ -413,6 +424,13 @@ internal fun GitViewCommitTable(
                     modifier = Modifier.align(alignment = Alignment.BottomStart).fillMaxWidth()
                 )
             }
+            VerticalScrollbar(
+                scrollState = listState,
+                modifier = Modifier
+                    .align(alignment = Alignment.TopEnd)
+                    .fillMaxHeight()
+                    .padding(top = headerHeight, bottom = if (hasHorizontalOverflow) HORIZONTAL_SCROLLBAR_RESERVE else 0.dp)
+            )
         }
     }
 }

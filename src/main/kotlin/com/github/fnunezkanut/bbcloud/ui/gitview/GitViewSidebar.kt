@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -73,6 +74,7 @@ import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
+import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
 import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import java.nio.file.Path
@@ -118,7 +120,7 @@ internal fun MutableList<ContextMenuItem>.addCompareWithMainItems(onCompare: (Co
 
 /**
  * The sidebar: Pull Requests, Local, Remotes, Tags, Stashes and Rebase Backups, each collapsible, with a name filter
- * at the top. Pull
+ * at the top. The list shows the IDE's vertical scrollbar when it is longer than the pane. Pull
  * Requests is shown only for a repository with a Bitbucket remote; it starts collapsed and loads the first time it is
  * expanded. It lists the open pull requests, newest updated first, and clicking one opens it in its own PR work tree
  * window. The clicked row is highlighted and shows a spinner for five seconds. The row of the pull request whose work
@@ -198,305 +200,321 @@ internal fun GitViewSidebar(
     val rebaseBackupDateFormatter = remember { GitViewDateFormatter() }
     val rebaseBackupNow = Clock.System.now()
     val rebaseBackupZone = TimeZone.currentSystemDefault()
+    val listState = rememberLazyListState()
     Column(modifier = Modifier.fillMaxSize()) {
         SidebarFilter(value = state.sidebarFilter, onChange = viewModel::setSidebarFilter)
         Divider(orientation = Orientation.Horizontal)
-        LazyColumn(modifier = Modifier.weight(weight = 1f).fillMaxWidth().padding(vertical = 4.dp)) {
-            if (pullRequestsSectionVisible(state = state)) {
-                section(
-                    section = SidebarSection.PULL_REQUESTS,
-                    titleKey = "gitView.sidebar.pullRequests",
-                    icon = pullRequestsSectionIcon(),
-                    collapsed = SidebarSection.PULL_REQUESTS in collapsed,
-                    onToggle = viewModel::toggleSidebarSection
-                ) {
-                    when (val pullRequests = state.pullRequests) {
-                        SidebarPullRequestsState.NotLoaded,
-                        SidebarPullRequestsState.Loading -> {
-                            item(key = "pr-status") {
-                                SidebarRow(
-                                    depth = 1,
-                                    text = DiffyBundle.message("gitView.sidebar.pullRequests.loading"),
-                                    muted = true,
-                                    onClick = {}
-                                )
-                            }
-                        }
-                        SidebarPullRequestsState.NotConfigured -> {
-                            item(key = "pr-status") {
-                                PullRequestsSignInRow(onClick = viewModel::signInClicked)
-                            }
-                        }
-                        SidebarPullRequestsState.Failed -> {
-                            item(key = "pr-status") {
-                                SidebarRow(
-                                    depth = 1,
-                                    text = DiffyBundle.message("gitView.sidebar.pullRequests.failed"),
-                                    muted = true,
-                                    onClick = {}
-                                )
-                            }
-                        }
-                        is SidebarPullRequestsState.Loaded -> {
-                            if (pullRequests.pullRequests.isEmpty()) {
+        VerticallyScrollableContainer(
+            scrollState = listState,
+            modifier = Modifier.weight(weight = 1f).fillMaxWidth().padding(vertical = 4.dp)
+        ) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                if (pullRequestsSectionVisible(state = state)) {
+                    section(
+                        section = SidebarSection.PULL_REQUESTS,
+                        titleKey = "gitView.sidebar.pullRequests",
+                        icon = pullRequestsSectionIcon(),
+                        collapsed = SidebarSection.PULL_REQUESTS in collapsed,
+                        onToggle = viewModel::toggleSidebarSection
+                    ) {
+                        when (val pullRequests = state.pullRequests) {
+                            SidebarPullRequestsState.NotLoaded,
+                            SidebarPullRequestsState.Loading -> {
                                 item(key = "pr-status") {
                                     SidebarRow(
                                         depth = 1,
-                                        text = DiffyBundle.message("gitView.sidebar.pullRequests.empty"),
+                                        text = DiffyBundle.message("gitView.sidebar.pullRequests.loading"),
                                         muted = true,
                                         onClick = {}
                                     )
                                 }
-                            } else {
-                                items(items = content.pullRequests, key = { pullRequest -> "pr:${pullRequest.id}" }) { pullRequest ->
-                                    PullRequestRow(
-                                        pullRequest = pullRequest,
-                                        current = isCurrentWorktreePullRequest(
-                                            pullRequest = pullRequest,
-                                            currentWorktree = state.currentWorktree
-                                        ),
-                                        opening = state.openingPullRequestId == pullRequest.id,
-                                        onClick = { viewModel.openPullRequest(pullRequest = pullRequest) }
+                            }
+                            SidebarPullRequestsState.NotConfigured -> {
+                                item(key = "pr-status") {
+                                    PullRequestsSignInRow(onClick = viewModel::signInClicked)
+                                }
+                            }
+                            SidebarPullRequestsState.Failed -> {
+                                item(key = "pr-status") {
+                                    SidebarRow(
+                                        depth = 1,
+                                        text = DiffyBundle.message("gitView.sidebar.pullRequests.failed"),
+                                        muted = true,
+                                        onClick = {}
                                     )
                                 }
                             }
-                        }
-                        SidebarPullRequestsState.Hidden -> {}
-                    }
-                }
-            }
-            section(
-                section = SidebarSection.LOCAL,
-                titleKey = "gitView.sidebar.local",
-                icon = AllIconsKeys.Vcs.Branch,
-                collapsed = SidebarSection.LOCAL in collapsed,
-                onToggle = viewModel::toggleSidebarSection
-            ) {
-                content.localWorktrees.forEach { node ->
-                    val path = node.location.path.toString()
-                    val nodeCollapsed = path in state.collapsedWorktreePaths
-                    item(key = "worktree:$path") {
-                        WorktreeNodeRow(
-                            node = node,
-                            collapsed = nodeCollapsed,
-                            onToggle = { viewModel.toggleWorktreeNode(path = path) },
-                            onOpenWorktreeDirectory = onOpenWorktreeDirectory,
-                            openInAnotherWindowOffered = worktreeWindowOpenOffered(node = node),
-                            openInAnotherWindowEnabled = worktreeWindowOpenEnabled(node = node, state = state),
-                            onOpenInAnotherWindow = { viewModel.openWorktreeInAnotherWindow(node = node) },
-                            removeOffered = pullRequestWorktreeRemovalOffered(node = node),
-                            removeEnabled = pullRequestWorktreeRemovalEnabled(state = state),
-                            onRemovePullRequestWorktree = { onRemovePullRequestWorktree(node) },
-                            userHome = userHome
-                        )
-                    }
-                    if (!nodeCollapsed) {
-                        node.detachedHash?.let { hash ->
-                            item(key = "detached:$path") {
-                                SidebarRow(
-                                    depth = 2,
-                                    text = DiffyBundle.message("gitView.sidebar.detachedAt", hash.take(GitLogCommit.SHORT_HASH_LENGTH)),
-                                    muted = true,
-                                    onClick = { viewModel.jumpToCommit(hash = hash) }
-                                )
-                            }
-                        }
-                        items(items = node.branches, key = { ref -> "local:$path:${ref.fullName}" }) { ref ->
-                            LocalBranchRow(
-                                ref = ref,
-                                syncBadge = syncBadges[ref.fullName],
-                                missingOnRemote = ref.shortName in missingOnRemote,
-                                deletable = branchDeletable(ref = ref, worktrees = state.worktrees) &&
-                                    !state.branchDeletionInProgress && !state.worktreeDetachInProgress &&
-                                    !state.branchRenameInProgress,
-                                branchActionEnabled = state.operationState == GitOperationState.NONE,
-                                tagCreationEnabled = tagCreationEnabled,
-                                checkoutEnabled = localBranchCheckoutEnabled(ref = ref, state = state),
-                                onDelete = { onDeleteBranch(ref) },
-                                onCopyBranchName = { viewModel.copyBranchName(branchName = ref.shortName) },
-                                renameOffered = renameOffered(ref = ref),
-                                renameEnabled = localBranchRenameEnabled(ref = ref, state = state),
-                                onRename = { onRenameBranch(ref) },
-                                onBranch = { onBranchFromRef(ref) },
-                                onCreateTag = { onCreateTag(branchTagTarget(ref = ref, commits = state.commits)) },
-                                createPullRequestEnabled = state.repository.hasBitbucketRemote &&
-                                    ref.shortName !in missingOnRemote,
-                                onCreatePullRequest = { onCreatePullRequest(ref) },
-                                compareWithMainOffered = compareWithMainOffered(ref = ref),
-                                onCompareWithMain = { mode -> onCompareWithMain(localBranchCompareTarget(ref = ref), mode) },
-                                attachWorktreeEnabled = worktreeAttachEnabled(ref = ref, state = state),
-                                onAttachWorktree = { onAttachWorktree(ref) },
-                                detachWorktree = branchShowsDetach(ref = ref, state = state),
-                                detachWorktreeEnabled = worktreeDetachEnabled(ref = ref, state = state),
-                                onDetachWorktree = { onDetachWorktree(ref) },
-                                openInAnotherWindowOffered = worktreeWindowOpenOfferedForBranch(
-                                    node = node,
-                                    ref = ref,
-                                    worktrees = state.worktrees
-                                ),
-                                openInAnotherWindowEnabled = worktreeWindowOpenEnabled(node = node, state = state),
-                                onOpenInAnotherWindow = { viewModel.openWorktreeInAnotherWindow(node = node) },
-                                removePullRequestWorktree = pullRequestWorktreeRemovalOfferedForBranch(
-                                    node = node,
-                                    ref = ref
-                                ),
-                                removePullRequestWorktreeEnabled = pullRequestWorktreeRemovalEnabled(state = state),
-                                onRemovePullRequestWorktree = { onRemovePullRequestWorktree(node) },
-                                onSelect = { viewModel.jumpToCommit(hash = ref.targetHash) },
-                                onCheckout = { trigger -> onLocalBranchCheckout(ref, trigger) }
-                            )
-                        }
-                    }
-                }
-            }
-            section(
-                section = SidebarSection.REMOTES,
-                titleKey = "gitView.sidebar.remotes",
-                icon = remotesSectionIcon(provider = state.remoteProvider),
-                collapsed = SidebarSection.REMOTES in collapsed,
-                onToggle = viewModel::toggleSidebarSection
-            ) {
-                item(key = "remotes-tree") {
-                    Column {
-                        content.remoteTree.forEach { node ->
-                            RemoteNode(
-                                node = node,
-                                depth = 1,
-                                onRefClick = { ref -> viewModel.jumpToCommit(hash = ref.targetHash) },
-                                deleteEnabled = !state.remoteBranchDeletionInProgress && !state.branchRenameInProgress,
-                                createPullRequestRemoteName = state.repository.remoteName,
-                                onCheckout = onRemoteBranchCheckout,
-                                onCopyBranchName = viewModel::copyBranchName,
-                                onDelete = onRemoteBranchDelete,
-                                onCreatePullRequest = onCreatePullRequest,
-                                onCompareWithMain = { ref, mode ->
-                                    onCompareWithMain(remoteBranchCompareTarget(ref = ref), mode)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-            section(
-                section = SidebarSection.TAGS,
-                titleKey = "gitView.sidebar.tags",
-                icon = AllIconsKeys.Nodes.Tag,
-                collapsed = SidebarSection.TAGS in collapsed,
-                onToggle = viewModel::toggleSidebarSection
-            ) {
-                items(items = content.tags, key = { ref -> "tag:${ref.fullName}" }) { ref ->
-                    CompositionLocalProvider(LocalContextMenuRepresentation provides ContextMenuRepresentation) {
-                        SidebarContextMenuArea(
-                            items = {
-                                buildList {
-                                    if (!state.tagDeletionInProgress) {
-                                        add(
-                                            ContextMenuItemOption(
-                                                icon = AllIconsKeys.General.Delete,
-                                                actionType = null,
-                                                label = DiffyBundle.message("gitView.sidebar.tag.delete"),
-                                                action = { onDeleteTag(ref) }
-                                            )
+                            is SidebarPullRequestsState.Loaded -> {
+                                if (pullRequests.pullRequests.isEmpty()) {
+                                    item(key = "pr-status") {
+                                        SidebarRow(
+                                            depth = 1,
+                                            text = DiffyBundle.message("gitView.sidebar.pullRequests.empty"),
+                                            muted = true,
+                                            onClick = {}
+                                        )
+                                    }
+                                } else {
+                                    items(items = content.pullRequests, key = { pullRequest -> "pr:${pullRequest.id}" }) { pullRequest ->
+                                        PullRequestRow(
+                                            pullRequest = pullRequest,
+                                            current = isCurrentWorktreePullRequest(
+                                                pullRequest = pullRequest,
+                                                currentWorktree = state.currentWorktree
+                                            ),
+                                            opening = state.openingPullRequestId == pullRequest.id,
+                                            onClick = { viewModel.openPullRequest(pullRequest = pullRequest) }
                                         )
                                     }
                                 }
-                            },
-                            enabled = !state.tagDeletionInProgress
-                        ) { contextMenuOpen ->
-                            SidebarRow(
-                                depth = 1,
-                                text = ref.shortName,
-                                onClick = { viewModel.jumpToCommit(hash = ref.targetHash) },
-                                contextMenuOpen = contextMenuOpen
-                            )
-                        }
-                    }
-                }
-            }
-            section(
-                section = SidebarSection.STASHES,
-                titleKey = "gitView.sidebar.stashes",
-                icon = AllIconsKeys.Vcs.ShelveSilent,
-                collapsed = SidebarSection.STASHES in collapsed,
-                onToggle = viewModel::toggleSidebarSection
-            ) {
-                items(items = content.stashes, key = { stash -> "stash:${stash.selector}" }) { stash ->
-                    CompositionLocalProvider(LocalContextMenuRepresentation provides ContextMenuRepresentation) {
-                        SidebarContextMenuArea(
-                            items = {
-                                listOf(
-                                    ContextMenuItemOption(
-                                        icon = AllIconsKeys.Vcs.Unshelve,
-                                        actionType = null,
-                                        label = DiffyBundle.message("gitView.sidebar.stash.apply"),
-                                        action = { onStashClick(stash) }
-                                    ),
-                                    ContextMenuItemOption(
-                                        icon = AllIconsKeys.General.Delete,
-                                        actionType = null,
-                                        label = DiffyBundle.message("gitView.sidebar.stash.delete"),
-                                        action = { onStashDelete(stash) }
-                                    )
-                                )
                             }
-                        ) { contextMenuOpen ->
-                            SidebarRow(
-                                depth = 1,
-                                text = stash.message,
-                                muted = state.stashApplyInProgress || state.stashDeletionInProgress,
-                                onClick = { onStashClick(stash) },
-                                contextMenuOpen = contextMenuOpen
-                            )
+                            SidebarPullRequestsState.Hidden -> {}
                         }
                     }
                 }
-            }
-            if (state.rebaseBackups.isNotEmpty()) {
                 section(
-                    section = SidebarSection.REBASE_BACKUPS,
-                    titleKey = "gitView.sidebar.rebaseBackups",
-                    icon = AllIconsKeys.General.History,
-                    collapsed = SidebarSection.REBASE_BACKUPS in collapsed,
+                    section = SidebarSection.LOCAL,
+                    titleKey = "gitView.sidebar.local",
+                    icon = AllIconsKeys.Vcs.Branch,
+                    collapsed = SidebarSection.LOCAL in collapsed,
                     onToggle = viewModel::toggleSidebarSection
                 ) {
-                    items(items = content.rebaseBackups, key = { backup -> "rebase-backup:${backup.headRef}" }) { backup ->
-                        val availability = rebaseBackupRollbackAvailability(state = state, entry = backup)
-                        val label = rebaseBackupLabel(
-                            entry = backup,
-                            formattedDate = rebaseBackupDateFormatter.format(
-                                instant = backup.createdAt,
-                                now = rebaseBackupNow,
-                                timeZone = rebaseBackupZone
+                    content.localWorktrees.forEach { node ->
+                        val path = node.location.path.toString()
+                        val nodeCollapsed = path in state.collapsedWorktreePaths
+                        item(key = "worktree:$path") {
+                            WorktreeNodeRow(
+                                node = node,
+                                collapsed = nodeCollapsed,
+                                onToggle = { viewModel.toggleWorktreeNode(path = path) },
+                                onOpenWorktreeDirectory = onOpenWorktreeDirectory,
+                                openInAnotherWindowOffered = worktreeWindowOpenOffered(node = node),
+                                openInAnotherWindowEnabled = worktreeWindowOpenEnabled(node = node, state = state),
+                                onOpenInAnotherWindow = { viewModel.openWorktreeInAnotherWindow(node = node) },
+                                removeOffered = pullRequestWorktreeRemovalOffered(node = node),
+                                removeEnabled = pullRequestWorktreeRemovalEnabled(state = state),
+                                onRemovePullRequestWorktree = { onRemovePullRequestWorktree(node) },
+                                userHome = userHome
                             )
-                        )
+                        }
+                        if (!nodeCollapsed) {
+                            node.detachedHash?.let { hash ->
+                                item(key = "detached:$path") {
+                                    SidebarRow(
+                                        depth = 2,
+                                        text = DiffyBundle.message("gitView.sidebar.detachedAt", hash.take(GitLogCommit.SHORT_HASH_LENGTH)),
+                                        muted = true,
+                                        onClick = { viewModel.jumpToCommit(hash = hash) }
+                                    )
+                                }
+                            }
+                            items(items = node.branches, key = { ref -> "local:$path:${ref.fullName}" }) { ref ->
+                                val trackTargets = branchTrackTargets(
+                                    badge = syncBadges[ref.fullName],
+                                    refs = state.refs,
+                                    remoteNames = state.remoteNames
+                                )
+                                LocalBranchRow(
+                                    ref = ref,
+                                    syncBadge = syncBadges[ref.fullName],
+                                    trackTargets = trackTargets,
+                                    trackEnabled = state.operationState == GitOperationState.NONE &&
+                                        !state.upstreamSetInProgress && !state.branchRenameInProgress &&
+                                        !state.branchDeletionInProgress,
+                                    onTrack = { target -> viewModel.setUpstream(target = target) },
+                                    missingOnRemote = ref.shortName in missingOnRemote,
+                                    deletable = branchDeletable(ref = ref, worktrees = state.worktrees) &&
+                                        !state.branchDeletionInProgress && !state.worktreeDetachInProgress &&
+                                        !state.branchRenameInProgress,
+                                    branchActionEnabled = state.operationState == GitOperationState.NONE,
+                                    tagCreationEnabled = tagCreationEnabled,
+                                    checkoutEnabled = localBranchCheckoutEnabled(ref = ref, state = state),
+                                    onDelete = { onDeleteBranch(ref) },
+                                    onCopyBranchName = { viewModel.copyBranchName(branchName = ref.shortName) },
+                                    renameOffered = renameOffered(ref = ref),
+                                    renameEnabled = localBranchRenameEnabled(ref = ref, state = state),
+                                    onRename = { onRenameBranch(ref) },
+                                    onBranch = { onBranchFromRef(ref) },
+                                    onCreateTag = { onCreateTag(branchTagTarget(ref = ref, commits = state.commits)) },
+                                    createPullRequestEnabled = state.repository.hasBitbucketRemote &&
+                                        ref.shortName !in missingOnRemote,
+                                    onCreatePullRequest = { onCreatePullRequest(ref) },
+                                    compareWithMainOffered = compareWithMainOffered(ref = ref),
+                                    onCompareWithMain = { mode -> onCompareWithMain(localBranchCompareTarget(ref = ref), mode) },
+                                    attachWorktreeEnabled = worktreeAttachEnabled(ref = ref, state = state),
+                                    onAttachWorktree = { onAttachWorktree(ref) },
+                                    detachWorktree = branchShowsDetach(ref = ref, state = state),
+                                    detachWorktreeEnabled = worktreeDetachEnabled(ref = ref, state = state),
+                                    onDetachWorktree = { onDetachWorktree(ref) },
+                                    openInAnotherWindowOffered = worktreeWindowOpenOfferedForBranch(
+                                        node = node,
+                                        ref = ref,
+                                        worktrees = state.worktrees
+                                    ),
+                                    openInAnotherWindowEnabled = worktreeWindowOpenEnabled(node = node, state = state),
+                                    onOpenInAnotherWindow = { viewModel.openWorktreeInAnotherWindow(node = node) },
+                                    removePullRequestWorktree = pullRequestWorktreeRemovalOfferedForBranch(
+                                        node = node,
+                                        ref = ref
+                                    ),
+                                    removePullRequestWorktreeEnabled = pullRequestWorktreeRemovalEnabled(state = state),
+                                    onRemovePullRequestWorktree = { onRemovePullRequestWorktree(node) },
+                                    onSelect = { viewModel.jumpToCommit(hash = ref.targetHash) },
+                                    onCheckout = { trigger -> onLocalBranchCheckout(ref, trigger) }
+                                )
+                            }
+                        }
+                    }
+                }
+                section(
+                    section = SidebarSection.REMOTES,
+                    titleKey = "gitView.sidebar.remotes",
+                    icon = remotesSectionIcon(provider = state.remoteProvider),
+                    collapsed = SidebarSection.REMOTES in collapsed,
+                    onToggle = viewModel::toggleSidebarSection
+                ) {
+                    item(key = "remotes-tree") {
+                        Column {
+                            content.remoteTree.forEach { node ->
+                                RemoteNode(
+                                    node = node,
+                                    depth = 1,
+                                    onRefClick = { ref -> viewModel.jumpToCommit(hash = ref.targetHash) },
+                                    deleteEnabled = !state.remoteBranchDeletionInProgress && !state.branchRenameInProgress,
+                                    createPullRequestRemoteName = state.repository.remoteName,
+                                    onCheckout = onRemoteBranchCheckout,
+                                    onCopyBranchName = viewModel::copyBranchName,
+                                    onDelete = onRemoteBranchDelete,
+                                    onCreatePullRequest = onCreatePullRequest,
+                                    onCompareWithMain = { ref, mode ->
+                                        onCompareWithMain(remoteBranchCompareTarget(ref = ref), mode)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                section(
+                    section = SidebarSection.TAGS,
+                    titleKey = "gitView.sidebar.tags",
+                    icon = AllIconsKeys.Nodes.Tag,
+                    collapsed = SidebarSection.TAGS in collapsed,
+                    onToggle = viewModel::toggleSidebarSection
+                ) {
+                    items(items = content.tags, key = { ref -> "tag:${ref.fullName}" }) { ref ->
+                        CompositionLocalProvider(LocalContextMenuRepresentation provides ContextMenuRepresentation) {
+                            SidebarContextMenuArea(
+                                items = {
+                                    buildList {
+                                        if (!state.tagDeletionInProgress) {
+                                            add(
+                                                ContextMenuItemOption(
+                                                    icon = AllIconsKeys.General.Delete,
+                                                    actionType = null,
+                                                    label = DiffyBundle.message("gitView.sidebar.tag.delete"),
+                                                    action = { onDeleteTag(ref) }
+                                                )
+                                            )
+                                        }
+                                    }
+                                },
+                                enabled = !state.tagDeletionInProgress
+                            ) { contextMenuOpen ->
+                                SidebarRow(
+                                    depth = 1,
+                                    text = ref.shortName,
+                                    onClick = { viewModel.jumpToCommit(hash = ref.targetHash) },
+                                    contextMenuOpen = contextMenuOpen
+                                )
+                            }
+                        }
+                    }
+                }
+                section(
+                    section = SidebarSection.STASHES,
+                    titleKey = "gitView.sidebar.stashes",
+                    icon = AllIconsKeys.Vcs.ShelveSilent,
+                    collapsed = SidebarSection.STASHES in collapsed,
+                    onToggle = viewModel::toggleSidebarSection
+                ) {
+                    items(items = content.stashes, key = { stash -> "stash:${stash.selector}" }) { stash ->
                         CompositionLocalProvider(LocalContextMenuRepresentation provides ContextMenuRepresentation) {
                             SidebarContextMenuArea(
                                 items = {
                                     listOf(
                                         ContextMenuItemOption(
-                                            icon = AllIconsKeys.Actions.Rollback,
+                                            icon = AllIconsKeys.Vcs.Unshelve,
                                             actionType = null,
-                                            label = DiffyBundle.message("gitView.sidebar.rebaseBackup.rollback"),
-                                            enabled = availability == RebaseBackupRollbackAvailability.AVAILABLE,
-                                            action = { onRebaseBackupRollback(backup) }
+                                            label = DiffyBundle.message("gitView.sidebar.stash.apply"),
+                                            action = { onStashClick(stash) }
+                                        ),
+                                        ContextMenuItemOption(
+                                            icon = AllIconsKeys.General.Delete,
+                                            actionType = null,
+                                            label = DiffyBundle.message("gitView.sidebar.stash.delete"),
+                                            action = { onStashDelete(stash) }
                                         )
                                     )
                                 }
                             ) { contextMenuOpen ->
-                                if (contextMenuOpen) {
-                                    LaunchedEffect(backup.headRef) {
-                                        onRebaseBackupSelect(backup)
-                                    }
-                                }
                                 SidebarRow(
                                     depth = 1,
-                                    text = label,
-                                    muted = state.rebaseBackupRollbackInProgress,
-                                    highlighted = state.selectedRebaseBackupRef == backup.headRef,
-                                    onClick = { onRebaseBackupSelect(backup) },
-                                    onDoubleClick = { onRebaseBackupOpen(backup) },
+                                    text = stash.message,
+                                    muted = state.stashApplyInProgress || state.stashDeletionInProgress,
+                                    onClick = { onStashClick(stash) },
                                     contextMenuOpen = contextMenuOpen
                                 )
+                            }
+                        }
+                    }
+                }
+                if (state.rebaseBackups.isNotEmpty()) {
+                    section(
+                        section = SidebarSection.REBASE_BACKUPS,
+                        titleKey = "gitView.sidebar.rebaseBackups",
+                        icon = AllIconsKeys.General.History,
+                        collapsed = SidebarSection.REBASE_BACKUPS in collapsed,
+                        onToggle = viewModel::toggleSidebarSection
+                    ) {
+                        items(items = content.rebaseBackups, key = { backup -> "rebase-backup:${backup.headRef}" }) { backup ->
+                            val availability = rebaseBackupRollbackAvailability(state = state, entry = backup)
+                            val label = rebaseBackupLabel(
+                                entry = backup,
+                                formattedDate = rebaseBackupDateFormatter.format(
+                                    instant = backup.createdAt,
+                                    now = rebaseBackupNow,
+                                    timeZone = rebaseBackupZone
+                                )
+                            )
+                            CompositionLocalProvider(LocalContextMenuRepresentation provides ContextMenuRepresentation) {
+                                SidebarContextMenuArea(
+                                    items = {
+                                        listOf(
+                                            ContextMenuItemOption(
+                                                icon = AllIconsKeys.Actions.Rollback,
+                                                actionType = null,
+                                                label = DiffyBundle.message("gitView.sidebar.rebaseBackup.rollback"),
+                                                enabled = availability == RebaseBackupRollbackAvailability.AVAILABLE,
+                                                action = { onRebaseBackupRollback(backup) }
+                                            )
+                                        )
+                                    }
+                                ) { contextMenuOpen ->
+                                    if (contextMenuOpen) {
+                                        LaunchedEffect(backup.headRef) {
+                                            onRebaseBackupSelect(backup)
+                                        }
+                                    }
+                                    SidebarRow(
+                                        depth = 1,
+                                        text = label,
+                                        muted = state.rebaseBackupRollbackInProgress,
+                                        highlighted = state.selectedRebaseBackupRef == backup.headRef,
+                                        onClick = { onRebaseBackupSelect(backup) },
+                                        onDoubleClick = { onRebaseBackupOpen(backup) },
+                                        contextMenuOpen = contextMenuOpen
+                                    )
+                                }
                             }
                         }
                     }
@@ -845,6 +863,9 @@ internal fun localBranchTint(ref: GitRefEntry): LocalBranchTint {
 private fun LocalBranchRow(
     ref: GitRefEntry,
     syncBadge: BranchSyncBadge?,
+    trackTargets: List<BranchTrackTarget>,
+    trackEnabled: Boolean,
+    onTrack: (BranchTrackTarget) -> Unit,
     missingOnRemote: Boolean,
     deletable: Boolean,
     branchActionEnabled: Boolean,
@@ -903,6 +924,17 @@ private fun LocalBranchRow(
                             action = onCopyBranchName
                         )
                     )
+                    trackTargets.forEach { target ->
+                        add(
+                            ContextMenuItemOption(
+                                icon = AllIconsKeys.Vcs.Branch,
+                                actionType = null,
+                                enabled = trackEnabled,
+                                label = DiffyBundle.message("gitView.sidebar.branch.track", target.displayName),
+                                action = { onTrack(target) }
+                            )
+                        )
+                    }
                     if (branchActionEnabled) {
                         add(
                             ContextMenuItemOption(
