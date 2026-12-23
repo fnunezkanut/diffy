@@ -52,7 +52,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1") {
         exclude(group = "org.jetbrains.kotlin")
     }
-    implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.8.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     testImplementation("io.kotest:kotest-assertions-core-jvm:6.2.7")
