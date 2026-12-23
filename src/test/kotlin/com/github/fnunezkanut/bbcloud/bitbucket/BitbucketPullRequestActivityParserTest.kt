@@ -455,6 +455,7 @@ class BitbucketPullRequestActivityParserTest {
                 "values.content.raw",
                 "values.created_on",
                 "values.resolved_on",
+                "values.comment.id",
                 "values.creator.uuid",
                 "values.creator.account_id",
                 "values.creator.display_name",

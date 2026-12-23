@@ -10,14 +10,27 @@ enum class PullRequestConversationLoadState {
     Error
 }
 
-/** The comment editor that is open under a thread: a reply or an edit of that comment. */
+/**
+ * The editor that is open under a thread: a reply or an edit of that comment, or the one-line task field that adds a
+ * task to the thread or edits one of its tasks.
+ */
 enum class ConversationComposerKind {
     Reply,
-    Edit
+    Edit,
+    AddTask,
+    EditTask
 }
 
-/** The comment an open composer belongs to. */
-data class ConversationComposerTarget(val commentId: Long, val kind: ConversationComposerKind)
+/**
+ * The comment an open composer belongs to. For [ConversationComposerKind.AddTask] it is the thread root; for
+ * [ConversationComposerKind.EditTask] it is the comment the task is shown under.
+ */
+data class ConversationComposerTarget(
+    val commentId: Long,
+    val kind: ConversationComposerKind,
+    /** Set only for [ConversationComposerKind.EditTask]. */
+    val taskId: Long? = null
+)
 
 /**
  * A request to bring the top of the pull-request page back into view. [force] asks for the scroll even when the reader has
@@ -25,6 +38,9 @@ data class ConversationComposerTarget(val commentId: Long, val kind: Conversatio
  * still near the top.
  */
 data class ConversationScrollRequest(val id: Int, val force: Boolean)
+
+/** A request to scroll the Activity timeline to the thread of [rootCommentId]; [id] tells two requests for the same thread apart. */
+data class ThreadRevealRequest(val id: Int, val rootCommentId: Long)
 
 /**
  * The Compose state of the comment threads and the top-level composer of the Activity card. The threads are a flat list
@@ -44,7 +60,9 @@ data class PullRequestConversationUiState(
     /** Display names of the `@{account-key}` mentions, from [PullRequestConversation.mentions]. */
     val mentions: Map<String, String> = emptyMap(),
     /** True while some mention in [mentions] is still being looked up. */
-    val mentionsPending: Boolean = false
+    val mentionsPending: Boolean = false,
+    /** A pending "Show comment" scroll from the Tasks section; cleared once the timeline has scrolled. */
+    val revealRequest: ThreadRevealRequest? = null
 )
 
 /** True when the conversation holds no comment at all. */

@@ -15,12 +15,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -31,9 +34,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
@@ -41,7 +51,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.bitbucket.CommentChange
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentEmojiResolver
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestComment
+import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestTask
 import com.github.fnunezkanut.bbcloud.bitbucket.TimelineEntry
 import com.github.fnunezkanut.bbcloud.ui.air.AirChatBridge
 import com.github.fnunezkanut.bbcloud.ui.air.AirCommentSender
@@ -54,6 +66,7 @@ import com.github.fnunezkanut.bbcloud.ui.components.conversationMetaStripBackgro
 import com.github.fnunezkanut.bbcloud.ui.components.conversationThreadStripBackground
 import com.github.fnunezkanut.bbcloud.ui.components.reviewBarPurple
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.toComposeImageBitmap
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.ui.Messages
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Checkbox
@@ -62,6 +75,8 @@ import org.jetbrains.jewel.ui.component.IconButton
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
+import org.jetbrains.jewel.ui.component.TextField
+import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
 /** Which headline phrase a comment meta block shows. */
 enum class ConversationMetaHeadlineKind {
@@ -140,6 +155,45 @@ interface CommentThreadCardHost {
     fun isResolvedThreadExpanded(rootCommentId: Long): Boolean
 
     fun setResolvedThreadExpanded(rootCommentId: Long, expanded: Boolean)
+
+    /** Whether comment tasks are shown at all; false on merged or declined pull requests. */
+    val tasksVisible: Boolean
+
+    /** Whether task controls (Add Task, checkboxes, edit, delete) are offered; requires [tasksVisible] and a known user. */
+    val tasksEditable: Boolean
+
+    /** True while a task change of this host is in flight; every task control is disabled meanwhile. */
+    val tasksBusy: Boolean
+
+    /** The open add or edit task field, or null. [closeComposer] closes it too. */
+    val taskInput: TaskInputState?
+
+    /** The tasks shown under [commentId], sorted by id; empty when [tasksVisible] is false. */
+    fun tasksFor(commentId: Long): List<PullRequestTask>
+
+    /** The resolved state to draw, including a resolve or reopen Bitbucket has not confirmed yet. */
+    fun isTaskResolvedShown(task: PullRequestTask): Boolean
+
+    /** Opens the add-task field at the bottom of the thread of [rootCommentId]. */
+    fun openAddTask(rootCommentId: Long)
+
+    /** Opens the edit field of an unresolved [task] in place of its row. */
+    fun openEditTask(task: PullRequestTask)
+
+    /** Saves the open task field; it closes once Bitbucket accepted the change. */
+    fun submitTaskInput()
+
+    fun setTaskResolved(task: PullRequestTask, resolved: Boolean)
+
+    /** Deletes [task] at once, without a confirmation. */
+    fun deleteTask(task: PullRequestTask)
+
+    /** A pending scroll to a thread of the Activity timeline; only the pull-request page sets one. */
+    val revealRequest: ThreadRevealRequest?
+        get() = null
+
+    /** Reports that the timeline scrolled for [requestId]. */
+    fun onRevealConsumed(requestId: Int) {}
 }
 
 private val CARD_AVATAR_SIZE = 16.dp
@@ -154,6 +208,12 @@ private val CARD_MIDDLE_VERTICAL_PADDING = 8.dp
 private val CARD_META_BODY_PADDING = 8.dp
 private val CARD_CORNER = 8.dp
 private val CARD_BORDER_WIDTH = 1.dp
+
+private val LOG = logger<CommentThreadCardHost>()
+
+// The Jewel checkbox box is 16 dp wide; the task icons below the text line up with the text, not the box.
+private val TASK_CHECKBOX_INDENT = 22.dp
+private val TASK_TEXT_GAP = 6.dp
 
 /**
  * A one-shot "focus the composer when it opens" request, scoped to a single card instance. The card sets it to true
@@ -263,7 +323,7 @@ private fun CardLocationStrip(
                         onClick = { host.copyPath(path = fullPath) }
                     ) {
                         Icon(
-                            key = org.jetbrains.jewel.ui.icons.AllIconsKeys.Actions.Copy,
+                            key = AllIconsKeys.Actions.Copy,
                             contentDescription = DiffyBundle.message("main.branch.history.location.copy.tooltip")
                         )
                     }
@@ -297,6 +357,12 @@ private fun CardThreadMiddle(thread: TimelineEntry.CommentThread, host: CommentT
                 )
             }
         }
+        val taskInput = host.taskInput
+        if (taskInput != null && taskInput.target.kind == ConversationComposerKind.AddTask && taskInput.target.commentId == thread.root.id) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = CARD_STRIP_HORIZONTAL_PADDING)) {
+                CardTaskField(input = taskInput, host = host, modifier = Modifier.fillMaxWidth())
+            }
+        }
     }
 }
 
@@ -323,11 +389,13 @@ private fun CardMetaBlock(comment: PullRequestComment, headlineKind: Conversatio
             )
             CardMetaActions(comment = comment, headlineKind = headlineKind, host = host)
         }
+        val tasks = if (host.tasksVisible) host.tasksFor(commentId = comment.id) else emptyList()
+        val borderColor = JewelTheme.globalColors.borders.normal
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(commentThreadContentBackground())
-                .cardMetaBodyBorder(JewelTheme.globalColors.borders.normal)
+                .then(if (tasks.isEmpty()) Modifier.cardMetaBodyBorder(borderColor) else Modifier.cardMetaSideBorder(borderColor))
                 .padding(CARD_META_BODY_PADDING)
         ) {
             if (comment.isDeleted) {
@@ -341,6 +409,9 @@ private fun CardMetaBlock(comment: PullRequestComment, headlineKind: Conversatio
                     )
                 )
             }
+        }
+        if (tasks.isNotEmpty()) {
+            CardCommentTasks(tasks = tasks, host = host)
         }
         if (host.openComposer?.kind == ConversationComposerKind.Edit && host.openComposer?.commentId == comment.id) {
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = CARD_STRIP_HORIZONTAL_PADDING)) {
@@ -488,19 +559,42 @@ private fun CardActionsFooter(comment: PullRequestComment, host: CommentThreadCa
                     }
                 )
             }
-            if (host.currentUserUuid != null) {
-                DiffyCompactOutlinedIconButton(
-                    icon = CommentThreadActionVisibility.iconKey(action = CommentThreadAction.Resolve),
-                    contentDescription = DiffyBundle.message("main.branch.comments.actions.resolveThread"),
-                    outlineColor = reviewBarPurple(),
-                    enabled = !host.isUpdating(commentId = comment.id),
-                    onClick = { host.applyCommentChange(CommentChange.Resolve(commentId = comment.id)) },
-                    showOutline = true,
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
-                    trailingContent = {
-                        Text(text = DiffyBundle.message("main.branch.comments.actions.resolveThread"))
+            val showsAddTask = ConversationThreadRules.canAddTask(root = comment, tasksEditable = host.tasksEditable)
+            val showsResolve = host.currentUserUuid != null
+            if (showsAddTask || showsResolve) {
+                Row(horizontalArrangement = Arrangement.spacedBy(CARD_ACTION_GAP), verticalAlignment = Alignment.CenterVertically) {
+                    if (showsAddTask) {
+                        DiffyCompactOutlinedIconButton(
+                            icon = AllIconsKeys.General.Add,
+                            contentDescription = DiffyBundle.message("main.branch.comments.actions.addTask"),
+                            outlineColor = ActionButtonOutlines.blue(),
+                            enabled = !host.isUpdating(commentId = comment.id) && !host.tasksBusy,
+                            onClick = {
+                                composerFocusRequest.value = true
+                                host.openAddTask(rootCommentId = comment.id)
+                            },
+                            showOutline = true,
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                            trailingContent = {
+                                Text(text = DiffyBundle.message("main.branch.comments.actions.addTask"))
+                            }
+                        )
                     }
-                )
+                    if (showsResolve) {
+                        DiffyCompactOutlinedIconButton(
+                            icon = CommentThreadActionVisibility.iconKey(action = CommentThreadAction.Resolve),
+                            contentDescription = DiffyBundle.message("main.branch.comments.actions.resolveThread"),
+                            outlineColor = reviewBarPurple(),
+                            enabled = !host.isUpdating(commentId = comment.id),
+                            onClick = { host.applyCommentChange(CommentChange.Resolve(commentId = comment.id)) },
+                            showOutline = true,
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                            trailingContent = {
+                                Text(text = DiffyBundle.message("main.branch.comments.actions.resolveThread"))
+                            }
+                        )
+                    }
+                }
             }
         }
     }
@@ -564,6 +658,8 @@ private fun ResolvedCardThread(thread: TimelineEntry.CommentThread, host: Commen
 private fun CardOpenComposer(comment: PullRequestComment, host: CommentThreadCardHost, modifier: Modifier = Modifier) {
     val openComposer = host.openComposer ?: return
     if (openComposer.commentId != comment.id) return
+    // Task targets use the one-line task field (CardTaskField), not the Markdown composer.
+    if (openComposer.kind == ConversationComposerKind.AddTask || openComposer.kind == ConversationComposerKind.EditTask) return
     val scope = LocalComposerScope.current
     val composerFocusRequest = LocalComposerFocusRequest.current
     val onComposerFocusRequested = LocalOnComposerFocusRequested.current
@@ -588,6 +684,145 @@ private fun CardOpenComposer(comment: PullRequestComment, host: CommentThreadCar
     )
 }
 
+/** The tasks under a comment body: a checkbox and the text, with edit and delete icons below the text. */
+@Composable
+private fun CardCommentTasks(tasks: List<PullRequestTask>, host: CommentThreadCardHost) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(commentThreadContentBackground())
+            .cardMetaBodyBorder(JewelTheme.globalColors.borders.normal)
+            .padding(CARD_META_BODY_PADDING),
+        verticalArrangement = Arrangement.spacedBy(CARD_ACTION_GAP)
+    ) {
+        tasks.forEach { task ->
+            key(task.id) {
+                val input = host.taskInput
+                if (input != null && input.target.kind == ConversationComposerKind.EditTask && input.target.taskId == task.id) {
+                    CardTaskField(input = input, host = host, modifier = Modifier.fillMaxWidth())
+                } else {
+                    CardTaskRow(task = task, host = host)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardTaskRow(task: PullRequestTask, host: CommentThreadCardHost) {
+    val composerFocusRequest = LocalComposerFocusRequest.current
+    val resolved = host.isTaskResolvedShown(task = task)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TASK_TEXT_GAP)) {
+            val checkboxTooltip = DiffyBundle.message(if (resolved) "main.branch.comments.task.reopen" else "main.branch.comments.task.resolve")
+            DiffyTooltip(tooltip = { Text(text = checkboxTooltip) }) {
+                Checkbox(
+                    checked = resolved,
+                    onCheckedChange = { checked -> host.setTaskResolved(task = task, resolved = checked) },
+                    enabled = host.tasksEditable && !host.tasksBusy
+                )
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                SelectableText(text = remember(task.content) { CommentEmojiResolver.resolveEmoji(body = task.content) })
+            }
+        }
+        if (host.tasksEditable) {
+            Row(modifier = Modifier.padding(start = TASK_CHECKBOX_INDENT), verticalAlignment = Alignment.CenterVertically) {
+                if (!resolved) {
+                    val editLabel = DiffyBundle.message("main.branch.comments.task.edit")
+                    DiffyTooltip(tooltip = { Text(text = editLabel) }) {
+                        IconButton(
+                            onClick = {
+                                composerFocusRequest.value = true
+                                host.openEditTask(task = task)
+                            },
+                            enabled = !host.tasksBusy
+                        ) {
+                            Icon(key = AllIconsKeys.Actions.Edit, contentDescription = editLabel)
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(CARD_ACTION_GAP))
+                }
+                val deleteLabel = DiffyBundle.message("main.branch.comments.task.delete")
+                DiffyTooltip(tooltip = { Text(text = deleteLabel) }) {
+                    IconButton(onClick = { host.deleteTask(task = task) }, enabled = !host.tasksBusy) {
+                        Icon(key = AllIconsKeys.Actions.GC, contentDescription = deleteLabel)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The one-line field that adds a task to a thread or edits a task. Enter saves and Escape cancels; Enter while an
+ * input method is still composing text is left to the input method.
+ */
+@Composable
+private fun CardTaskField(input: TaskInputState, host: CommentThreadCardHost, modifier: Modifier = Modifier) {
+    val focusRequester = remember { FocusRequester() }
+    val composerFocusRequest = LocalComposerFocusRequest.current
+    val onComposerFocusRequested = LocalOnComposerFocusRequested.current
+    if (composerFocusRequest.value) {
+        LaunchedEffect(input) {
+            onComposerFocusRequested()
+            focusRequester.requestFocus()
+            composerFocusRequest.value = false
+        }
+    }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(CARD_ACTION_GAP)) {
+        TextField(
+            state = input.text,
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester)
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) {
+                        return@onPreviewKeyEvent false
+                    }
+                    when (event.key) {
+                        Key.Enter, Key.NumPadEnter -> {
+                            if (input.text.composition != null) {
+                                false
+                            } else {
+                                host.submitTaskInput()
+                                true
+                            }
+                        }
+                        Key.Escape -> {
+                            cancelTaskField(input = input, host = host, control = "Escape")
+                            true
+                        }
+                        else -> {
+                            false
+                        }
+                    }
+                },
+            enabled = !input.isSubmitting,
+            placeholder = { Text(text = DiffyBundle.message("main.branch.comments.task.placeholder")) }
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Link(
+                text = DiffyBundle.message("main.branch.comments.task.save"),
+                onClick = { host.submitTaskInput() },
+                enabled = !input.isSubmitting && input.text.text.isNotBlank()
+            )
+            Link(
+                text = DiffyBundle.message("main.branch.comments.task.cancel"),
+                onClick = { cancelTaskField(input = input, host = host, control = "Cancel") }
+            )
+        }
+        if (input.hasFailed) {
+            Text(text = DiffyBundle.message("main.branch.comments.task.failed"), color = JewelTheme.globalColors.text.error)
+        }
+    }
+}
+
+private fun cancelTaskField(input: TaskInputState, host: CommentThreadCardHost, control: String) {
+    LOG.info("User cancelled the ${input.target.kind} field on comment ${input.target.commentId} of pull request #${host.currentPullRequestId()} with $control")
+    host.closeComposer()
+}
+
 private fun Modifier.cardBottomBorder(color: Color): Modifier {
     return drawBehind {
         val strokeWidth = CARD_BORDER_WIDTH.toPx()
@@ -609,6 +844,16 @@ private fun Modifier.cardMetaHeaderBorder(color: Color): Modifier {
         val strokeWidth = CARD_BORDER_WIDTH.toPx()
         val half = strokeWidth / 2f
         drawLine(color, Offset(0f, half), Offset(size.width, half), strokeWidth)
+        drawLine(color, Offset(half, 0f), Offset(half, size.height), strokeWidth)
+        drawLine(color, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth)
+    }
+}
+
+/** The left and right lines of a comment body that a task list continues below. */
+private fun Modifier.cardMetaSideBorder(color: Color): Modifier {
+    return drawBehind {
+        val strokeWidth = CARD_BORDER_WIDTH.toPx()
+        val half = strokeWidth / 2f
         drawLine(color, Offset(half, 0f), Offset(half, size.height), strokeWidth)
         drawLine(color, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth)
     }

@@ -501,10 +501,14 @@ class DiffyMainBranchAutoUpdateServiceTest {
         // WHEN
         service.ensureStarted()
         service.ensureStarted()
-        waitUntil { service.passCount >= 1 }
+        // passCount goes up when a pass starts, before its status is published, so wait for the status itself.
+        waitUntil { "repo" in service.statusBySlug.value }
 
         // THEN
-        service.statusBySlug.value.keys shouldContain "repo"
+        assertSoftly {
+            service.statusBySlug.value.keys shouldContain "repo"
+            service.passCount shouldBe 1
+        }
     }
 
     private fun waitUntil(condition: () -> Boolean) {

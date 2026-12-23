@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import org.jetbrains.jewel.ui.component.Divider
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
+import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
 import java.awt.Color as AwtColor
 
 private enum class HunkSide {
@@ -157,32 +159,35 @@ private fun HunkSections(
     onUnstageFile: () -> Unit,
     onShowDiff: () -> Unit
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        if (fileHunks.unstaged != null) {
-            hunkSide(
-                side = HunkSide.UNSTAGED,
-                entry = entry,
-                diff = fileHunks.unstaged,
-                hasFilter = fileHunks.hasFilter,
-                actionsEnabled = actionsEnabled,
-                onHunkAction = onStageHunk,
-                onDiscardHunk = onDiscardHunk,
-                onFileAction = onStageFile,
-                onShowDiff = onShowDiff
-            )
-        }
-        if (fileHunks.staged != null) {
-            hunkSide(
-                side = HunkSide.STAGED,
-                entry = entry,
-                diff = fileHunks.staged,
-                hasFilter = fileHunks.hasFilter,
-                actionsEnabled = actionsEnabled,
-                onHunkAction = onUnstageHunk,
-                onDiscardHunk = null,
-                onFileAction = onUnstageFile,
-                onShowDiff = onShowDiff
-            )
+    val listState = rememberLazyListState()
+    VerticallyScrollableContainer(scrollState = listState, modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            if (fileHunks.unstaged != null) {
+                hunkSide(
+                    side = HunkSide.UNSTAGED,
+                    entry = entry,
+                    diff = fileHunks.unstaged,
+                    hasFilter = fileHunks.hasFilter,
+                    actionsEnabled = actionsEnabled,
+                    onHunkAction = onStageHunk,
+                    onDiscardHunk = onDiscardHunk,
+                    onFileAction = onStageFile,
+                    onShowDiff = onShowDiff
+                )
+            }
+            if (fileHunks.staged != null) {
+                hunkSide(
+                    side = HunkSide.STAGED,
+                    entry = entry,
+                    diff = fileHunks.staged,
+                    hasFilter = fileHunks.hasFilter,
+                    actionsEnabled = actionsEnabled,
+                    onHunkAction = onUnstageHunk,
+                    onDiscardHunk = null,
+                    onFileAction = onUnstageFile,
+                    onShowDiff = onShowDiff
+                )
+            }
         }
     }
 }

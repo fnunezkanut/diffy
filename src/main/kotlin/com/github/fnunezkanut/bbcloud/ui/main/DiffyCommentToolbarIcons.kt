@@ -8,7 +8,8 @@ import org.jetbrains.jewel.ui.icon.IntelliJIconKey
  *
  * The glyphs are vendored expui SVGs from the JetBrains Markdown plugin (Apache 2.0), so the composer toolbar reads the
  * way the platform Markdown editor toolbar reads, without a dependency on the Markdown plugin. The blockquote glyph has
- * no counterpart in the Markdown plugin, so it is a custom expui-matched SVG kept beside the vendored ones.
+ * no counterpart in the Markdown plugin, so it is a custom expui-matched SVG kept beside the vendored ones; so is the
+ * image glyph of the Upload image button.
  *
  * Every key points at the same expui SVG for the old and the new UI; the light and the `_dark` pair follows the IDE
  * theme on its own. The resource is loaded through [iconClass], so it resolves against this plugin's class loader.
@@ -24,6 +25,7 @@ internal object DiffyCommentToolbarIcons {
     val blockquote: IntelliJIconKey = toolbarIcon(name = "blockquote")
     val inlineCode: IntelliJIconKey = toolbarIcon(name = "codeSpan")
     val link: IntelliJIconKey = DiffyPluginIcons.linkChain
+    val image: IntelliJIconKey = toolbarIcon(name = "image")
 
     private fun toolbarIcon(name: String): IntelliJIconKey {
         val path = "$BASE_PATH/$name.svg"

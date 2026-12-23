@@ -8,6 +8,7 @@ import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.bitbucket.CommentChange
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestComment
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestCommentThreads
+import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestTask
 import com.github.fnunezkanut.bbcloud.bitbucket.TimelineEntry
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.review.DiffyPullRequestViewedThreads
@@ -18,12 +19,14 @@ import com.github.fnunezkanut.bbcloud.ui.main.AuthorAvatarCache
 import com.github.fnunezkanut.bbcloud.ui.main.CommentComposerViewModel
 import com.github.fnunezkanut.bbcloud.ui.main.CommentInput
 import com.github.fnunezkanut.bbcloud.ui.main.CommentMentionSource
+import com.github.fnunezkanut.bbcloud.ui.main.CommentTasksModel
 import com.github.fnunezkanut.bbcloud.ui.main.CommentThreadCardHost
 import com.github.fnunezkanut.bbcloud.ui.main.ComposerDraftCache
 import com.github.fnunezkanut.bbcloud.ui.main.ConversationComposerKind
 import com.github.fnunezkanut.bbcloud.ui.main.ConversationComposerTarget
 import com.github.fnunezkanut.bbcloud.ui.main.PullRequestCommentFileOpener
 import com.github.fnunezkanut.bbcloud.ui.main.ResolvedThreadExpansion
+import com.github.fnunezkanut.bbcloud.ui.main.TaskInputState
 import com.intellij.collaboration.ui.codereview.comment.CommentInputActionsComponentFactory
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.ide.CopyPasteManager
@@ -49,8 +52,16 @@ internal class EditorCommentThreadController(
      */
     private val draftCache = ComposerDraftCache { target, comment ->
         val input = when (target.kind) {
-            ConversationComposerKind.Reply -> replyInput(commentId = target.commentId)
-            ConversationComposerKind.Edit -> editInput(comment = comment)
+            ConversationComposerKind.Reply -> {
+                replyInput(commentId = target.commentId)
+            }
+            ConversationComposerKind.Edit -> {
+                editInput(comment = comment)
+            }
+            ConversationComposerKind.AddTask, ConversationComposerKind.EditTask -> {
+                LOG.warn("Task targets use the task field; not building a comment composer for $target")
+                CommentInput.unusedTaskInput()
+            }
         }
         CommentComposerViewModel(input = input, startsExpanded = true, mentionSource = context.mentionSource, initialMentionNames = context.mentionNames)
     }
@@ -64,6 +75,11 @@ internal class EditorCommentThreadController(
     private val resolvedThreadExpansion = ResolvedThreadExpansion()
     override var avatarRevision: Int by mutableIntStateOf(0)
         private set
+
+    /** The tasks are shared by every editor and diff card of the pull request, so one change at a time runs for all of them. */
+    private val taskModel: CommentTasksModel
+        get() = context.commentTasks
+    private var taskInputValue: TaskInputState? by mutableStateOf(null)
 
     override val currentUserUuid: String?
         get() = context.binding?.currentUserUuid ?: context.currentUserUuid
@@ -148,13 +164,97 @@ internal class EditorCommentThreadController(
         if (openComposer != target) {
             draftCache.clear()
         }
+        if (taskInputValue?.target != target) {
+            taskInputValue = null
+        }
         openComposer = target
     }
 
     override fun closeComposer() {
         openComposer = null
+        taskInputValue = null
         draftCache.clear()
         draftCache.clearFocusRestore()
+    }
+
+    /** A binding exists only for an open pull request, so tasks are hidden once it is merged or declined. */
+    override val tasksVisible: Boolean
+        get() = context.binding != null
+
+    override val tasksEditable: Boolean
+        get() = tasksVisible && currentUserUuid != null
+
+    override val tasksBusy: Boolean
+        get() = taskModel.isBusy
+
+    override val taskInput: TaskInputState?
+        get() = taskInputValue
+
+    override fun tasksFor(commentId: Long): List<PullRequestTask> {
+        if (!tasksVisible) {
+            return emptyList()
+        }
+        return taskModel.tasksFor(commentId = commentId)
+    }
+
+    override fun isTaskResolvedShown(task: PullRequestTask): Boolean {
+        return taskModel.isResolvedShown(task = task)
+    }
+
+    override fun openAddTask(rootCommentId: Long) {
+        LOG.info("User opened the add-task field on comment $rootCommentId in pull request #$pullRequestIdValue")
+        openTaskInput(target = ConversationComposerTarget(commentId = rootCommentId, kind = ConversationComposerKind.AddTask), initialText = "")
+    }
+
+    override fun openEditTask(task: PullRequestTask) {
+        val commentId = task.commentId ?: return
+        if (isTaskResolvedShown(task = task)) {
+            return
+        }
+        LOG.info("User opened the edit field of task ${task.id} in pull request #$pullRequestIdValue")
+        openTaskInput(
+            target = ConversationComposerTarget(commentId = commentId, kind = ConversationComposerKind.EditTask, taskId = task.id),
+            initialText = task.content
+        )
+    }
+
+    /** A second click on the same target keeps the typed text. */
+    private fun openTaskInput(target: ConversationComposerTarget, initialText: String) {
+        switchComposerTarget(target = target)
+        if (taskInputValue?.target != target) {
+            taskInputValue = TaskInputState(target = target, initialText = initialText)
+        }
+    }
+
+    override fun submitTaskInput() {
+        val input = taskInputValue ?: return
+        LOG.info("User saved the ${input.target.kind} field on comment ${input.target.commentId} in pull request #$pullRequestIdValue")
+        input.submit(model = taskModel) {
+            if (taskInputValue === input) {
+                closeComposer()
+            }
+        }
+    }
+
+    override fun setTaskResolved(task: PullRequestTask, resolved: Boolean) {
+        taskModel.setResolved(task = task, resolved = resolved)
+    }
+
+    override fun deleteTask(task: PullRequestTask) {
+        taskModel.delete(task = task)
+    }
+
+    /** Closes an edit-task field whose task was deleted or resolved since it opened. */
+    fun closeOrphanedTaskComposer() {
+        val input = taskInputValue ?: return
+        if (input.target.kind != ConversationComposerKind.EditTask) {
+            return
+        }
+        val task = input.target.taskId?.let { taskId -> taskModel.taskById(taskId = taskId) }
+        if (task == null || task.isResolved) {
+            LOG.info("Closing the edit field of task ${input.target.taskId} in pull request #$pullRequestIdValue; the task was deleted or resolved")
+            closeComposer()
+        }
     }
 
     override fun composerViewModel(target: ConversationComposerTarget, comment: PullRequestComment, scope: Any): CommentComposerViewModel {
@@ -208,7 +308,8 @@ internal class EditorCommentThreadController(
             submitLabel = DiffyBundle.message("main.branch.comments.reply.submit"),
             submitHint = DiffyBundle.message("main.branch.comments.reply.submitHint", CommentInputActionsComponentFactory.submitShortcutText),
             failureMessage = DiffyBundle.message("main.branch.comments.failed.inline"),
-            submit = { content, onResult -> applyCommentChange(CommentChange.Reply(commentId, content), onResult) }
+            submit = { content, onResult -> applyCommentChange(CommentChange.Reply(commentId, content), onResult) },
+            uploadImage = { file, onResult -> context.uploadCommentImage(pullRequestId = pullRequestIdValue, file = file, onResult = onResult) }
         )
     }
 
@@ -220,7 +321,8 @@ internal class EditorCommentThreadController(
             submitHint = DiffyBundle.message("main.branch.comments.edit.submitHint", CommentInputActionsComponentFactory.submitShortcutText),
             failureMessage = DiffyBundle.message("main.branch.comments.failed.inline"),
             initialText = comment.raw.orEmpty(),
-            submit = { content, onResult -> applyCommentChange(CommentChange.Edit(comment.id, content), onResult) }
+            submit = { content, onResult -> applyCommentChange(CommentChange.Edit(comment.id, content), onResult) },
+            uploadImage = { file, onResult -> context.uploadCommentImage(pullRequestId = pullRequestIdValue, file = file, onResult = onResult) }
         )
     }
 

@@ -3,6 +3,7 @@ package com.github.fnunezkanut.bbcloud.ui.main
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageUploadResult
 import com.github.fnunezkanut.bbcloud.bitbucket.MergeChecksFailure
 import com.github.fnunezkanut.bbcloud.bitbucket.MergeChecksResult
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestBuildStatus
@@ -17,6 +18,7 @@ import com.github.fnunezkanut.bbcloud.bitbucket.TaskEdits
 import com.intellij.collaboration.ui.codereview.comment.CommentInputActionsComponentFactory
 import com.intellij.openapi.diagnostic.logger
 import kotlinx.coroutines.CoroutineScope
+import java.nio.file.Path
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -44,7 +46,10 @@ class PullRequestOverviewViewModel(
     private val isRebaseAvailable: () -> Boolean = { false },
     private val onRebaseWithAi: () -> Unit = {},
     private val onRetryChecksRequested: () -> Unit = {},
-    private val clock: () -> Instant = { Clock.System.now() }
+    private val showTaskComment: (commentId: Long) -> Unit = {},
+    private val clock: () -> Instant = { Clock.System.now() },
+    /** Uploads a description image of the displayed pull request; null hides the Upload image button. */
+    private val uploadImage: ((file: Path, onResult: (CommentImageUploadResult) -> Unit) -> Unit)? = null
 ) {
     val state: MutableState<PullRequestOverviewUiState> = mutableStateOf(initialState())
 
@@ -74,6 +79,9 @@ class PullRequestOverviewViewModel(
     private var tasksMode = TasksMode.View
     private var createFieldText = ""
 
+    // The comments of the loaded conversation whose tasks get a "Show comment" link; empty on closed pull requests.
+    private var linkableCommentIds: Set<Long> = emptySet()
+
     fun reset() {
         displayedPullRequestId = null
         aiPromptRequest = null
@@ -89,6 +97,7 @@ class PullRequestOverviewViewModel(
         isTasksLoaded = false
         isTaskDraftSubmitted = false
         pendingResolved.clear()
+        linkableCommentIds = emptySet()
         clearDrafts()
         state.value = initialState()
     }
@@ -229,7 +238,8 @@ class PullRequestOverviewViewModel(
                     }
                     onResult(accepted)
                 }
-            }
+            },
+            uploadImage = uploadImage
         )
     }
 
@@ -624,7 +634,8 @@ class PullRequestOverviewViewModel(
             id = task.id,
             content = task.content,
             resolved = isDisplayedResolved(task),
-            enabled = isEditable && !isUpdating
+            enabled = isEditable && !isUpdating,
+            commentId = task.commentId?.takeIf { commentId -> commentId in linkableCommentIds }
         )
     }
 
@@ -651,6 +662,21 @@ class PullRequestOverviewViewModel(
 
     private fun isDisplayedResolved(task: PullRequestTask): Boolean {
         return pendingResolved[task.id] ?: task.isResolved
+    }
+
+    /** Sets which comments the Activity timeline shows, so only their tasks offer "Show comment". */
+    fun setLinkableCommentIds(commentIds: Set<Long>) {
+        if (linkableCommentIds == commentIds) {
+            return
+        }
+        linkableCommentIds = commentIds
+        renderTasks()
+    }
+
+    fun onShowTaskComment(taskId: Long) {
+        LOG.info("User clicked Show comment on task $taskId of pull request #$displayedPullRequestId")
+        val commentId = tasks.orEmpty().firstOrNull { task -> task.id == taskId }?.commentId ?: return
+        showTaskComment(commentId)
     }
 
     fun onToggleTasks() {

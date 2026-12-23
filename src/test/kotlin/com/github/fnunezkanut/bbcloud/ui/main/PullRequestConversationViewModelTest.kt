@@ -1,11 +1,17 @@
 package com.github.fnunezkanut.bbcloud.ui.main
 
 import com.github.fnunezkanut.bbcloud.bitbucket.CommentChange
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageRejection
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageUploadResult
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestComment
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestConversation
+import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestTask
+import com.github.fnunezkanut.bbcloud.bitbucket.TaskChange
 import com.github.fnunezkanut.bbcloud.bitbucket.TimelineEntry
 import com.intellij.openapi.project.Project
 import io.kotest.assertions.assertSoftly
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.mockk.mockk
@@ -15,6 +21,7 @@ import kotlinx.coroutines.cancel
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 import kotlin.time.Instant
 
 @Tag("unit")
@@ -291,6 +298,10 @@ class PullRequestConversationViewModelTest {
             override fun applyCommentChange(change: CommentChange, onResult: (Boolean) -> Unit) {
                 finish = onResult
             }
+
+            override fun uploadCommentImage(file: Path, onResult: (CommentImageUploadResult) -> Unit) {
+                onResult(CommentImageUploadResult.Rejected(reason = CommentImageRejection.NoRepository))
+            }
         }
         private val viewModel = PullRequestConversationViewModel(pullRequestId = { 273L }, commentEditor = commentEditor)
 
@@ -396,6 +407,204 @@ class PullRequestConversationViewModelTest {
             } finally {
                 scope.cancel()
             }
+        }
+    }
+
+    @Nested
+    inner class CommentTaskTests {
+        private val scope = CoroutineScope(SupervisorJob())
+        private val changes = mutableListOf<TaskChange>()
+        private var finish: ((Boolean) -> Unit)? = null
+        private var isOpen = true
+        private val viewModel = PullRequestConversationViewModel(
+            pullRequestId = { 273L },
+            commentEditor = mockk(relaxed = true),
+            taskEditor = { change, onResult ->
+                changes += change
+                finish = onResult
+            },
+            isPullRequestOpen = { isOpen }
+        )
+
+        private fun showThread(tasks: List<PullRequestTask>, resolved: Boolean = false) {
+            val root = comment(id = 5, raw = "root").copy(isResolved = resolved)
+            val thread = TimelineEntry.CommentThread(root = root, replies = listOf(comment(id = 6, raw = "reply")))
+            val conversation = emptyConversation().copy(threads = listOf(thread), currentUserUuid = "{me}")
+            viewModel.showConversation(conversation = conversation, coroutineScope = scope, tasks = tasks)
+        }
+
+        @Test
+        fun `tasksFor - should be empty when the pull request is not open`() {
+            // GIVEN
+            isOpen = false
+
+            try {
+                // WHEN
+                showThread(tasks = listOf(task(id = 11, commentId = 5)))
+
+                // THEN
+                assertSoftly {
+                    viewModel.tasksFor(commentId = 5).shouldBeEmpty()
+                    viewModel.tasksEditable shouldBe false
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `openAddTask - should open an add-task field on the root comment and close a reply composer`() {
+            // GIVEN
+            showThread(tasks = emptyList())
+            viewModel.openReply(commentId = 5)
+
+            try {
+                // WHEN
+                viewModel.openAddTask(rootCommentId = 5)
+
+                // THEN
+                val expected = ConversationComposerTarget(commentId = 5, kind = ConversationComposerKind.AddTask)
+                assertSoftly {
+                    viewModel.openComposer shouldBe expected
+                    viewModel.taskInput?.target shouldBe expected
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `submitTaskInput - should create a task on the root comment and close the field`() {
+            // GIVEN
+            showThread(tasks = emptyList())
+            viewModel.openAddTask(rootCommentId = 5)
+            viewModel.taskInput?.text?.edit { append("Add tests") }
+
+            try {
+                // WHEN
+                viewModel.submitTaskInput()
+                finish?.invoke(true)
+
+                // THEN
+                assertSoftly {
+                    changes shouldBe listOf(TaskChange.Create(content = "Add tests", commentId = 5))
+                    viewModel.taskInput.shouldBeNull()
+                    viewModel.openComposer.shouldBeNull()
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `openEditTask - should not open for a resolved task`() {
+            // GIVEN
+            val resolvedTask = task(id = 11, commentId = 5, isResolved = true)
+            showThread(tasks = listOf(resolvedTask))
+
+            try {
+                // WHEN
+                viewModel.openEditTask(task = resolvedTask)
+
+                // THEN
+                viewModel.taskInput.shouldBeNull()
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `showConversation - should close an edit-task field whose task was deleted`() {
+            // GIVEN
+            val task = task(id = 11, commentId = 6)
+            showThread(tasks = listOf(task))
+            viewModel.openEditTask(task = task)
+
+            try {
+                // WHEN
+                showThread(tasks = emptyList())
+
+                // THEN
+                assertSoftly {
+                    viewModel.taskInput.shouldBeNull()
+                    viewModel.openComposer.shouldBeNull()
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `revealComment - should request a reveal of the thread that contains a reply`() {
+            // GIVEN
+            showThread(tasks = emptyList())
+
+            try {
+                // WHEN
+                viewModel.revealComment(commentId = 6)
+
+                // THEN
+                viewModel.revealRequest?.rootCommentId shouldBe 5L
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `revealComment - should expand a resolved thread`() {
+            // GIVEN
+            showThread(tasks = emptyList(), resolved = true)
+
+            try {
+                // WHEN
+                viewModel.revealComment(commentId = 5)
+
+                // THEN
+                assertSoftly {
+                    viewModel.isResolvedThreadExpanded(rootCommentId = 5) shouldBe true
+                    viewModel.revealRequest?.rootCommentId shouldBe 5L
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `revealComment - should do nothing for an unknown comment`() {
+            // GIVEN
+            showThread(tasks = emptyList())
+
+            try {
+                // WHEN
+                viewModel.revealComment(commentId = 99)
+
+                // THEN
+                viewModel.revealRequest.shouldBeNull()
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        @Test
+        fun `onRevealConsumed - should clear the request it handled`() {
+            // GIVEN
+            showThread(tasks = emptyList())
+            viewModel.revealComment(commentId = 5)
+            val requestId = viewModel.revealRequest?.id ?: error("expected a reveal request")
+
+            try {
+                // WHEN
+                viewModel.onRevealConsumed(requestId = requestId)
+
+                // THEN
+                viewModel.revealRequest.shouldBeNull()
+            } finally {
+                scope.cancel()
+            }
+        }
+
+        private fun task(id: Long, commentId: Long, isResolved: Boolean = false): PullRequestTask {
+            return PullRequestTask(id = id, content = "Task $id", isResolved = isResolved, commentId = commentId)
         }
     }
 

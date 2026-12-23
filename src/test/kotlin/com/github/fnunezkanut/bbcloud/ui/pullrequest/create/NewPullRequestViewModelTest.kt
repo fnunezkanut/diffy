@@ -1,6 +1,8 @@
 package com.github.fnunezkanut.bbcloud.ui.pullrequest.create
 
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageRejection
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageUploadResult
 import com.github.fnunezkanut.bbcloud.bitbucket.CreatePullRequestResult
 import com.github.fnunezkanut.bbcloud.bitbucket.ExistingPullRequestLookupResult
 import com.github.fnunezkanut.bbcloud.bitbucket.NewPullRequest
@@ -22,11 +24,13 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 import kotlin.time.Instant
 
 @Tag("unit")
@@ -102,7 +106,11 @@ class NewPullRequestViewModelTest {
         onCreated: (PullRequestSummary, String?) -> Unit = { _, _ -> },
         onCreateFailed: (CreatePullRequestResult.Failed) -> Unit = {},
         onCancel: () -> Unit = {},
-        openReviewerSearch: (ReviewerSearchRequest) -> Unit = {}
+        openReviewerSearch: (ReviewerSearchRequest) -> Unit = {},
+        uploadDescriptionImage: suspend (Path) -> CommentImageUploadResult = {
+            CommentImageUploadResult.Rejected(reason = CommentImageRejection.NoRepository)
+        },
+        onEdtDispatcher: (() -> Unit) -> Unit = { it() }
     ): NewPullRequestViewModel {
         return NewPullRequestViewModel(
             coroutineScope = scope,
@@ -112,6 +120,7 @@ class NewPullRequestViewModelTest {
             loadCurrentUserUuid = loadCurrentUserUuid,
             findOpenPullRequest = findOpenPullRequest,
             createPullRequest = createPullRequest,
+            uploadDescriptionImage = uploadDescriptionImage,
             currentLocalBranch = currentLocalBranch,
             initialSourceBranch = initialSourceBranch,
             initialTitle = initialTitle,
@@ -125,7 +134,7 @@ class NewPullRequestViewModelTest {
             onCreateFailed = onCreateFailed,
             onCancel = onCancel,
             onOpenExistingPullRequest = {},
-            onEdtDispatcher = { it() },
+            onEdtDispatcher = onEdtDispatcher,
             genericFailureMessage = "generic",
             timeoutFailureMessage = "timed out",
             descriptionPlaceholder = "placeholder",
@@ -134,9 +143,42 @@ class NewPullRequestViewModelTest {
             descriptionFailureMessage = "failed",
             avatarCache = avatarCache(),
             popupAvatarCache = avatarCache(),
-            existingCheckDebounceMs = 0
+            existingCheckDebounceMs = 0,
+            descriptionCallbackContext = Dispatchers.Unconfined
         )
     }
+
+    @Test
+    fun `descriptionComposer - should upload a description image and insert it through the EDT dispatcher`(): Unit =
+        runBlocking {
+            // GIVEN
+            val url = "https://bitbucket.org/ws/my-repo/downloads/diffy-new-abc.png"
+            val uploadedFiles = mutableListOf<Path>()
+            var edtDispatches = 0
+            val vm = buildViewModel(
+                scope = this,
+                uploadDescriptionImage = { file ->
+                    uploadedFiles.add(file)
+                    CommentImageUploadResult.Uploaded(markdownUrl = url, altText = "image")
+                },
+                onEdtDispatcher = { action ->
+                    edtDispatches++
+                    action()
+                }
+            )
+            val file = Path.of("screenshot.png")
+
+            // WHEN
+            vm.descriptionComposer.uploadImage(file = file)
+
+            // THEN
+            assertSoftly {
+                vm.descriptionComposer.canUploadImage shouldBe true
+                uploadedFiles shouldBe listOf(file)
+                edtDispatches shouldBe 1
+                vm.descriptionComposer.currentDraft() shouldBe "![image]($url)"
+            }
+        }
 
     @Test
     fun `start - applies default branches and pre-populates default reviewers excluding the current user`(): Unit =

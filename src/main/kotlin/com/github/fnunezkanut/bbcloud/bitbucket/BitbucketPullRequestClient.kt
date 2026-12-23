@@ -91,7 +91,15 @@ interface BitbucketPullRequestClient {
     /** Returns null when any page fails; tasks are sorted by id. */
     suspend fun listTasks(workspace: String, repoSlug: String, pullRequestId: Long, apiToken: String): List<PullRequestTask>?
 
-    suspend fun createTask(workspace: String, repoSlug: String, pullRequestId: Long, content: String, apiToken: String): PullRequestActionResult
+    /** A non-null [commentId] attaches the task to that comment, so Bitbucket shows it under the comment. */
+    suspend fun createTask(
+        workspace: String,
+        repoSlug: String,
+        pullRequestId: Long,
+        content: String,
+        apiToken: String,
+        commentId: Long? = null
+    ): PullRequestActionResult
 
     /** A null [content] or [resolved] leaves that field unchanged. */
     suspend fun updateTask(

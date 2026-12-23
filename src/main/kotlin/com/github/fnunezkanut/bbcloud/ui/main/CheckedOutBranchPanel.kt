@@ -42,7 +42,8 @@ class CheckedOutBranchPanel(
     taskEditor: TaskEditor,
     descriptionEditor: DescriptionEditor,
     commentEditor: CommentEditor,
-    private val mentionSource: CommentMentionSource? = null
+    private val mentionSource: CommentMentionSource? = null,
+    commentTaskEditor: CommentTaskEditor? = null
 ) {
     private var attachedProject: Project? = null
     private var displayedPullRequestId: Long? = null
@@ -57,9 +58,11 @@ class CheckedOutBranchPanel(
     private val checksTracker = MergeChecksTracker()
 
     private val overviewViewModel = PullRequestOverviewViewModel(
+        showTaskComment = { commentId -> revealComment(commentId = commentId) },
         reviewerEditor = reviewerEditor,
         taskEditor = taskEditor,
         descriptionEditor = descriptionEditor,
+        uploadImage = { file, onResult -> commentEditor.uploadCommentImage(file = file, onResult = onResult) },
         workspaceSlug = { DiffySettings.getInstance().workspaceSlug },
         openSearchPopup = { request -> openReviewerSearchPopup(request) },
         isAirAvailable = { AirChatBridge.isAvailable() },
@@ -93,6 +96,8 @@ class CheckedOutBranchPanel(
     private val conversationViewModel = PullRequestConversationViewModel(
         pullRequestId = { displayedPullRequestId },
         commentEditor = commentEditor,
+        taskEditor = commentTaskEditor,
+        isPullRequestOpen = { displayedPullRequestState == PullRequestState.Open },
         mentionSource = mentionSource
     )
 
@@ -332,10 +337,19 @@ class CheckedOutBranchPanel(
             conversation = overview.conversation,
             coroutineScope = coroutineScope,
             inPlaceRefresh = inPlaceRefresh,
-            forceScrollToTop = revealNewestActivity
+            forceScrollToTop = revealNewestActivity,
+            tasks = overview.tasks
         )
         historyViewModel.bind(coroutineScope = coroutineScope)
         historyViewModel.showActivity(feed = overview.activityFeed, conversation = overview.conversation)
+        // Comment tasks are hidden from the thread cards of closed pull requests, so their links would lead nowhere.
+        val linkableCommentIds = if (displayedPullRequestState == PullRequestState.Open) conversationViewModel.shownCommentIds() else emptySet()
+        overviewViewModel.setLinkableCommentIds(commentIds = linkableCommentIds)
+    }
+
+    /** Scrolls the Activity timeline to the thread of a task's comment; routed through a method because the view models are declared in order. */
+    private fun revealComment(commentId: Long) {
+        conversationViewModel.revealComment(commentId = commentId)
     }
 
     /** The state of the pull request this panel shows, or null before one is bound. */

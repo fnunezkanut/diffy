@@ -14,7 +14,7 @@ plugins {
 }
 
 group = "com.github.fnunezkanut"
-version = "1.26.0"
+version = "1.27.0"
 
 val isLocalBuild = providers.environmentVariable("CI").orNull.isNullOrEmpty()
 
@@ -52,10 +52,10 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1") {
         exclude(group = "org.jetbrains.kotlin")
     }
-    implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.8.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
-    testImplementation("io.kotest:kotest-assertions-core-jvm:6.2.7")
+    testImplementation("io.kotest:kotest-assertions-core-jvm:6.3.0")
     testImplementation("io.mockk:mockk:1.14.13")
     testImplementation("org.junit.jupiter:junit-jupiter-engine:6.1.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")

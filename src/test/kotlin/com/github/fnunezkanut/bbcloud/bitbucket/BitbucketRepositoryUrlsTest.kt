@@ -268,4 +268,103 @@ class BitbucketRepositoryUrlsTest {
             BitbucketRepositoryUrls.repoSlugFromPullRequestLink("   ") shouldBe null
         }
     }
+
+    @Nested
+    inner class RepositoryDownloadUrlTests {
+        @Test
+        fun `repositoryDownloadWebUrl - should build the Downloads web address`() {
+            // WHEN
+            val url = BitbucketRepositoryUrls.repositoryDownloadWebUrl(workspace = "ws", repoSlug = "my-repo", fileName = "diffy-1-abc.png")
+
+            // THEN
+            url shouldBe "https://bitbucket.org/ws/my-repo/downloads/diffy-1-abc.png"
+        }
+
+        @Test
+        fun `repositoryDownloadWebUrl - should percent-encode spaces, hash, question mark and Unicode`() {
+            // WHEN
+            val url = BitbucketRepositoryUrls.repositoryDownloadWebUrl(workspace = "ws", repoSlug = "my-repo", fileName = "a b#c?d é.png")
+
+            // THEN
+            url shouldBe "https://bitbucket.org/ws/my-repo/downloads/a%20b%23c%3Fd%20%C3%A9.png"
+        }
+
+        @Test
+        fun `parseRepositoryDownloadUrl - should accept the exact Downloads web address`() {
+            // WHEN
+            val ref = BitbucketRepositoryUrls.parseRepositoryDownloadUrl(url = "https://bitbucket.org/ws/my-repo/downloads/a.png")
+
+            // THEN
+            ref shouldBe RepositoryDownloadRef(workspace = "ws", repoSlug = "my-repo", fileName = "a.png")
+        }
+
+        @Test
+        fun `parseRepositoryDownloadUrl - should accept a mixed case host and surrounding whitespace`() {
+            // WHEN
+            val ref = BitbucketRepositoryUrls.parseRepositoryDownloadUrl(url = "  https://BitBucket.org/ws/my-repo/downloads/a.png ")
+
+            // THEN
+            ref shouldBe RepositoryDownloadRef(workspace = "ws", repoSlug = "my-repo", fileName = "a.png")
+        }
+
+        @Test
+        fun `parseRepositoryDownloadUrl - should reject every other shape`() {
+            // GIVEN
+            val rejected = listOf(
+                "http://bitbucket.org/ws/my-repo/downloads/a.png",
+                "https://www.bitbucket.org/ws/my-repo/downloads/a.png",
+                "https://api.bitbucket.org/ws/my-repo/downloads/a.png",
+                "https://api.bitbucket.org/2.0/repositories/ws/my-repo/downloads/a.png",
+                "https://bitbucket.org/repo/3f2c9a1e-7b4d-4c1a-9e2f-0a1b2c3d4e5f/images/x.png",
+                "https://bitbucket.org/ws/my-repo/downloads/nested/a.png",
+                "https://bitbucket.org/ws/my-repo/downloads",
+                "https://bitbucket.org/ws/my-repo/downloads/a.png/",
+                "https://bitbucket.org/ws/my-repo/src/a.png",
+                "https://bitbucket.org/ws/my-repo/downloads/a.png?raw=1",
+                "https://bitbucket.org/ws/my-repo/downloads/a.png#top",
+                "https://bitbucket.org:8443/ws/my-repo/downloads/a.png",
+                "not a url",
+                ""
+            )
+
+            // WHEN
+            val results = rejected.associateWith { url -> BitbucketRepositoryUrls.parseRepositoryDownloadUrl(url = url) }
+
+            // THEN
+            results.filterValues { ref -> ref != null } shouldBe emptyMap()
+        }
+
+        @Test
+        fun `parseRepositoryDownloadUrl - should decode what repositoryDownloadWebUrl encoded`() {
+            // GIVEN
+            val url = BitbucketRepositoryUrls.repositoryDownloadWebUrl(workspace = "ws", repoSlug = "my-repo", fileName = "a b#c?d é.png")
+
+            // WHEN
+            val ref = BitbucketRepositoryUrls.parseRepositoryDownloadUrl(url = url)
+
+            // THEN
+            ref shouldBe RepositoryDownloadRef(workspace = "ws", repoSlug = "my-repo", fileName = "a b#c?d é.png")
+        }
+
+        @Test
+        fun `apiUrl - should point at the Downloads file of the API`() {
+            // GIVEN
+            val ref = RepositoryDownloadRef(workspace = "ws", repoSlug = "my-repo", fileName = "a b.png")
+
+            // WHEN
+            val url = ref.apiUrl()
+
+            // THEN
+            url shouldBe "https://api.bitbucket.org/2.0/repositories/ws/my-repo/downloads/a%20b.png"
+        }
+
+        @Test
+        fun `buildDownloadsUploadUrl - should point at the Downloads of the API`() {
+            // WHEN
+            val url = BitbucketRepositoryUrls.buildDownloadsUploadUrl(workspace = "ws", repoSlug = "my-repo")
+
+            // THEN
+            url shouldBe "https://api.bitbucket.org/2.0/repositories/ws/my-repo/downloads"
+        }
+    }
 }

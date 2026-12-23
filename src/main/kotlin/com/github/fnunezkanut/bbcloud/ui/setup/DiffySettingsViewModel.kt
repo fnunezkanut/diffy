@@ -14,6 +14,7 @@ import com.github.fnunezkanut.bbcloud.git.DiffyMainBranchAutoUpdateService
 import com.github.fnunezkanut.bbcloud.git.MainBranchAutoUpdateControl
 import com.github.fnunezkanut.bbcloud.settings.DiffySettings
 import com.github.fnunezkanut.bbcloud.ui.air.AirChatBridge
+import com.github.fnunezkanut.bbcloud.ui.main.DiffyRepositoryImageLoader
 import com.intellij.openapi.diagnostic.logger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -310,6 +311,8 @@ class DiffySettingsViewModel(
         // watched projects.
         coroutineScope.launch {
             configurationService.resetAll()
+            // The reset is the only sign-out, so the images loaded with the old login are dropped too.
+            DiffyRepositoryImageLoader.clearIfAvailable()
             // The reset turned the setting off; stop the job and drop its results.
             mainBranchAutoUpdate().onSettingChanged(enabled = false)
             state.value = state.value.copy(

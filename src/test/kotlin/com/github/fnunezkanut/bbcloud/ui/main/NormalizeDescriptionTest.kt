@@ -4,6 +4,7 @@ import io.kotest.assertions.assertSoftly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
@@ -305,5 +306,72 @@ class NormalizeDescriptionTest {
 
         // THEN
         twice shouldBe once
+    }
+
+    @Nested
+    inner class RepositoryDownloadImageTests {
+        private val downloadUrl = "https://bitbucket.org/ws/my-repo/downloads/diffy-7-abc.png"
+
+        @Test
+        fun `normalizeDescription - should keep a repository Downloads image as an image`() {
+            // GIVEN
+            val markdown = "Before\n![image]($downloadUrl)\nAfter"
+
+            // WHEN
+            val result = normalizeDescription(markdown)
+
+            // THEN
+            result shouldBe markdown
+        }
+
+        @Test
+        fun `normalizeDescription - should keep a Downloads image and drop its attribute list`() {
+            // GIVEN
+            val markdown = "![image]($downloadUrl){: data-layout='center' }"
+
+            // WHEN
+            val result = normalizeDescription(markdown)
+
+            // THEN
+            result shouldBe "![image]($downloadUrl)"
+        }
+
+        @Test
+        fun `normalizeDescription - should convert external, pasted and API images into links`() {
+            // GIVEN
+            val pasted = "https://bitbucket.org/repo/3f2c9a1e-7b4d-4c1a-9e2f-0a1b2c3d4e5f/images/x.png"
+            val api = "https://api.bitbucket.org/2.0/repositories/ws/my-repo/downloads/a.png"
+            val markdown = "![a](https://example.com/a.png) ![b]($pasted) ![c]($api) ![d]($downloadUrl)"
+
+            // WHEN
+            val result = normalizeDescription(markdown)
+
+            // THEN
+            result shouldBe "[a](https://example.com/a.png) [b]($pasted) [c]($api) ![d]($downloadUrl)"
+        }
+
+        @Test
+        fun `normalizeDescription - should leave images inside inline and fenced code unchanged`() {
+            // GIVEN
+            val markdown = "`![a](https://example.com/a.png)`\n```\n![b](https://example.com/b.png)\n```"
+
+            // WHEN
+            val result = normalizeDescription(markdown)
+
+            // THEN
+            result shouldBe markdown
+        }
+
+        @Test
+        fun `normalizeDescription - should still drop raw HTML images of a Downloads address`() {
+            // GIVEN
+            val markdown = "Look <img src=\"$downloadUrl\"> here"
+
+            // WHEN
+            val result = normalizeDescription(markdown)
+
+            // THEN
+            result shouldNotContain "<img"
+        }
     }
 }

@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 @Tag("unit")
@@ -269,22 +270,25 @@ class PullRequestBoardUiStateTest {
 
     @Test
     fun `buildPullRequestBoard - should sort each column by updated time then id descending`() {
-        // GIVEN three open rows with two sharing an update timestamp
+        // GIVEN three open rows with two sharing an update timestamp, recent enough that every label stays relative
+        val clockNow = Clock.System.now()
+        val newer = (clockNow - 1.hours).toString()
+        val older = (clockNow - 2.hours).toString()
         val entries = listOf(
             listEntry(
                 id = 1,
                 source = PullRequestListingSource.ProjectOpen,
-                updatedOn = "2026-12-16T09:00:00Z"
+                updatedOn = newer
             ),
             listEntry(
                 id = 2,
                 source = PullRequestListingSource.ProjectOpen,
-                updatedOn = "2026-12-16T09:00:00Z"
+                updatedOn = newer
             ),
             listEntry(
                 id = 3,
                 source = PullRequestListingSource.ProjectOpen,
-                updatedOn = "2026-12-16T08:00:00Z"
+                updatedOn = older
             )
         )
         val listing = listingFor(
@@ -293,7 +297,7 @@ class PullRequestBoardUiStateTest {
             )
         )
 
-        // WHEN the board is built with a fixed clock at the same date
+        // WHEN the board is built
         val state = buildPullRequestBoard(
             listing = listing,
             isNotConfigured = false,
@@ -302,7 +306,7 @@ class PullRequestBoardUiStateTest {
             isShowingOlderResolved = false,
             pendingMoves = emptyMap(),
             organizationUrl = null,
-            now = NOW
+            now = clockNow
         )
 
         // THEN the newer rows come first and the id breaks the tie

@@ -5,13 +5,21 @@ package com.github.fnunezkanut.bbcloud.ui.main
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.setTextAndSelectAll
 import androidx.compose.ui.text.TextRange
+import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageRejection
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageUploadResult
+import com.github.fnunezkanut.bbcloud.bitbucket.DownloadFailureReason
 import com.github.fnunezkanut.bbcloud.bitbucket.MentionCandidate
 import com.github.fnunezkanut.bbcloud.bitbucket.MentionCandidateTier
 import io.kotest.assertions.assertSoftly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotContain
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 
 @Tag("unit")
 class CommentComposerViewModelTest {
@@ -581,6 +589,233 @@ class CommentComposerViewModelTest {
                     return null
                 }
             }
+        }
+    }
+
+    @Nested
+    inner class InsertImageMarkdownTests {
+        private val image = "![image](https://bitbucket.org/ws/my-repo/downloads/a.png)"
+
+        @Test
+        fun `insertImageMarkdown - should insert into an empty draft without line breaks`() {
+            // WHEN
+            val result = insert(text = "", start = 0, end = 0)
+
+            // THEN
+            result shouldBe CommentMarkdownTransform(text = image, selectionStart = image.length, selectionEnd = image.length)
+        }
+
+        @Test
+        fun `insertImageMarkdown - should put the image on its own line before a line the caret starts`() {
+            // WHEN
+            val result = insert(text = "abc", start = 0, end = 0)
+
+            // THEN
+            val caret = image.length + 1
+            result shouldBe CommentMarkdownTransform(text = "$image\nabc", selectionStart = caret, selectionEnd = caret)
+        }
+
+        @Test
+        fun `insertImageMarkdown - should break the line when the caret is in the middle of it`() {
+            // WHEN
+            val result = insert(text = "abcdef", start = 3, end = 3)
+
+            // THEN
+            val caret = 3 + 1 + image.length + 1
+            result shouldBe CommentMarkdownTransform(text = "abc\n$image\ndef", selectionStart = caret, selectionEnd = caret)
+        }
+
+        @Test
+        fun `insertImageMarkdown - should add only a leading line break at the end of the draft`() {
+            // WHEN
+            val result = insert(text = "abc", start = 3, end = 3)
+
+            // THEN
+            result shouldBe CommentMarkdownTransform(text = "abc\n$image", selectionStart = 4 + image.length, selectionEnd = 4 + image.length)
+        }
+
+        @Test
+        fun `insertImageMarkdown - should add no line break where the line already ends`() {
+            // WHEN
+            val result = insert(text = "abc\n\ndef", start = 4, end = 4)
+
+            // THEN
+            result shouldBe CommentMarkdownTransform(text = "abc\n$image\ndef", selectionStart = 4 + image.length, selectionEnd = 4 + image.length)
+        }
+
+        @Test
+        fun `insertImageMarkdown - should insert after a selection and keep its text`() {
+            // WHEN
+            val result = insert(text = "keep this text", start = 0, end = 9)
+
+            // THEN
+            result.text shouldBe "keep this\n$image\n text"
+        }
+
+        private fun insert(text: String, start: Int, end: Int): CommentMarkdownTransform {
+            return insertImageMarkdown(
+                text = text,
+                selectionStart = start,
+                selectionEnd = end,
+                alt = "image",
+                url = "https://bitbucket.org/ws/my-repo/downloads/a.png"
+            )
+        }
+    }
+
+    @Nested
+    inner class UploadImageTests {
+        private val url = "https://bitbucket.org/ws/my-repo/downloads/diffy-1-abc.png"
+        private val file: Path = Path.of("screenshot.png")
+
+        @Test
+        fun `canUploadImage - should be false without an upload callback`() {
+            // WHEN
+            val viewModel = composerViewModel()
+
+            // THEN
+            viewModel.canUploadImage shouldBe false
+        }
+
+        @Test
+        fun `uploadImage - should insert at the caret the editor has after the upload`(): Unit =
+            runBlocking {
+                // GIVEN a draft whose caret moves to the start while the upload runs
+                lateinit var viewModel: CommentComposerViewModel
+                viewModel = uploadingViewModel { _, onResult ->
+                    viewModel.editorState.edit { placeCursorBeforeCharAt(0) }
+                    onResult(CommentImageUploadResult.Uploaded(markdownUrl = url, altText = "image"))
+                }
+                viewModel.expand()
+                viewModel.editorState.setTextAndPlaceCursorAtEnd("hello")
+
+                // WHEN
+                viewModel.uploadImage(file = file)
+
+                // THEN
+                assertSoftly {
+                    viewModel.canUploadImage shouldBe true
+                    viewModel.currentDraft() shouldBe "![image]($url)\nhello"
+                    viewModel.state.value.isUploadingImage shouldBe false
+                    viewModel.state.value.uploadFailureMessage shouldBe null
+                }
+            }
+
+        @Test
+        fun `uploadImage - should keep the draft and show the message of a failed upload`(): Unit =
+            runBlocking {
+                // GIVEN
+                val viewModel = uploadingViewModel { _, onResult ->
+                    onResult(CommentImageUploadResult.Failed(reason = DownloadFailureReason.Forbidden))
+                }
+                viewModel.expand()
+                viewModel.editorState.setTextAndPlaceCursorAtEnd("hello")
+
+                // WHEN
+                viewModel.uploadImage(file = file)
+
+                // THEN
+                assertSoftly {
+                    viewModel.currentDraft() shouldBe "hello"
+                    viewModel.state.value.uploadFailureMessage shouldBe DiffyBundle.message("main.branch.comments.image.forbidden")
+                    viewModel.state.value.isUploadingImage shouldBe false
+                }
+            }
+
+        @Test
+        fun `uploadImage - should not insert when the editor closed during the upload`(): Unit =
+            runBlocking {
+                // GIVEN
+                lateinit var viewModel: CommentComposerViewModel
+                viewModel = uploadingViewModel { _, onResult ->
+                    viewModel.collapse()
+                    onResult(CommentImageUploadResult.Uploaded(markdownUrl = url, altText = "image"))
+                }
+                viewModel.expand()
+                viewModel.editorState.setTextAndPlaceCursorAtEnd("hello")
+
+                // WHEN
+                viewModel.uploadImage(file = file)
+
+                // THEN
+                assertSoftly {
+                    viewModel.currentDraft() shouldNotContain "![image]"
+                    viewModel.state.value.isExpanded shouldBe false
+                    viewModel.state.value.isUploadingImage shouldBe false
+                }
+            }
+
+        @Test
+        fun `uploadImage - should be marked as uploading until the callback arrives`(): Unit =
+            runBlocking {
+                // GIVEN
+                lateinit var viewModel: CommentComposerViewModel
+                val uploadingDuringCallback = mutableListOf<Boolean>()
+                viewModel = uploadingViewModel { _, onResult ->
+                    uploadingDuringCallback += viewModel.state.value.isUploadingImage
+                    onResult(CommentImageUploadResult.Rejected(reason = CommentImageRejection.TooLarge))
+                }
+                viewModel.expand()
+
+                // WHEN
+                viewModel.uploadImage(file = file)
+
+                // THEN
+                assertSoftly {
+                    uploadingDuringCallback shouldBe listOf(true)
+                    viewModel.state.value.isUploadingImage shouldBe false
+                    viewModel.state.value.uploadFailureMessage shouldBe DiffyBundle.message("main.branch.comments.image.tooLarge")
+                }
+            }
+
+        @Test
+        fun `submit - should refuse while an image uploads`(): Unit =
+            runBlocking {
+                // GIVEN
+                val submitted = mutableListOf<String>()
+                val viewModel = CommentComposerViewModel(
+                    input = CommentInput(
+                        label = "comment",
+                        placeholder = "",
+                        submitLabel = "",
+                        submitHint = "",
+                        failureMessage = "",
+                        submit = { content, onResult ->
+                            submitted += content
+                            onResult(true)
+                        },
+                        uploadImage = { _, _ -> }
+                    ),
+                    startsExpanded = true,
+                    callbackContext = Dispatchers.Unconfined
+                )
+                viewModel.editorState.setTextAndPlaceCursorAtEnd("hello")
+                viewModel.state.value = viewModel.state.value.copy(isUploadingImage = true)
+
+                // WHEN
+                val accepted = viewModel.submit()
+
+                // THEN
+                assertSoftly {
+                    accepted shouldBe false
+                    submitted shouldBe emptyList()
+                    viewModel.currentDraft() shouldBe "hello"
+                }
+            }
+
+        private fun uploadingViewModel(upload: (file: Path, onResult: (CommentImageUploadResult) -> Unit) -> Unit): CommentComposerViewModel {
+            return CommentComposerViewModel(
+                input = CommentInput(
+                    label = "comment",
+                    placeholder = "",
+                    submitLabel = "",
+                    submitHint = "",
+                    failureMessage = "",
+                    submit = { _, onResult -> onResult(false) },
+                    uploadImage = upload
+                ),
+                callbackContext = Dispatchers.Unconfined
+            )
         }
     }
 

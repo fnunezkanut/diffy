@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -51,6 +52,7 @@ import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TriStateCheckbox
+import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
 import org.jetbrains.jewel.ui.component.styling.ButtonColors
 import org.jetbrains.jewel.ui.component.styling.ButtonStyle
 import org.jetbrains.jewel.ui.icon.IntelliJIconKey
@@ -77,6 +79,7 @@ internal fun GitViewFileList(viewModel: GitViewViewModel, actions: GitViewScreen
     val actionsEnabled = pendingFileActionsEnabled(state = state)
     val stashEnabled = stashSelectedEnabled(state = state)
     val focusRequester = remember { FocusRequester() }
+    val listState = rememberLazyListState()
     val selectedBackground = retrieveColor(key = "List.selectionBackground", default = panelBackground())
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -108,113 +111,118 @@ internal fun GitViewFileList(viewModel: GitViewViewModel, actions: GitViewScreen
             }
             return@Column
         }
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(weight = 1f)
-                .focusRequester(focusRequester)
-                .focusable()
-                .onKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                    val current = entries.indexOfFirst { entry -> entry.path == state.selectedStatusPath }
-                    when (event.key) {
-                        Key.DirectionDown -> {
-                            entries.getOrNull((current + 1).coerceAtMost(entries.lastIndex))?.let { entry ->
-                                viewModel.selectStatusFile(path = entry.path)
-                            }
-                        }
-                        Key.DirectionUp -> {
-                            entries.getOrNull((current - 1).coerceAtLeast(0))?.let { entry -> viewModel.selectStatusFile(path = entry.path) }
-                        }
-                        Key.Spacebar -> {
-                            state.selectedStatusPath?.let { path -> viewModel.toggleStaged(path = path) }
-                        }
-                        Key.Enter -> {
-                            state.selectedStatusPath?.let { path -> actions.onOpenFile(path) }
-                        }
-                        else -> {
-                            return@onKeyEvent false
-                        }
-                    }
-                    true
-                }
+        VerticallyScrollableContainer(
+            scrollState = listState,
+            modifier = Modifier.fillMaxWidth().weight(weight = 1f)
         ) {
-            items(items = entries, key = { entry -> entry.path }) { entry ->
-                val selected = entry.path == state.selectedStatusPath
-                ContextMenuArea(
-                    items = {
-                        val current = viewModel.state.value
-                        buildList {
-                            if (canDiscard(entry = entry, isInitialRepository = current.branchInfo?.isInitial == true) &&
-                                pendingFileActionsEnabled(state = current)
-                            ) {
-                                add(
-                                    ContextMenuItem(label = DiffyBundle.message("gitView.files.menu.discard")) {
-                                        LOG.info("User chose Discard changes from the Visual Git file menu")
-                                        actions.onDiscardRequested(listOf(entry.path), 0)
-                                    }
-                                )
-                            }
-                            if (canRemove(entry = entry) && pendingFileActionsEnabled(state = current)) {
-                                add(
-                                    ContextMenuItem(label = DiffyBundle.message("gitView.files.menu.remove")) {
-                                        LOG.info("User chose Remove file from the Visual Git file menu")
-                                        actions.onRemoveRequested(listOf(entry.path), 0)
-                                    }
-                                )
-                            }
-                            if (!entry.isDeleted) {
-                                add(
-                                    ContextMenuItem(label = DiffyBundle.message("gitView.files.menu.jumpToSource")) {
-                                        viewModel.selectStatusFile(path = entry.path)
-                                        actions.onOpenFile(entry.path)
-                                    }
-                                )
-                            }
-                            add(
-                                ContextMenuItem(label = DiffyBundle.message("gitView.files.menu.showDiff")) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusRequester(focusRequester)
+                    .focusable()
+                    .onKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        val current = entries.indexOfFirst { entry -> entry.path == state.selectedStatusPath }
+                        when (event.key) {
+                            Key.DirectionDown -> {
+                                entries.getOrNull((current + 1).coerceAtMost(entries.lastIndex))?.let { entry ->
                                     viewModel.selectStatusFile(path = entry.path)
-                                    actions.onShowDiff(entry.path)
                                 }
-                            )
+                            }
+                            Key.DirectionUp -> {
+                                entries.getOrNull((current - 1).coerceAtLeast(0))?.let { entry -> viewModel.selectStatusFile(path = entry.path) }
+                            }
+                            Key.Spacebar -> {
+                                state.selectedStatusPath?.let { path -> viewModel.toggleStaged(path = path) }
+                            }
+                            Key.Enter -> {
+                                state.selectedStatusPath?.let { path -> actions.onOpenFile(path) }
+                            }
+                            else -> {
+                                return@onKeyEvent false
+                            }
                         }
+                        true
                     }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(color = if (selected) selectedBackground else panelBackground())
-                            .pointerInput(entry.path) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                                        if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                            focusRequester.requestFocus()
-                                            if (viewModel.state.value.selectedStatusPath != entry.path) {
-                                                viewModel.selectStatusFile(path = entry.path)
+            ) {
+                items(items = entries, key = { entry -> entry.path }) { entry ->
+                    val selected = entry.path == state.selectedStatusPath
+                    ContextMenuArea(
+                        items = {
+                            val current = viewModel.state.value
+                            buildList {
+                                if (canDiscard(entry = entry, isInitialRepository = current.branchInfo?.isInitial == true) &&
+                                    pendingFileActionsEnabled(state = current)
+                                ) {
+                                    add(
+                                        ContextMenuItem(label = DiffyBundle.message("gitView.files.menu.discard")) {
+                                            LOG.info("User chose Discard changes from the Visual Git file menu")
+                                            actions.onDiscardRequested(listOf(entry.path), 0)
+                                        }
+                                    )
+                                }
+                                if (canRemove(entry = entry) && pendingFileActionsEnabled(state = current)) {
+                                    add(
+                                        ContextMenuItem(label = DiffyBundle.message("gitView.files.menu.remove")) {
+                                            LOG.info("User chose Remove file from the Visual Git file menu")
+                                            actions.onRemoveRequested(listOf(entry.path), 0)
+                                        }
+                                    )
+                                }
+                                if (!entry.isDeleted) {
+                                    add(
+                                        ContextMenuItem(label = DiffyBundle.message("gitView.files.menu.jumpToSource")) {
+                                            viewModel.selectStatusFile(path = entry.path)
+                                            actions.onOpenFile(entry.path)
+                                        }
+                                    )
+                                }
+                                add(
+                                    ContextMenuItem(label = DiffyBundle.message("gitView.files.menu.showDiff")) {
+                                        viewModel.selectStatusFile(path = entry.path)
+                                        actions.onShowDiff(entry.path)
+                                    }
+                                )
+                            }
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(color = if (selected) selectedBackground else panelBackground())
+                                .pointerInput(entry.path) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                                focusRequester.requestFocus()
+                                                if (viewModel.state.value.selectedStatusPath != entry.path) {
+                                                    viewModel.selectStatusFile(path = entry.path)
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
-                            .combinedClickable(
-                                onClick = {
-                                    focusRequester.requestFocus()
-                                    viewModel.selectStatusFile(path = entry.path)
-                                },
-                                onDoubleClick = {
-                                    viewModel.selectStatusFile(path = entry.path)
-                                    actions.onShowDiff(entry.path)
-                                }
-                            )
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(space = 6.dp)
-                    ) {
-                        StageCheckbox(entry = entry, enabled = !state.stagingInProgress, onToggle = { viewModel.toggleStaged(path = entry.path) })
-                        FileKindIcon(kind = pendingFileIconKind(entry = entry))
-                        val text = if (entry.originalPath != null) "${entry.originalPath} → ${entry.path}" else entry.path
-                        MiddleEllipsisText(text = text, color = statusColor(entry = entry), modifier = Modifier.weight(1f))
+                                .combinedClickable(
+                                    onClick = {
+                                        focusRequester.requestFocus()
+                                        viewModel.selectStatusFile(path = entry.path)
+                                    },
+                                    onDoubleClick = {
+                                        viewModel.selectStatusFile(path = entry.path)
+                                        actions.onShowDiff(entry.path)
+                                    }
+                                )
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(space = 6.dp)
+                        ) {
+                            StageCheckbox(entry = entry, enabled = !state.stagingInProgress, onToggle = { viewModel.toggleStaged(path = entry.path) })
+                            FileKindIcon(kind = pendingFileIconKind(entry = entry))
+                            val text = if (entry.originalPath != null) "${entry.originalPath} → ${entry.path}" else entry.path
+                            MiddleEllipsisText(text = text, color = statusColor(entry = entry), modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }

@@ -1,9 +1,92 @@
 package com.github.fnunezkanut.bbcloud.bitbucket
 
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 
 object BitbucketRepositoryUrls {
     private const val BITBUCKET_HOST = "bitbucket.org"
+    private const val BITBUCKET_API_BASE = "https://api.bitbucket.org/2.0"
+    private const val HTTPS_SCHEME = "https"
+    private const val HTTPS_PORT = 443
+    private const val DOWNLOADS_SEGMENT = "downloads"
+
+    /** A Downloads web URL has exactly `{workspace}/{repo}/downloads/{file}` as its path. */
+    private const val DOWNLOAD_URL_SEGMENT_COUNT = 4
+    private const val DOWNLOAD_URL_DOWNLOADS_INDEX = 2
+
+    /**
+     * The web address of a file in the repository Downloads, `https://bitbucket.org/{workspace}/{repoSlug}/downloads/{fileName}`.
+     *
+     * Every segment is percent-encoded. This is the address written into comment Markdown: Bitbucket keeps it unchanged
+     * and renders it for a signed-in browser session. It does not accept the API token, so Diffy fetches the same file
+     * through [repositoryDownloadApiUrl] instead.
+     */
+    fun repositoryDownloadWebUrl(workspace: String, repoSlug: String, fileName: String): String {
+        return HttpUrl.Builder()
+            .scheme(HTTPS_SCHEME)
+            .host(BITBUCKET_HOST)
+            .addPathSegment(workspace)
+            .addPathSegment(repoSlug)
+            .addPathSegment(DOWNLOADS_SEGMENT)
+            .addPathSegment(fileName)
+            .build()
+            .toString()
+    }
+
+    /**
+     * Parses [url] as a repository Downloads web address and returns the file it names, or null when it is not one.
+     *
+     * Only the exact shape `https://bitbucket.org/{workspace}/{repo}/downloads/{file}` is accepted: HTTPS on port 443, the
+     * host `bitbucket.org` (case-insensitive), four non-empty path segments with `downloads` third, and no query or
+     * fragment. Anything else is rejected, including `http://`, `www.bitbucket.org`, `api.bitbucket.org`, Bitbucket's
+     * own pasted-image URLs (`/repo/{uuid}/images/...`) and a trailing slash. The file name is decoded. Never throws.
+     */
+    fun parseRepositoryDownloadUrl(url: String): RepositoryDownloadRef? {
+        val parsed = url.trim().toHttpUrlOrNull() ?: return null
+        if (parsed.scheme != HTTPS_SCHEME || !parsed.host.equals(BITBUCKET_HOST, ignoreCase = true) || parsed.port != HTTPS_PORT) {
+            return null
+        }
+        if (parsed.encodedQuery != null || parsed.encodedFragment != null) {
+            return null
+        }
+        val segments = parsed.pathSegments
+        if (segments.size != DOWNLOAD_URL_SEGMENT_COUNT || segments.any { segment -> segment.isEmpty() }) {
+            return null
+        }
+        if (segments[DOWNLOAD_URL_DOWNLOADS_INDEX] != DOWNLOADS_SEGMENT) {
+            return null
+        }
+        return RepositoryDownloadRef(workspace = segments[0], repoSlug = segments[1], fileName = segments[3])
+    }
+
+    /**
+     * The API address of a Downloads file, `https://api.bitbucket.org/2.0/repositories/{ws}/{repo}/downloads/{file}`.
+     * Unlike the web address it accepts the access token, and answers with a redirect to a signed storage URL.
+     */
+    fun repositoryDownloadApiUrl(ref: RepositoryDownloadRef): String {
+        return buildDownloadsUploadUrl(workspace = ref.workspace, repoSlug = ref.repoSlug).toHttpUrl()
+            .newBuilder()
+            .addPathSegment(ref.fileName)
+            .build()
+            .toString()
+    }
+
+    /**
+     * The upload address of the repository Downloads, `https://api.bitbucket.org/2.0/repositories/{ws}/{repo}/downloads`.
+     * A multipart `POST` with the form field `files` stores a file there.
+     */
+    fun buildDownloadsUploadUrl(workspace: String, repoSlug: String): String {
+        return BITBUCKET_API_BASE.toHttpUrl()
+            .newBuilder()
+            .addPathSegment(REPOSITORIES_SEGMENT)
+            .addPathSegment(workspace)
+            .addPathSegment(repoSlug)
+            .addPathSegment(DOWNLOADS_SEGMENT)
+            .build()
+            .toString()
+    }
 
     fun workspaceFromOrganizationUrl(organizationUrl: String): String? {
         val trimmed = organizationUrl.trim()

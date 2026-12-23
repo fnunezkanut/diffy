@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.auth.DiffyAccessTokenProvider
 import com.github.fnunezkanut.bbcloud.bitbucket.CommentChange
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageRejection
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageUploadResult
 import com.github.fnunezkanut.bbcloud.bitbucket.DiffyOpenPullRequestService
 import com.github.fnunezkanut.bbcloud.bitbucket.InlineCommentSide
 import com.github.fnunezkanut.bbcloud.bitbucket.MentionCandidate
@@ -19,6 +21,8 @@ import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestInlineCommentIndex
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestPathMatcher
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestState
 import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestSummary
+import com.github.fnunezkanut.bbcloud.bitbucket.PullRequestTask
+import com.github.fnunezkanut.bbcloud.bitbucket.TaskChange
 import com.github.fnunezkanut.bbcloud.cache.DiffyPullRequestCache
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.git.BranchDiffResult
@@ -30,6 +34,8 @@ import com.github.fnunezkanut.bbcloud.git.WorktreeHead
 import com.github.fnunezkanut.bbcloud.project.PullRequestWorktreeLayout
 import com.github.fnunezkanut.bbcloud.ui.diff.DiffyPullRequestDiffCommentService
 import com.github.fnunezkanut.bbcloud.ui.main.CommentMentionSource
+import com.github.fnunezkanut.bbcloud.ui.main.CommentTaskEditor
+import com.github.fnunezkanut.bbcloud.ui.main.CommentTasksModel
 import com.github.fnunezkanut.bbcloud.ui.main.DefaultCommentMentionSource
 import com.github.fnunezkanut.bbcloud.ui.main.PullRequestMentionPeople
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.editor.DiffyPullRequestReviewBarRefresh
@@ -54,9 +60,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.file.Path
 import kotlin.time.Duration.Companion.milliseconds
 
 private data class ChangedFilePathsAndRevisions(val paths: Set<String>, val fileRevisions: Map<String, String>)
@@ -180,6 +188,15 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
     /** Changes whenever the shared comment snapshot is replaced, so Compose bars can re-read it. */
     val commentsRevision: MutableState<Int> = mutableStateOf(0)
 
+    /** The tasks of the bound pull request and the task change in flight, shared by every editor and diff card; use on the EDT. */
+    val commentTasks: CommentTasksModel = CommentTasksModel(
+        editor = CommentTaskEditor { change, onResult -> applyTaskChange(change = change, onResult = onResult) },
+        logContext = { "pull request #${binding?.pullRequestId}" }
+    )
+
+    /** EDT only; one task change at a time. */
+    private var taskUpdateInProgress = false
+
     /** Changes whenever [pullRequestKnownOpen] or [pullRequestKnownClosed] changes, so Compose surfaces can re-read them. */
     val pullRequestStatusRevision: MutableState<Int> = mutableStateOf(0)
 
@@ -249,11 +266,19 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
             }
             val generation = commentChangeGeneration
             commentLoadJob = coroutineScope.launch {
+                val tasks = async {
+                    openPullRequestService.listPullRequestTasks(
+                        projectBasePath = project.basePath,
+                        organizationUrl = organizationUrl,
+                        pullRequestId = pullRequestId
+                    )
+                }
                 val result = openPullRequestService.listPullRequestComments(
                     projectBasePath = project.basePath,
                     organizationUrl = organizationUrl,
                     pullRequestId = pullRequestId
                 )
+                val loadedTasks = tasks.await()
                 val avatarUrl = currentUserAvatarUrl ?: openPullRequestService.currentUserAvatarUrl(
                     projectBasePath = project.basePath,
                     organizationUrl = organizationUrl
@@ -266,6 +291,10 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
                 val knownNames = result?.items?.let { items -> openPullRequestService.knownMentionNames(comments = items) } ?: MentionNames.NONE
                 withContext(Dispatchers.EDT) {
                     val isCurrentBinding = binding?.pullRequestId == pullRequestId
+                    // Comment changes do not touch the task list, so the tasks are published even when the comments are dropped.
+                    if (isCurrentBinding && loadedTasks != null) {
+                        publishTasks(pullRequestId = pullRequestId, tasks = loadedTasks)
+                    }
                     val isOutdatedByCommentChange = synchronized(commentLoadLock) {
                         generation != commentChangeGeneration || commentUpdateInProgress
                     }
@@ -297,6 +326,100 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
                     if (reloadAgain && isCurrentBinding) {
                         requestCommentsReload(force = true)
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * Publishes the tasks of [pullRequestId] to the editor and diff cards. Ignored when the binding moved to another pull
+     * request. A change of the task ids rebuilds the open inlays, which also closes an edit field whose task is gone; a
+     * text or state change recomposes them in place. Call on the EDT.
+     */
+    fun publishTasks(pullRequestId: Long, tasks: List<PullRequestTask>) {
+        if (binding?.pullRequestId != pullRequestId) {
+            LOG.debug("Ignoring ${tasks.size} task(s) of pull request #$pullRequestId; the binding moved")
+            return
+        }
+        val previousIds = commentTasks.taskIds()
+        commentTasks.show(tasks)
+        LOG.debug("Published ${tasks.size} task(s) of pull request #$pullRequestId to the editor cards")
+        if (previousIds != tasks.map { task -> task.id }.toSet()) {
+            DiffyPullRequestDiffCommentService.getInstance(project).refreshOpenEditors()
+        }
+    }
+
+    /**
+     * Applies a task change from an editor or diff card, then reloads the tasks and the pull-request page. A failure is
+     * reported in a notification and the server state is reloaded. Call on the EDT.
+     */
+    fun applyTaskChange(change: TaskChange, onResult: (Boolean) -> Unit) {
+        val pullRequestId = binding?.pullRequestId
+        val basePath = project.basePath
+        val organizationUrl = configurationService.organizationUrlOrNull()
+        if (pullRequestId == null || basePath == null || organizationUrl == null) {
+            LOG.info("Cannot apply a ${change::class.simpleName} task change: required review context is missing")
+            onResult(false)
+            return
+        }
+        if (taskUpdateInProgress) {
+            LOG.debug("Ignoring a ${change::class.simpleName} task change on pull request #$pullRequestId; another one is in progress")
+            onResult(false)
+            return
+        }
+        taskUpdateInProgress = true
+        LOG.info("Applying a ${change::class.simpleName} task change on pull request #$pullRequestId")
+        coroutineScope.launch {
+            val result = openPullRequestService.applyTaskChange(
+                projectBasePath = basePath,
+                organizationUrl = organizationUrl,
+                pullRequestId = pullRequestId,
+                change = change
+            )
+            withContext(Dispatchers.EDT) {
+                taskUpdateInProgress = false
+                when (result) {
+                    PullRequestActionResult.Success -> {
+                        onResult(true)
+                        reloadTasks(pullRequestId = pullRequestId, organizationUrl = organizationUrl)
+                        WorktreePullRequestPageReloader.getInstance(project).requestReload()
+                    }
+                    is PullRequestActionResult.Failed -> {
+                        onResult(false)
+                        LOG.warn("Failed to apply a ${change::class.simpleName} task change on pull request #$pullRequestId: ${result.message}")
+                        NotificationGroupManager.getInstance()
+                            .getNotificationGroup("Diffy")
+                            .createNotification(
+                                taskFailureTitle(change = change, pullRequestId = pullRequestId),
+                                result.message ?: DiffyBundle.message("main.branch.action.failed.generic"),
+                                NotificationType.ERROR
+                            )
+                            .notify(project)
+                        reloadTasks(pullRequestId = pullRequestId, organizationUrl = organizationUrl)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun taskFailureTitle(change: TaskChange, pullRequestId: Long): String {
+        if (change is TaskChange.Create && change.commentId != null) {
+            return DiffyBundle.message("main.branch.tasks.failed.createOnComment", change.commentId.toString(), pullRequestId.toString())
+        }
+        return DiffyBundle.message("main.branch.tasks.failed.update", pullRequestId.toString())
+    }
+
+    /** Loads the tasks again and publishes them when the binding still shows [pullRequestId]. */
+    private fun reloadTasks(pullRequestId: Long, organizationUrl: String) {
+        coroutineScope.launch {
+            val tasks = openPullRequestService.listPullRequestTasks(
+                projectBasePath = project.basePath,
+                organizationUrl = organizationUrl,
+                pullRequestId = pullRequestId
+            )
+            withContext(Dispatchers.EDT) {
+                if (tasks != null && !project.isDisposed) {
+                    publishTasks(pullRequestId = pullRequestId, tasks = tasks)
                 }
             }
         }
@@ -379,6 +502,35 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
             )
             withContext(Dispatchers.EDT) {
                 publishMentionNames(pullRequestId = pullRequestId, comments = comments, mentionNames = names)
+            }
+        }
+    }
+
+    /**
+     * Uploads a comment image for pull request [pullRequestId] to the project repository's Downloads and calls [onResult]
+     * on the EDT. Used by the diff and editor comment composers; a failed upload is logged here, the layer that decides
+     * what the user sees.
+     */
+    fun uploadCommentImage(pullRequestId: Long, file: Path, onResult: (CommentImageUploadResult) -> Unit) {
+        val basePath = project.basePath
+        val organizationUrl = configurationService.organizationUrlOrNull()
+        if (basePath == null || organizationUrl == null) {
+            LOG.info("Cannot upload a comment image for pull request #$pullRequestId: required project metadata is missing")
+            onResult(CommentImageUploadResult.Rejected(reason = CommentImageRejection.NoRepository))
+            return
+        }
+        coroutineScope.launch {
+            val result = openPullRequestService.uploadCommentImage(
+                projectBasePath = basePath,
+                organizationUrl = organizationUrl,
+                pullRequestId = pullRequestId,
+                file = file
+            )
+            if (result is CommentImageUploadResult.Failed) {
+                LOG.warn("Could not upload a comment image for pull request #$pullRequestId: ${result.reason}", result.cause)
+            }
+            withContext(Dispatchers.EDT) {
+                onResult(result)
             }
         }
     }
@@ -964,7 +1116,8 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
         } else {
             newBinding.currentUserUuid ?: currentUserUuid
         }
-        if (newBinding == null || newBinding.pullRequestId != loadedCommentsPullRequestId) {
+        val resetsTasks = newBinding == null || newBinding.pullRequestId != loadedCommentsPullRequestId
+        if (resetsTasks) {
             comments = emptyList()
             mentionNames = emptyMap()
             mentionsPending = false
@@ -974,6 +1127,10 @@ class DiffyWorktreePullRequestContext(private val project: Project, private val 
         withContext(Dispatchers.EDT) {
             if (project.isDisposed) {
                 return@withContext
+            }
+            if (resetsTasks) {
+                // Compose state, so it is written on the EDT; the comments above are plain fields.
+                commentTasks.reset()
             }
             // Update the shared banner view model before refreshing the notifications so a banner that is re-collected
             // on this same refresh already reads the resolved branch names rather than the previous binding.

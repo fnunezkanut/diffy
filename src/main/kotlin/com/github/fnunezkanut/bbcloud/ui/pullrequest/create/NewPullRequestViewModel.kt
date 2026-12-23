@@ -2,6 +2,8 @@ package com.github.fnunezkanut.bbcloud.ui.pullrequest.create
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageRejection
+import com.github.fnunezkanut.bbcloud.bitbucket.CommentImageUploadResult
 import com.github.fnunezkanut.bbcloud.bitbucket.CreatePullRequestResult
 import com.github.fnunezkanut.bbcloud.bitbucket.ExistingPullRequestLookupResult
 import com.github.fnunezkanut.bbcloud.bitbucket.NewPullRequest
@@ -24,6 +26,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.nio.file.Path
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Owns the state and the user interactions of the new pull request form. The service, modal, and navigation seams are
@@ -39,6 +43,10 @@ class NewPullRequestViewModel(
     private val loadCurrentUserUuid: suspend () -> String?,
     private val findOpenPullRequest: suspend (source: String, destination: String) -> ExistingPullRequestLookupResult,
     private val createPullRequest: suspend (NewPullRequest) -> CreatePullRequestResult,
+    // Uploads a description image to the repository Downloads; the pull request does not exist yet.
+    private val uploadDescriptionImage: suspend (file: Path) -> CommentImageUploadResult = {
+        CommentImageUploadResult.Rejected(reason = CommentImageRejection.NoRepository)
+    },
     private val currentLocalBranch: String?,
     // The branch the form was opened from; it is preselected ahead of the current local branch when still an option.
     private val initialSourceBranch: String? = null,
@@ -66,7 +74,9 @@ class NewPullRequestViewModel(
     private val avatarCache: AuthorAvatarCache = AuthorAvatarCache(avatarSize = 20),
     private val popupAvatarCache: AuthorAvatarCache = AuthorAvatarCache(),
     // Injectable so tests can remove the debounce; the UI keeps the default.
-    private val existingCheckDebounceMs: Long = EXISTING_CHECK_DEBOUNCE_MS
+    private val existingCheckDebounceMs: Long = EXISTING_CHECK_DEBOUNCE_MS,
+    // Where the description composer runs its input callbacks; null means the EDT. Tests pass an unconfined dispatcher.
+    descriptionCallbackContext: CoroutineContext? = null
 ) {
     val state: MutableState<NewPullRequestUiState> = mutableStateOf(NewPullRequestUiState(title = initialTitle))
 
@@ -83,9 +93,16 @@ class NewPullRequestViewModel(
             failureMessage = descriptionFailureMessage,
             initialText = initialDescription,
             // The form has no composer submit button, so this is never invoked.
-            submit = { _, onResult -> onResult(false) }
+            submit = { _, onResult -> onResult(false) },
+            uploadImage = { file, onResult ->
+                coroutineScope.launch {
+                    val result = uploadDescriptionImage(file)
+                    onEdtDispatcher { onResult(result) }
+                }
+            }
         ),
-        startsExpanded = true
+        startsExpanded = true,
+        callbackContext = descriptionCallbackContext
     )
 
     // The value the last prefill wrote into the title and description. A field that still holds it has not been

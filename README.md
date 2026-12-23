@@ -28,10 +28,11 @@ Review Bitbucket Cloud pull requests without leaving your JetBrains IDE and its 
 ### Review a pull request
 * **PR Work Trees**: each PR opens in its own window on a separate git [work tree](docs/worktrees.md), leaving your main checkout untouched.
 * **PR editor tab**: each PR opens as a **`<prNum>.pr`** tab with line-change stats and buttons to merge, approve, toggle draft, or decline.
-* **Activity timeline**: commits, approvals, tasks, builds, and comment threads in time order. Comment on the PR or reply in any thread.
+* **Activity timeline**: commits, approvals, tasks, builds, and comment threads in time order. Comment on the PR or reply in any thread. Add tasks to comment threads.
 * **PR Changes tool window**: every file in the diff, opened in the editor or a diff view.
 * **Modified File View and Diff View**: read and add inline comments, see line counts, and mark files as reviewed.
 * **Rendered Markdown diff**: changed Markdown files render side by side, with optional line wrapping.
+* **Comment images**: upload an image from the comment editor to the repository Downloads. Downloads images show inline in comments and descriptions.
 
 ### AI review with JetBrains Air (requires the Air plugin)
 * **Send this comment to Air**: copies a comment and its file location into the Air chat.
