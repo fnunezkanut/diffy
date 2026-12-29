@@ -43,3 +43,24 @@ fun committedFileIconKind(file: GitCommitFile): PendingFileIconKind {
         GitCommitFileStatus.TYPE_CHANGED -> PendingFileIconKind.MODIFIED
     }
 }
+
+/** How many files a commit added, removed and edited; renamed, copied and type-changed files count as edited. */
+data class CommitFileCounts(val added: Int, val removed: Int, val edited: Int)
+
+/** Counts the files of a commit by what happened to them. */
+fun commitFileCounts(files: List<GitCommitFile>): CommitFileCounts {
+    var added = 0
+    var removed = 0
+    var edited = 0
+    files.forEach { file ->
+        when (file.status) {
+            GitCommitFileStatus.ADDED -> added++
+            GitCommitFileStatus.DELETED -> removed++
+            GitCommitFileStatus.MODIFIED,
+            GitCommitFileStatus.TYPE_CHANGED,
+            GitCommitFileStatus.RENAMED,
+            GitCommitFileStatus.COPIED -> edited++
+        }
+    }
+    return CommitFileCounts(added = added, removed = removed, edited = edited)
+}

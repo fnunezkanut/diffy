@@ -2,6 +2,7 @@ package com.github.fnunezkanut.bbcloud.ui.components
 
 import androidx.compose.ui.graphics.Color
 import com.intellij.ui.JBColor
+import com.intellij.util.ui.JBUI
 import org.jetbrains.jewel.bridge.retrieveColor
 import org.jetbrains.jewel.bridge.toComposeColor
 
@@ -10,6 +11,9 @@ import org.jetbrains.jewel.bridge.toComposeColor
  * purple header and footer stay legible against light text instead of flooding the strip with saturated purple.
  */
 private const val CONVERSATION_STRIP_DARK_TINT_RATIO = 0.2f
+
+/** How far [pluginPurpleTintBackground] mixes the panel colour towards [pluginPurple]. */
+private const val PLUGIN_PURPLE_TINT_RATIO = 0.07f
 
 /*
  * The theme-aware colours the converted Swing components used to read from the platform UI defaults.
@@ -107,6 +111,21 @@ internal fun reviewBarPurple(): Color {
  */
 internal fun viewedTickPurple(): Color {
     return JBColor(0xFF8250DF.toInt(), 0xFFA371F7.toInt()).toComposeColor()
+}
+
+/** The plugin's brand purple (`#8E44AD`, lighter on dark themes), as the comment line indicator uses it. */
+internal fun pluginPurple(): Color {
+    return JBColor(0xFF8E44AD.toInt(), 0xFFB794F4.toInt()).toComposeColor()
+}
+
+/** The theme-aware selection background of a focused list row, following the established JBColor-to-Compose idiom. */
+internal fun selectionBackground(): Color {
+    return Color(JBUI.CurrentTheme.List.Selection.background(true).rgb)
+}
+
+/** A faint [pluginPurple] tint of the panel colour, for a card that stands out from the panel without shouting. */
+internal fun pluginPurpleTintBackground(): Color {
+    return mixColors(first = panelBackground(), second = pluginPurple(), ratio = PLUGIN_PURPLE_TINT_RATIO)
 }
 
 /**

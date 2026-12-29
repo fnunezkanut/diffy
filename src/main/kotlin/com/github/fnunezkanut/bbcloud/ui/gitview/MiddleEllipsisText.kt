@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.MultiParagraphIntrinsics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.resolveDefaults
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Text
@@ -35,14 +36,17 @@ fun middleEllipsize(text: String, keep: Int): String {
     return text.take(prefixLength) + ELLIPSIS + text.takeLast(suffixLength)
 }
 
-/** A single-line text that collapses its middle into an ellipsis when it does not fit, keeping the end visible. */
+/**
+ * A single-line text that collapses its middle into an ellipsis when it does not fit, keeping the end visible; in
+ * [fontWeight] when set.
+ */
 @Composable
-fun MiddleEllipsisText(text: String, color: Color, modifier: Modifier = Modifier) {
+fun MiddleEllipsisText(text: String, color: Color, modifier: Modifier = Modifier, fontWeight: FontWeight? = null) {
     val density = LocalDensity.current
     val fontFamilyResolver = LocalFontFamilyResolver.current
     val layoutDirection = LocalLayoutDirection.current
     val style = resolveDefaults(
-        style = JewelTheme.defaultTextStyle.copy(color = color),
+        style = JewelTheme.defaultTextStyle.copy(color = color, fontWeight = fontWeight),
         direction = layoutDirection
     )
     BoxWithConstraints(modifier = modifier) {
@@ -71,6 +75,6 @@ fun MiddleEllipsisText(text: String, color: Color, modifier: Modifier = Modifier
                 middleEllipsize(text = text, keep = low)
             }
         }
-        Text(text = shown, maxLines = 1, softWrap = false, color = color)
+        Text(text = shown, maxLines = 1, softWrap = false, color = color, fontWeight = fontWeight)
     }
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.auth.DiffyAuthenticationMethod
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.WatchedProjectsViewModel
+import com.github.fnunezkanut.bbcloud.workthread.WorkThreadInstructionTemplate
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
@@ -74,6 +76,9 @@ private val LOG = com.intellij.openapi.diagnostic.Logger.getInstance(
 fun DiffySettingsScreen(viewModel: DiffySettingsViewModel, onOpenWatchedProjects: (Component) -> Unit) {
     val state by viewModel.state
     val hostComponent = LocalComponent.current
+    LaunchedEffect(viewModel) {
+        viewModel.refreshSpecyInstructions()
+    }
 
     VerticallyScrollableContainer(Modifier.fillMaxWidth()) {
         Column(
@@ -105,6 +110,34 @@ fun DiffySettingsScreen(viewModel: DiffySettingsViewModel, onOpenWatchedProjects
             )
             WatchedProjectsSection(onOpenWatchedProjects = { onOpenWatchedProjects(hostComponent) })
             OtherSettingsSection(viewModel = viewModel, refreshKey = state.workingMethod)
+            KiroCliSection(
+                path = state.kiroCliPath,
+                status = state.kiroCliStatus,
+                login = state.kiroLogin,
+                onPathEdited = viewModel::onKiroCliPathEdited,
+                onBrowse = {
+                    LOG.info("User clicked Browse for kiro-cli on Settings")
+                    val descriptor = FileChooserDescriptorFactory.singleFile()
+                        .withTitle(DiffyBundle.message("setup.kiroCli.browse.title"))
+                        .withDescription(DiffyBundle.message("setup.kiroCli.browse.description"))
+                    val selectedFile = FileChooser.chooseFile(descriptor, hostComponent, null, null)
+                    if (selectedFile != null) {
+                        viewModel.onKiroCliBrowseChosen(path = selectedFile.toNioPath().toString())
+                    }
+                },
+                onDetect = viewModel::onKiroCliDetectClicked,
+                onCheckLoginAgain = viewModel::onKiroLoginCheckAgainClicked,
+                planInstructionsCustomized = state.specyPlanInstructionsCustomized,
+                implementInstructionsCustomized = state.specyImplementInstructionsCustomized,
+                onEditPlanInstructions = {
+                    LOG.info("User clicked Edit plan instructions on Settings")
+                    editSpecyInstructions(viewModel = viewModel, hostComponent = hostComponent, template = WorkThreadInstructionTemplate.Plan)
+                },
+                onEditImplementInstructions = {
+                    LOG.info("User clicked Edit implement instructions on Settings")
+                    editSpecyInstructions(viewModel = viewModel, hostComponent = hostComponent, template = WorkThreadInstructionTemplate.Implement)
+                }
+            )
             ResetSection(
                 isBusy = state.isBusy,
                 onReset = viewModel::onResetClicked
@@ -113,6 +146,12 @@ fun DiffySettingsScreen(viewModel: DiffySettingsViewModel, onOpenWatchedProjects
             FooterContent(footer = state.pluginVersionFooter)
         }
     }
+}
+
+/** Opens the modal editor for the Specy [template] and shows afterwards whether it is customized. */
+private fun editSpecyInstructions(viewModel: DiffySettingsViewModel, hostComponent: Component, template: WorkThreadInstructionTemplate) {
+    SpecyInstructionsDialog(parent = hostComponent, template = template, store = viewModel.specyInstructionsStore()).show()
+    viewModel.refreshSpecyInstructions()
 }
 
 /**

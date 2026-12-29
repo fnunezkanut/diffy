@@ -28,8 +28,11 @@ object LocalRepositoryProjectOpener {
      * to attach to an already-open window. The `createOptionsToOpenDotIdeaOrCreateNewIfNotExists` helper from the
      * platform is `@Internal` and suspend, so it is not usable from plugin code; the `OpenProjectTask { ... }` builder
      * is used instead.
+     *
+     * [beforeOpen] runs for a newly opened project before it opens (through the public `withBeforeOpenCallback`); it is
+     * not called when the project was already open.
      */
-    suspend fun openOrFocus(repoSlug: String, checkoutPath: Path): OpenedProject? {
+    suspend fun openOrFocus(repoSlug: String, checkoutPath: Path, beforeOpen: ((Project) -> Unit)? = null): OpenedProject? {
         LOG.info("Opening local repository $repoSlug at $checkoutPath")
         // Focusing a window requests app attention, which the platform asserts must run on the EDT.
         val existingProject = withContext(Dispatchers.EDT) {
@@ -43,7 +46,15 @@ object LocalRepositoryProjectOpener {
                 wasAlreadyOpen = true
             )
         }
-        val options = OpenProjectTask { forceOpenInNewFrame = true }
+        val options = OpenProjectTask {
+            forceOpenInNewFrame = true
+            if (beforeOpen != null) {
+                withBeforeOpenCallback { project ->
+                    beforeOpen(project)
+                    true
+                }
+            }
+        }
         val openedProject = ProjectUtil.openOrImportAsync(
             file = checkoutPath,
             options = options

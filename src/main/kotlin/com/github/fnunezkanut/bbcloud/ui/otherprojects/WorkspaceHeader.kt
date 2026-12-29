@@ -34,7 +34,8 @@ private val LOG = logger<WorkspaceHeaderLogCategory>()
 /**
  * The workspace header of the Pull Requests: a green tick icon, the workspace-name link to the Bitbucket workspace
  * overview, and the open-PR count pill, then the inline [excludeContent] slot (the Exclude: checkboxes and the two
- * dropdowns), then a flexible spacer and the refresh action. The Create Pull Request button lives in [PullRequestsFooter]. The Watched Projects tab passes no [excludeContent], so it shows no checkboxes.
+ * dropdowns), then a flexible spacer, the PR Kanban and Plan -> PR buttons when their callbacks are given, and the
+ * refresh action. The Create Pull Request button lives in [PullRequestsFooter]. The Watched Projects tab passes no [excludeContent], so it shows no checkboxes.
  */
 @Composable
 internal fun WorkspaceHeader(
@@ -42,7 +43,8 @@ internal fun WorkspaceHeader(
     onRefreshRequested: () -> Unit,
     modifier: Modifier = Modifier,
     excludeContent: @Composable RowScope.() -> Unit = {},
-    onOpenBoardRequested: (() -> Unit)? = null
+    onOpenBoardRequested: (() -> Unit)? = null,
+    onOpenPlanToPrRequested: (() -> Unit)? = null
 ) {
     Row(
         modifier = modifier.fillMaxWidth().padding(bottom = 4.dp),
@@ -82,6 +84,22 @@ internal fun WorkspaceHeader(
                     onClick = {
                         LOG.info("User clicked PR Kanban in the Pull Requests tab header")
                         onOpenBoardRequested()
+                    }
+                )
+            }
+        }
+        if (onOpenPlanToPrRequested != null) {
+            DiffyTooltip(
+                tooltip = { Text(text = DiffyBundle.message("planToPr.open.tooltip")) }
+            ) {
+                DiffyOutlinedActionButton(
+                    text = DiffyBundle.message("planToPr.open"),
+                    icon = DiffyPluginIcons.planToPr,
+                    outlineColor = ActionButtonOutlines.green(),
+                    enabled = true,
+                    onClick = {
+                        LOG.info("User clicked Plan -> PR in the Pull Requests tab header")
+                        onOpenPlanToPrRequested()
                     }
                 )
             }

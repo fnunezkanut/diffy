@@ -267,6 +267,25 @@ class DiffyConfigurationServiceTest {
         }
 
     @Test
+    fun `resetAll - should return the Specy instructions to the shipped ones`(): Unit =
+        runBlocking {
+            // GIVEN
+            val settings = settings(workspaceSlug = "my-workspace")
+            settings.specyPlanInstructions = "Custom plan"
+            settings.specyImplementInstructions = "Custom implement"
+            val service = service(settings, FakeCredentialStore(hasLogin = true))
+
+            // WHEN
+            service.resetAll()
+
+            // THEN
+            assertSoftly {
+                settings.specyPlanInstructions shouldBe ""
+                settings.specyImplementInstructions shouldBe ""
+            }
+        }
+
+    @Test
     fun `resetAll - should turn off the separate pull request work tree branch`(): Unit =
         runBlocking {
             // GIVEN
@@ -294,6 +313,21 @@ class DiffyConfigurationServiceTest {
 
             // THEN
             settings.copyWorktreeIncludeFiles shouldBe true
+        }
+
+    @Test
+    fun `resetAll - should clear the kiro-cli path`(): Unit =
+        runBlocking {
+            // GIVEN
+            val settings = settings(workspaceSlug = "my-workspace")
+            settings.kiroCliPath = "/opt/tools/kiro-cli"
+            val service = service(settings, FakeCredentialStore(hasLogin = true))
+
+            // WHEN
+            service.resetAll()
+
+            // THEN
+            settings.kiroCliPath shouldBe ""
         }
 
     @Test

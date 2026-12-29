@@ -161,6 +161,29 @@ class DiffySettings : SimplePersistentStateComponent<DiffySettings.State>(State(
         var copyWorktreeIncludeFiles by property(true)
 
         /**
+         * The absolute path of the `kiro-cli` executable that the Plan -> PR workflow runs. Empty means not set: the
+         * Settings page and the work thread flow then try to detect it. It is cleared by a settings reset. The option
+         * name is part of the persisted XML; do not rename it without a migration. `BaseState` omits the default
+         * value, so existing installs need no migration.
+         */
+        var kiroCliPath by string("")
+
+        /**
+         * The user's own Specy instructions for Plan and Clarify turns, edited on the Settings page. Empty means the
+         * instructions shipped with the plugin (`workthread/planInstructions.md`). It is cleared by a settings reset.
+         * The option name is part of the persisted XML; do not rename it without a migration. `BaseState` omits the
+         * default value, so existing installs need no migration.
+         */
+        var specyPlanInstructions by string("")
+
+        /**
+         * The user's own Specy instructions for Implement turns, edited on the Settings page. Empty means the
+         * instructions shipped with the plugin (`workthread/implementInstructions.md`). It is cleared by a settings
+         * reset. The option name is part of the persisted XML; do not rename it without a migration.
+         */
+        var specyImplementInstructions by string("")
+
+        /**
          * Default false: when true, the Visual Git graph includes remote-tracking branches. It is an IDE-wide view
          * preference shared by all Visual Git tabs and projects, and it is set back to false by a settings reset.
          * The option name is part of the persisted XML; do not rename it without a migration.
@@ -257,6 +280,27 @@ class DiffySettings : SimplePersistentStateComponent<DiffySettings.State>(State(
         get() = state.copyWorktreeIncludeFiles
         set(value) {
             state.copyWorktreeIncludeFiles = value
+        }
+
+    /** The configured `kiro-cli` path, or an empty string when it is not set. See [State.kiroCliPath]. */
+    var kiroCliPath: String
+        get() = state.kiroCliPath.orEmpty()
+        set(value) {
+            state.kiroCliPath = value.trim()
+        }
+
+    /** The user's Specy Plan and Clarify instructions, or an empty string for the shipped ones. See [State.specyPlanInstructions]. */
+    var specyPlanInstructions: String
+        get() = state.specyPlanInstructions.orEmpty()
+        set(value) {
+            state.specyPlanInstructions = value
+        }
+
+    /** The user's Specy Implement instructions, or an empty string for the shipped ones. See [State.specyImplementInstructions]. */
+    var specyImplementInstructions: String
+        get() = state.specyImplementInstructions.orEmpty()
+        set(value) {
+            state.specyImplementInstructions = value
         }
 
     /** Whether Visual Git includes remote-tracking branches. See [State.visualGitShowRemoteBranches]. */

@@ -97,6 +97,7 @@ class DiffyToolsConfigurable(private val project: Project) :
     private fun bindSettingsState() {
         val scope = coroutineScope ?: return
         val settingsViewModel = viewModel ?: return
+        settingsViewModel.loadKiroCli()
         scope.launch {
             val hasOAuthTokens = configurationService.hasStoredOAuthTokens()
             val workingMethod = configurationService.authenticationMethod()

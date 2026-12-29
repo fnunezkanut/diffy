@@ -255,6 +255,11 @@ class DiffyConfigurationService(
         settings.separatePullRequestWorktreeBranch = false
         // Copying .worktreeinclude into new work trees is on by default, so a reset turns it back on.
         settings.copyWorktreeIncludeFiles = true
+        // The kiro-cli path is part of the setup, so a reset clears it; the Settings page autodetects it again.
+        settings.kiroCliPath = ""
+        // Custom Specy instructions are part of the setup too, so a reset returns them to the shipped ones.
+        settings.specyPlanInstructions = ""
+        settings.specyImplementInstructions = ""
         // Visual Git's remote branch visibility explicitly returns to its default off, unlike the view filters below.
         settings.visualGitShowRemoteBranches = false
         // Visual Git's commit hash column returns to its default (shown).

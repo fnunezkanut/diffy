@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -72,6 +74,8 @@ import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestsListingBody
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestsUiState
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.PullRequestsViewModel
 import com.github.fnunezkanut.bbcloud.ui.pullrequests.mentionPeopleByWorkspace
+import com.github.fnunezkanut.bbcloud.ui.specy.DiffySpecyService
+import com.github.fnunezkanut.bbcloud.ui.workthread.WorkThreadEntryPoint
 import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestBranchCleaner
 import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeOpener
 import com.github.fnunezkanut.bbcloud.ui.worktree.PullRequestWorktreeRemovalCheck
@@ -315,6 +319,7 @@ class DiffyOtherProjectsPanel(
     )
 
     val pullRequestsTabComponent: JComponent = compose {
+        val specyState by DiffySpecyService.getInstance(project = project).state.collectAsState()
         WorkspaceRootContent(
             card = overviewCard.value,
             headerState = workspaceHeaderViewModel.state.value,
@@ -329,6 +334,12 @@ class DiffyOtherProjectsPanel(
             },
             onOpenBoardRequested = {
                 DiffyPullRequestBoardEditorOpener.getInstance(project).open()
+            },
+            // Specy is offered once a working kiro-cli is set up, in every kind of project.
+            onOpenPlanToPrRequested = if (specyState.isAvailable) {
+                { WorkThreadEntryPoint.open(project = project, source = "Pull Requests tab header") }
+            } else {
+                null
             },
             content = {
                 PullRequestsListingBody(
@@ -1641,6 +1652,7 @@ private fun WorkspaceRootContent(
     onRefreshRequested: () -> Unit,
     onGoToSettings: () -> Unit,
     onOpenBoardRequested: (() -> Unit)? = null,
+    onOpenPlanToPrRequested: (() -> Unit)? = null,
     excludeContent: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
@@ -1656,7 +1668,8 @@ private fun WorkspaceRootContent(
                             state = headerState,
                             onRefreshRequested = onRefreshRequested,
                             excludeContent = excludeContent ?: {},
-                            onOpenBoardRequested = onOpenBoardRequested
+                            onOpenBoardRequested = onOpenBoardRequested,
+                            onOpenPlanToPrRequested = onOpenPlanToPrRequested
                         )
                     }
                     Box(modifier = Modifier.weight(1f)) {

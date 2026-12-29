@@ -1,6 +1,8 @@
 package com.github.fnunezkanut.bbcloud.ui.setup
 
 import com.github.fnunezkanut.bbcloud.auth.DiffyAuthenticationMethod
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliLoginStatus
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliStatus
 
 /** Immutable state rendered by the Compose Settings screen. */
 data class SettingsUiState(
@@ -21,6 +23,16 @@ data class SettingsUiState(
     val oauthMessageIsError: Boolean = false,
     // False when the JetBrains Air plugin is not installed or is disabled; drives the green Settings banner.
     val isAirPluginAvailable: Boolean = true,
+    // The stored kiro-cli path shown in the Kiro CLI section; empty when none is stored.
+    val kiroCliPath: String = "",
+    // The result of the last kiro-cli check.
+    val kiroCliStatus: KiroCliStatus = KiroCliStatus.NotSet,
+    // Whether the checked kiro-cli is logged in to Kiro; Unknown unless it is a supported kiro-cli.
+    val kiroLogin: KiroCliLoginStatus = KiroCliLoginStatus.Unknown,
+    // Whether the user replaced the shipped Specy Plan and Clarify instructions in Settings.
+    val specyPlanInstructionsCustomized: Boolean = false,
+    // Whether the user replaced the shipped Specy Implement instructions in Settings.
+    val specyImplementInstructionsCustomized: Boolean = false,
     val pluginVersionFooter: String
 ) {
     /**

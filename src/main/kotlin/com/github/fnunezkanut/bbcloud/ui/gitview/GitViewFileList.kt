@@ -10,6 +10,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -44,20 +44,17 @@ import com.github.fnunezkanut.bbcloud.git.view.GitStatusEntry
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.contextHelpForeground
 import com.github.fnunezkanut.bbcloud.ui.components.panelBackground
+import com.github.fnunezkanut.bbcloud.ui.components.rememberBorderedOutlinedButtonStyle
 import com.intellij.openapi.diagnostic.logger
 import org.jetbrains.jewel.bridge.retrieveColor
-import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TriStateCheckbox
 import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
-import org.jetbrains.jewel.ui.component.styling.ButtonColors
-import org.jetbrains.jewel.ui.component.styling.ButtonStyle
 import org.jetbrains.jewel.ui.icon.IntelliJIconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
-import org.jetbrains.jewel.ui.theme.outlinedButtonStyle
 
 /**
  * The pending files under the commit table: a master checkbox, then one row per file with a stage checkbox, a GitHub
@@ -238,73 +235,83 @@ internal fun GitViewFileList(viewModel: GitViewViewModel, actions: GitViewScreen
     }
 }
 
-/** The Stash selected, Discard selected and Delete selected buttons, right-aligned under the pending files. */
+/**
+ * The Stash selected, Discard selected and Delete selected buttons, right-aligned under the pending files. Below
+ * [PENDING_ACTIONS_COMPACT_BELOW] the labels drop the word "selected".
+ */
 @Composable
 private fun PendingFileActionsRow(selection: PendingFileSelection, actionsEnabled: Boolean, stashEnabled: Boolean, actions: GitViewScreenActions) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(space = 6.dp, alignment = Alignment.End)
-    ) {
-        PendingFileActionButton(
-            label = DiffyBundle.message("gitView.files.stashSelected"),
-            iconKey = AllIconsKeys.Vcs.ShelveSilent,
-            borderColor = fileKindColor(kind = PendingFileIconKind.MODIFIED),
-            enabled = stashEnabled,
-            disabledTooltip = if (selection.stashable.isEmpty()) {
-                DiffyBundle.message("gitView.files.stashSelected.disabled")
-            } else {
-                null
-            },
-            onClick = {
-                LOG.info("User clicked Stash selected in the Visual Git: count=${selection.stashable.size}")
-                actions.onStashRequested()
-            }
-        )
-        val discardEnabled = selection.discardable.isNotEmpty() && actionsEnabled
-        PendingFileActionButton(
-            label = DiffyBundle.message("gitView.files.discardSelected"),
-            iconKey = AllIconsKeys.Actions.Rollback,
-            borderColor = fileKindColor(kind = PendingFileIconKind.DELETED),
-            enabled = discardEnabled,
-            disabledTooltip = if (selection.discardable.isEmpty()) {
-                DiffyBundle.message("gitView.files.discardSelected.disabled")
-            } else {
-                null
-            },
-            onClick = {
-                LOG.info("User clicked Discard selected in the Visual Git: count=${selection.discardable.size}")
-                actions.onDiscardRequested(
-                    selection.discardable.map { entry -> entry.path },
-                    selection.checked.size - selection.discardable.size
-                )
-            }
-        )
-        val deleteEnabled = selection.removable.isNotEmpty() && actionsEnabled
-        PendingFileActionButton(
-            label = DiffyBundle.message("gitView.files.deleteSelected"),
-            iconKey = AllIconsKeys.Actions.GC,
-            borderColor = fileKindColor(kind = PendingFileIconKind.CONFLICTED),
-            enabled = deleteEnabled,
-            disabledTooltip = if (selection.removable.isEmpty()) {
-                DiffyBundle.message("gitView.files.deleteSelected.disabled")
-            } else {
-                null
-            },
-            onClick = {
-                LOG.info("User clicked Delete selected in the Visual Git: count=${selection.removable.size}")
-                actions.onRemoveRequested(
-                    selection.removable.map { entry -> entry.path },
-                    selection.checked.size - selection.removable.size
-                )
-            }
-        )
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val compact = pendingActionsCompact(availableWidth = maxWidth)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(space = 6.dp, alignment = Alignment.End)
+        ) {
+            PendingFileActionButton(
+                label = DiffyBundle.message(if (compact) "gitView.files.stashSelected.short" else "gitView.files.stashSelected"),
+                description = DiffyBundle.message("gitView.files.stashSelected"),
+                iconKey = AllIconsKeys.Vcs.ShelveSilent,
+                borderColor = fileKindColor(kind = PendingFileIconKind.MODIFIED),
+                enabled = stashEnabled,
+                disabledTooltip = if (selection.stashable.isEmpty()) {
+                    DiffyBundle.message("gitView.files.stashSelected.disabled")
+                } else {
+                    null
+                },
+                onClick = {
+                    LOG.info("User clicked Stash selected in the Visual Git: count=${selection.stashable.size}")
+                    actions.onStashRequested()
+                }
+            )
+            val discardEnabled = selection.discardable.isNotEmpty() && actionsEnabled
+            PendingFileActionButton(
+                label = DiffyBundle.message(if (compact) "gitView.files.discardSelected.short" else "gitView.files.discardSelected"),
+                description = DiffyBundle.message("gitView.files.discardSelected"),
+                iconKey = AllIconsKeys.Actions.Rollback,
+                borderColor = fileKindColor(kind = PendingFileIconKind.DELETED),
+                enabled = discardEnabled,
+                disabledTooltip = if (selection.discardable.isEmpty()) {
+                    DiffyBundle.message("gitView.files.discardSelected.disabled")
+                } else {
+                    null
+                },
+                onClick = {
+                    LOG.info("User clicked Discard selected in the Visual Git: count=${selection.discardable.size}")
+                    actions.onDiscardRequested(
+                        selection.discardable.map { entry -> entry.path },
+                        selection.checked.size - selection.discardable.size
+                    )
+                }
+            )
+            val deleteEnabled = selection.removable.isNotEmpty() && actionsEnabled
+            PendingFileActionButton(
+                label = DiffyBundle.message(if (compact) "gitView.files.deleteSelected.short" else "gitView.files.deleteSelected"),
+                description = DiffyBundle.message("gitView.files.deleteSelected"),
+                iconKey = AllIconsKeys.Actions.GC,
+                borderColor = fileKindColor(kind = PendingFileIconKind.CONFLICTED),
+                enabled = deleteEnabled,
+                disabledTooltip = if (selection.removable.isEmpty()) {
+                    DiffyBundle.message("gitView.files.deleteSelected.disabled")
+                } else {
+                    null
+                },
+                onClick = {
+                    LOG.info("User clicked Delete selected in the Visual Git: count=${selection.removable.size}")
+                    actions.onRemoveRequested(
+                        selection.removable.map { entry -> entry.path },
+                        selection.checked.size - selection.removable.size
+                    )
+                }
+            )
+        }
     }
 }
 
 @Composable
 private fun PendingFileActionButton(
     label: String,
+    description: String,
     iconKey: IntelliJIconKey,
     borderColor: Color,
     enabled: Boolean,
@@ -321,8 +328,8 @@ private fun PendingFileActionButton(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(space = 6.dp)
             ) {
-                Icon(key = iconKey, contentDescription = label)
-                Text(text = label)
+                Icon(key = iconKey, contentDescription = description)
+                Text(text = label, maxLines = 1)
             }
         }
     }
@@ -330,35 +337,6 @@ private fun PendingFileActionButton(
         DiffyTooltip(tooltip = { Text(text = disabledTooltip) }) { button() }
     } else {
         button()
-    }
-}
-
-@Composable
-private fun rememberBorderedOutlinedButtonStyle(color: Color): ButtonStyle {
-    val base = JewelTheme.outlinedButtonStyle
-    return remember(base, color) {
-        val brush = SolidColor(color)
-        ButtonStyle(
-            colors = ButtonColors(
-                background = base.colors.background,
-                backgroundDisabled = base.colors.backgroundDisabled,
-                backgroundFocused = base.colors.backgroundFocused,
-                backgroundPressed = base.colors.backgroundPressed,
-                backgroundHovered = base.colors.backgroundHovered,
-                content = base.colors.content,
-                contentDisabled = base.colors.contentDisabled,
-                contentFocused = base.colors.contentFocused,
-                contentPressed = base.colors.contentPressed,
-                contentHovered = base.colors.contentHovered,
-                border = brush,
-                borderDisabled = base.colors.borderDisabled,
-                borderFocused = brush,
-                borderPressed = brush,
-                borderHovered = brush
-            ),
-            metrics = base.metrics,
-            focusOutlineAlignment = base.focusOutlineAlignment
-        )
     }
 }
 

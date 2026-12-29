@@ -39,7 +39,7 @@ private val LABEL_WIDTH = 72.dp
 
 /**
  * The details of the selected commit under its files: the author's identicon, the subject in bold, the message body
- * and a label and value grid with the hash, parents (links that jump to the parent), author, date and ref labels.
+ * and a label and value grid with the hash, parents (links that jump to the parent), author, date, a summary of the files added, removed and edited, and ref labels.
  * Everything but the message body comes from the commit table row, so the grid shows at once while the body loads.
  */
 @Composable
@@ -103,6 +103,17 @@ private fun DetailGrid(commit: GitLogCommit, state: GitViewUiState, onParentClic
         }
         DetailRow(labelKey = "gitView.commitDetail.date") {
             SelectableText(text = formatter.format(instant = commit.authorTime, now = Clock.System.now(), timeZone = zone))
+        }
+        val loaded = state.commitDetail as? CommitDetailState.Loaded
+        val counts = remember(loaded) {
+            if (loaded != null && loaded.hash == commit.hash) commitFileCounts(files = loaded.detail.files) else null
+        }
+        if (counts != null && (counts.added + counts.removed + counts.edited) > 0) {
+            DetailRow(labelKey = "gitView.commitDetail.files") {
+                SelectableText(
+                    text = DiffyBundle.message("gitView.commitDetail.files.summary", counts.added, counts.removed, counts.edited)
+                )
+            }
         }
         val rows = remember(
             state.commits,

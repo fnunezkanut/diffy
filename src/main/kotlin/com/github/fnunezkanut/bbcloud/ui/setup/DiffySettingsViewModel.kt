@@ -12,12 +12,30 @@ import com.github.fnunezkanut.bbcloud.auth.OAuthTokens
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.git.DiffyMainBranchAutoUpdateService
 import com.github.fnunezkanut.bbcloud.git.MainBranchAutoUpdateControl
+import com.github.fnunezkanut.bbcloud.kiro.DiffyKiroCliStatusService
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliLocator
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliLoginProbe
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliLoginStatus
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliMinimumVersion
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliProbe
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliSettings
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliStatus
+import com.github.fnunezkanut.bbcloud.kiro.ProcessKiroCliLoginProbe
+import com.github.fnunezkanut.bbcloud.kiro.ProcessKiroCliProbe
 import com.github.fnunezkanut.bbcloud.settings.DiffySettings
 import com.github.fnunezkanut.bbcloud.ui.air.AirChatBridge
 import com.github.fnunezkanut.bbcloud.ui.main.DiffyRepositoryImageLoader
+import com.github.fnunezkanut.bbcloud.workthread.WorkThreadInstructionTemplate
+import com.github.fnunezkanut.bbcloud.workthread.WorkThreadInstructionsStore
 import com.intellij.openapi.diagnostic.logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.nio.file.Path
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Holds Settings state and coordinates persistence without depending on Swing or Compose UI components.
@@ -39,7 +57,21 @@ class DiffySettingsViewModel(
     /** Resolved when used, so unit tests never touch the IDE application. */
     private val mainBranchAutoUpdate: () -> MainBranchAutoUpdateControl = { DiffyMainBranchAutoUpdateService.getInstance() },
     /** Resolved when Settings opens, so unit tests never touch the IDE application. */
-    private val airPluginAvailability: () -> Boolean = { AirChatBridge.isAvailable() }
+    private val airPluginAvailability: () -> Boolean = { AirChatBridge.isAvailable() },
+    /** Reads [DiffySettings] only when used, so building the view model touches no service. */
+    private val kiroCliSettings: KiroCliSettings = KiroCliSettings.production(),
+    private val kiroCliProbe: KiroCliProbe = ProcessKiroCliProbe(),
+    private val detectKiroCli: () -> Path? = { KiroCliLocator.detectInstalled() },
+    /** Called after the kiro-cli path changed, so the cached status of the Plan -> PR workflow is checked again. */
+    private val onKiroCliChanged: () -> Unit = { DiffyKiroCliStatusService.getInstance().refresh() },
+    private val kiroLoginProbe: KiroCliLoginProbe = ProcessKiroCliLoginProbe(),
+    /** Called after Settings checked the Kiro login, so an open Specy page sees the same result. */
+    private val onKiroLoginChecked: () -> Unit = { DiffyKiroCliStatusService.getInstance().refreshLogin(force = true) },
+    private val ioContext: CoroutineContext = Dispatchers.IO,
+    /** Reads [DiffySettings] only when used, so building the view model touches no service. */
+    private val specyInstructionsStore: () -> WorkThreadInstructionsStore = {
+        WorkThreadInstructionsStore(settings = DiffySettings.getInstance())
+    }
 ) {
     val state: MutableState<SettingsUiState> = mutableStateOf(
         SettingsUiState(
@@ -50,6 +82,12 @@ class DiffySettingsViewModel(
 
     // True while this view model owns the active OAuth login, so it does not react to its own finish as "external".
     private var ownsLogin = false
+
+    // The newest kiro-cli check; an older one is cancelled so only the latest result is shown.
+    private var kiroCliJob: Job? = null
+
+    // The Kiro login check started by Check again; a new kiro-cli check cancels it.
+    private var kiroLoginJob: Job? = null
 
     init {
         // Mirror the application-level login state so every project's settings page shows the same progress and can
@@ -147,6 +185,119 @@ class DiffySettingsViewModel(
     /** Whether new work trees receive the local files matched by the source clone's `.worktreeinclude`. */
     fun isCopyWorktreeIncludeFilesEnabled(): Boolean {
         return DiffySettings.getInstance().copyWorktreeIncludeFiles
+    }
+
+    /**
+     * Loads the kiro-cli section when the page opens: stores the detected path when none is set, then checks the path.
+     */
+    fun loadKiroCli() {
+        runKiroCliCheck(changed = false) {
+            val detected = kiroCliSettings.autodetectIfUnset()
+            if (detected != null) {
+                LOG.info("Autodetected kiro-cli for Settings")
+            }
+            detected != null
+        }
+    }
+
+    /** Persists a path typed into the kiro-cli field at once (the page has no Apply), then checks it. */
+    fun onKiroCliPathEdited(path: String) {
+        LOG.info("User changed the kiro-cli path on Settings")
+        runKiroCliCheck(changed = true) {
+            kiroCliSettings.store(path = path)
+            true
+        }
+    }
+
+    /** Persists the file picked with Browse..., then checks it. */
+    fun onKiroCliBrowseChosen(path: String) {
+        LOG.info("User chose the kiro-cli executable with Browse on Settings")
+        runKiroCliCheck(changed = true) {
+            kiroCliSettings.store(path = path)
+            true
+        }
+    }
+
+    /** Detects kiro-cli again. A found path is stored; when nothing is found the stored path is kept. */
+    fun onKiroCliDetectClicked() {
+        LOG.info("User clicked Detect for kiro-cli on Settings")
+        runKiroCliCheck(changed = true) {
+            val detected = detectKiroCli()
+            if (detected == null) {
+                LOG.info("Detect found no kiro-cli; keeping the stored path")
+                false
+            } else {
+                kiroCliSettings.store(path = detected.toString())
+                true
+            }
+        }
+    }
+
+    /** The Check again link of the Kiro login line: checks the login of the current kiro-cli again. */
+    fun onKiroLoginCheckAgainClicked() {
+        LOG.info("User clicked Check again for the Kiro login on Settings")
+        val status = state.value.kiroCliStatus
+        kiroLoginJob?.cancel()
+        kiroLoginJob = coroutineScope.launch {
+            try {
+                checkKiroLogin(status = status, notifyStatusService = true)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                LOG.warn("Checking the Kiro login on Settings failed", exception)
+                state.value = state.value.copy(kiroLogin = KiroCliLoginStatus.CheckFailed)
+            }
+        }
+    }
+
+    /** Checks the Kiro login for a supported kiro-cli [status]; any other status leaves the login Unknown. */
+    private suspend fun checkKiroLogin(status: KiroCliStatus, notifyStatusService: Boolean) {
+        if (status !is KiroCliStatus.Found || !KiroCliMinimumVersion.isSupported(status = status)) {
+            state.value = state.value.copy(kiroLogin = KiroCliLoginStatus.Unknown)
+            return
+        }
+        state.value = state.value.copy(kiroLogin = KiroCliLoginStatus.Checking)
+        val login = withContext(ioContext) {
+            kiroLoginProbe.probe(path = status.path)
+        }
+        state.value = state.value.copy(kiroLogin = login)
+        if (notifyStatusService) {
+            onKiroLoginChecked()
+        }
+    }
+
+    /**
+     * Runs [update] (which returns whether the stored path changed) off the UI thread, then probes the stored path and
+     * publishes the path and status. [changed] forces the cached workflow status to refresh.
+     */
+    private fun runKiroCliCheck(changed: Boolean, update: () -> Boolean) {
+        kiroCliJob?.cancel()
+        kiroLoginJob?.cancel()
+        state.value = state.value.copy(kiroCliStatus = KiroCliStatus.Checking, kiroLogin = KiroCliLoginStatus.Unknown)
+        kiroCliJob = coroutineScope.launch {
+            try {
+                var refreshedStatusService = false
+                val (path, status) = withContext(ioContext) {
+                    val pathChanged = update()
+                    val storedPath = kiroCliSettings.storedPath()
+                    if (changed || pathChanged) {
+                        onKiroCliChanged()
+                        refreshedStatusService = true
+                    }
+                    storedPath to kiroCliProbe.probe(path = storedPath)
+                }
+                state.value = state.value.copy(kiroCliPath = path, kiroCliStatus = status)
+                // A refreshed status service checks the login itself.
+                checkKiroLogin(status = status, notifyStatusService = !refreshedStatusService)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                LOG.warn("Checking kiro-cli on Settings failed", exception)
+                state.value = state.value.copy(
+                    kiroCliStatus = KiroCliStatus.Failed(path = state.value.kiroCliPath, exitCode = null)
+                )
+            }
+        }
     }
 
     /**
@@ -326,7 +477,27 @@ class DiffySettingsViewModel(
             )
             LOG.info("Diffy - Bitbucket PR Review plugin settings reset")
             onTokenReset()
+            // The reset cleared the kiro-cli path; detect it again and refresh the cached workflow status.
+            // The reset also returned the Specy instructions to the shipped ones.
+            refreshSpecyInstructions()
+            runKiroCliCheck(changed = true) {
+                kiroCliSettings.autodetectIfUnset() != null
+            }
         }
+    }
+
+    /** The store the Specy instructions editor reads and saves. */
+    fun specyInstructionsStore(): WorkThreadInstructionsStore {
+        return specyInstructionsStore.invoke()
+    }
+
+    /** Shows whether each Specy instructions template is customized; called when Settings opens and after editing. */
+    fun refreshSpecyInstructions() {
+        val store = specyInstructionsStore.invoke()
+        state.value = state.value.copy(
+            specyPlanInstructionsCustomized = store.isCustomized(template = WorkThreadInstructionTemplate.Plan),
+            specyImplementInstructionsCustomized = store.isCustomized(template = WorkThreadInstructionTemplate.Implement)
+        )
     }
 
     /** Persists and displays a directory selected by the platform folder chooser. */

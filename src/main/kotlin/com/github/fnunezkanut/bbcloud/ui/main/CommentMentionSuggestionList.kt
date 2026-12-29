@@ -28,8 +28,8 @@ import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.bitbucket.MentionCandidate
 import com.github.fnunezkanut.bbcloud.bitbucket.MentionCandidateTier
+import com.github.fnunezkanut.bbcloud.ui.components.selectionBackground
 import com.github.fnunezkanut.bbcloud.ui.otherprojects.toComposeImageBitmap
-import com.intellij.util.ui.JBUI
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Text
@@ -128,9 +128,4 @@ private fun tierLabel(tier: MentionCandidateTier): String {
         MentionCandidateTier.Workspace -> "main.branch.comments.mentions.tier.workspace"
     }
     return DiffyBundle.message(key)
-}
-
-/** The theme-aware selection background, following the established JBColor-to-Compose idiom. */
-private fun selectionBackground(): Color {
-    return Color(JBUI.CurrentTheme.List.Selection.background(true).rgb)
 }

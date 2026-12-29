@@ -1,7 +1,17 @@
 package com.github.fnunezkanut.bbcloud.ui.gitview
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.git.view.GitStageState
 import com.github.fnunezkanut.bbcloud.git.view.GitStatusEntry
+
+/** Width below which the pending file buttons drop the word "selected" from their labels. */
+internal val PENDING_ACTIONS_COMPACT_BELOW = 460.dp
+
+/** True when the pending file buttons have too little room for their full labels. */
+internal fun pendingActionsCompact(availableWidth: Dp): Boolean {
+    return availableWidth < PENDING_ACTIONS_COMPACT_BELOW
+}
 
 /** True when [entry] has changes that can be restored from HEAD without deleting a newly added file. */
 fun canDiscard(entry: GitStatusEntry, isInitialRepository: Boolean): Boolean {
