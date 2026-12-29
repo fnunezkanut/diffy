@@ -3,6 +3,7 @@
 - **diffy** is an IntelliJ IDEA plugin (`com.github.fnunezkanut.bbcloud`).
 - It adds a Diffy - Bitbucket PR Review tool window, PR editors, and git worktree integration. Extensions and services are registered in [`plugin.xml`](src/main/resources/META-INF/plugin.xml).
 - Read [`ARCHITECTURE.md`](ARCHITECTURE.md) for the package layout, layering, and the UiState / ViewModel / Screen pattern.
+- The plugin runs in four kinds of project window: a normal project (zero, one or many git repositories inside), a pull request work tree, a Diffy branch work tree, and anything else (work trees made outside Diffy's layout). They are modeled by `DiffyProjectKind`; when behavior depends on the kind of window, use `DiffyProjectKindClassifier` (off the EDT) instead of adding another folder name or `.git` check. See "Project kinds" in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 - Target IDE: IntelliJ IDEA **2026.3+** (`sinceBuild` `263.7307.200`). The plugin depends on `com.intellij.modules.platform` and the bundled `Git4Idea` plugin (used for branch checkout).
 
 ## Coding Standards

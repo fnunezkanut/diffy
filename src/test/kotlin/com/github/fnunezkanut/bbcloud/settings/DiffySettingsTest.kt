@@ -194,6 +194,28 @@ class DiffySettingsTest {
     }
 
     @Test
+    fun `specyInstructions - should round-trip multi-line text through XmlSerializer`() {
+        // GIVEN custom instructions with XML characters and placeholders
+        val settings = DiffySettings()
+        val plan = "Plan <carefully> & cite {{PLAN_FILE}}\n\n- [ ] step\n"
+        val implement = "Implement \"it\"\n\n{{USER_TEXT_SECTION}}"
+        settings.specyPlanInstructions = plan
+        settings.specyImplementInstructions = implement
+
+        // WHEN the state is serialized to XML and deserialized back
+        val serialized = XmlSerializer.serialize(settings.state)
+        val roundTripped = XmlSerializer.deserialize(serialized, DiffySettings.State::class.java)
+        val reloaded = DiffySettings()
+        reloaded.loadState(roundTripped)
+
+        // THEN
+        assertSoftly {
+            reloaded.specyPlanInstructions shouldBe plan
+            reloaded.specyImplementInstructions shouldBe implement
+        }
+    }
+
+    @Test
     fun `pullRequestsListFilter - should round-trip through XmlSerializer`() {
         // GIVEN a settings instance with non-default filter values saved
         val settings = DiffySettings()

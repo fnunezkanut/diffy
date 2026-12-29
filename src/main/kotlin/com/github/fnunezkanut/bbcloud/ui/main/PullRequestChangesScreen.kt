@@ -418,7 +418,7 @@ internal fun viewedTooltip(lineCount: FileLineCount?): String {
 }
 
 /** The icon of the file type of [fileName], or null when the file type has no icon. */
-private fun fileIconFor(fileName: String): ImageBitmap? {
+internal fun fileIconFor(fileName: String): ImageBitmap? {
     val icon = FileTypeManager.getInstance().getFileTypeByFileName(fileName).icon ?: return null
     return icon.toComposeImageBitmap()
 }

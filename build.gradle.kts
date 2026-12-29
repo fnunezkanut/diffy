@@ -14,7 +14,7 @@ plugins {
 }
 
 group = "com.github.fnunezkanut"
-version = "1.27.0"
+version = "2.0.0"
 
 val isLocalBuild = providers.environmentVariable("CI").orNull.isNullOrEmpty()
 
@@ -30,6 +30,7 @@ dependencies {
     intellijPlatform {
         intellijIdea("2026.3")
         bundledPlugin("Git4Idea")
+        bundledPlugin("com.intellij.mcpServer")
         bundledModule("intellij.libraries.compose.foundation.desktop")
         bundledModule("intellij.libraries.skiko")
         bundledModule("intellij.platform.collaborationTools")

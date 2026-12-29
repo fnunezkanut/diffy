@@ -9,6 +9,14 @@ import com.github.fnunezkanut.bbcloud.bitbucket.BitbucketWorkspace
 import com.github.fnunezkanut.bbcloud.bitbucket.WorkspaceListResult
 import com.github.fnunezkanut.bbcloud.config.DiffyConfigurationService
 import com.github.fnunezkanut.bbcloud.git.MainBranchAutoUpdateControl
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliLoginProbe
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliLoginStatus
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliProbe
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliSettings
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliStatus
+import com.github.fnunezkanut.bbcloud.settings.DiffySettings
+import com.github.fnunezkanut.bbcloud.workthread.WorkThreadInstructionTemplate
+import com.github.fnunezkanut.bbcloud.workthread.WorkThreadInstructionsStore
 import io.kotest.assertions.assertSoftly
 import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
@@ -22,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 
@@ -35,6 +44,36 @@ class DiffySettingsViewModelTest {
     }
 
     private val mainBranchAutoUpdate = mockk<MainBranchAutoUpdateControl>(relaxed = true)
+    private val specySettings = DiffySettings()
+    private val specyInstructionsStore = WorkThreadInstructionsStore(settings = specySettings)
+
+    private var storedKiroCliPath = ""
+    private var autodetectedKiroCli: Path? = null
+    private var detectedKiroCli: Path? = null
+    private var kiroCliChanges = 0
+    private val probedKiroCliPaths = mutableListOf<String>()
+
+    private val kiroCliSettings = KiroCliSettings(
+        readPath = { storedKiroCliPath },
+        writePath = { path -> storedKiroCliPath = path },
+        detect = { autodetectedKiroCli }
+    )
+
+    private var probedKiroCliVersion = "1.0.0"
+
+    private val kiroCliProbe = KiroCliProbe { path ->
+        probedKiroCliPaths += path
+        if (path.isBlank()) KiroCliStatus.NotSet else KiroCliStatus.Found(path = path, version = probedKiroCliVersion)
+    }
+
+    private var kiroLoginResult: KiroCliLoginStatus = KiroCliLoginStatus.LoggedIn(accountType = "IamIdentityCenter")
+    private val loginProbedPaths = mutableListOf<String>()
+    private var kiroLoginChecks = 0
+
+    private val kiroLoginProbe = KiroCliLoginProbe { path ->
+        loginProbedPaths += path
+        kiroLoginResult
+    }
 
     private fun oauthTokens(): OAuthTokens {
         return OAuthTokens(
@@ -63,7 +102,15 @@ class DiffySettingsViewModelTest {
             chooseWorkspace = chooseWorkspace,
             confirmReset = confirmReset,
             mainBranchAutoUpdate = { mainBranchAutoUpdate },
-            airPluginAvailability = { isAirPluginAvailable }
+            airPluginAvailability = { isAirPluginAvailable },
+            kiroCliSettings = kiroCliSettings,
+            kiroCliProbe = kiroCliProbe,
+            detectKiroCli = { detectedKiroCli },
+            onKiroCliChanged = { kiroCliChanges += 1 },
+            kiroLoginProbe = kiroLoginProbe,
+            onKiroLoginChecked = { kiroLoginChecks += 1 },
+            ioContext = Dispatchers.Unconfined,
+            specyInstructionsStore = { specyInstructionsStore }
         )
     }
 
@@ -131,6 +178,28 @@ class DiffySettingsViewModelTest {
                 viewModel.state.value.authenticationMethod shouldBe DiffyAuthenticationMethod.None
             }
             verify { oauthLoginService.cancel() }
+        }
+
+        @Test
+        fun `onResetClicked - should show the Specy instructions as no longer customized`() {
+            // GIVEN the reset clears the stored instructions, as DiffyConfigurationService.resetAll does
+            coEvery { configurationService.resetAll() } answers {
+                specySettings.specyPlanInstructions = ""
+                specySettings.specyImplementInstructions = ""
+            }
+            specySettings.specyPlanInstructions = "Custom plan"
+            specySettings.specyImplementInstructions = "Custom implement"
+            val viewModel = createViewModel(confirmReset = { true })
+            viewModel.refreshSpecyInstructions()
+
+            // WHEN
+            viewModel.onResetClicked()
+
+            // THEN
+            assertSoftly {
+                viewModel.state.value.specyPlanInstructionsCustomized shouldBe false
+                viewModel.state.value.specyImplementInstructionsCustomized shouldBe false
+            }
         }
 
         @Test
@@ -319,6 +388,177 @@ class DiffySettingsViewModelTest {
 
             // THEN
             verify { oauthLoginService.cancel() }
+        }
+    }
+
+    @Nested
+    inner class KiroLogin {
+        @Test
+        fun `loadKiroCli - should check the Kiro login of a supported kiro-cli`() {
+            // GIVEN
+            storedKiroCliPath = "/opt/tools/kiro-cli"
+            probedKiroCliVersion = "3.13.0"
+            kiroLoginResult = KiroCliLoginStatus.NotLoggedIn
+            val viewModel = createViewModel()
+
+            // WHEN
+            viewModel.loadKiroCli()
+
+            // THEN
+            assertSoftly {
+                loginProbedPaths shouldBe listOf("/opt/tools/kiro-cli")
+                viewModel.state.value.kiroLogin shouldBe KiroCliLoginStatus.NotLoggedIn
+                kiroLoginChecks shouldBe 1
+            }
+        }
+
+        @Test
+        fun `loadKiroCli - should not check the Kiro login of an older kiro-cli`() {
+            // GIVEN
+            storedKiroCliPath = "/opt/tools/kiro-cli"
+            probedKiroCliVersion = "3.12.4"
+            val viewModel = createViewModel()
+
+            // WHEN
+            viewModel.loadKiroCli()
+
+            // THEN
+            assertSoftly {
+                loginProbedPaths shouldBe emptyList()
+                viewModel.state.value.kiroLogin shouldBe KiroCliLoginStatus.Unknown
+                kiroLoginChecks shouldBe 0
+            }
+        }
+
+        @Test
+        fun `onKiroLoginCheckAgainClicked - should check the login again and store the new result`() {
+            // GIVEN
+            storedKiroCliPath = "/opt/tools/kiro-cli"
+            probedKiroCliVersion = "3.13.0"
+            kiroLoginResult = KiroCliLoginStatus.NotLoggedIn
+            val viewModel = createViewModel()
+            viewModel.loadKiroCli()
+            kiroLoginResult = KiroCliLoginStatus.LoggedIn(accountType = "ApiKey")
+
+            // WHEN
+            viewModel.onKiroLoginCheckAgainClicked()
+
+            // THEN
+            assertSoftly {
+                loginProbedPaths.size shouldBe 2
+                viewModel.state.value.kiroLogin shouldBe KiroCliLoginStatus.LoggedIn(accountType = "ApiKey")
+                kiroLoginChecks shouldBe 2
+            }
+        }
+    }
+
+    @Nested
+    inner class KiroCli {
+        @Test
+        fun `loadKiroCli - should store the autodetected path and probe it`() {
+            // GIVEN
+            autodetectedKiroCli = Path.of("/home/dev/.local/bin/kiro-cli")
+            val viewModel = createViewModel()
+
+            // WHEN
+            viewModel.loadKiroCli()
+
+            // THEN
+            assertSoftly {
+                storedKiroCliPath shouldBe "/home/dev/.local/bin/kiro-cli"
+                viewModel.state.value.kiroCliPath shouldBe "/home/dev/.local/bin/kiro-cli"
+                viewModel.state.value.kiroCliStatus shouldBe KiroCliStatus.Found(path = "/home/dev/.local/bin/kiro-cli", version = "1.0.0")
+                kiroCliChanges shouldBe 1
+            }
+        }
+
+        @Test
+        fun `loadKiroCli - should only probe when a path is stored`() {
+            // GIVEN
+            storedKiroCliPath = "/opt/tools/kiro-cli"
+            autodetectedKiroCli = Path.of("/other/kiro-cli")
+            val viewModel = createViewModel()
+
+            // WHEN
+            viewModel.loadKiroCli()
+
+            // THEN
+            assertSoftly {
+                storedKiroCliPath shouldBe "/opt/tools/kiro-cli"
+                probedKiroCliPaths.last() shouldBe "/opt/tools/kiro-cli"
+                kiroCliChanges shouldBe 0
+            }
+        }
+
+        @Test
+        fun `onKiroCliPathEdited - should persist the trimmed path and probe it again`() {
+            // GIVEN
+            val viewModel = createViewModel()
+
+            // WHEN
+            viewModel.onKiroCliPathEdited(path = " /usr/local/bin/kiro-cli ")
+
+            // THEN
+            assertSoftly {
+                storedKiroCliPath shouldBe "/usr/local/bin/kiro-cli"
+                viewModel.state.value.kiroCliPath shouldBe "/usr/local/bin/kiro-cli"
+                probedKiroCliPaths.last() shouldBe "/usr/local/bin/kiro-cli"
+                kiroCliChanges shouldBe 1
+            }
+        }
+
+        @Test
+        fun `onKiroCliDetectClicked - should keep the stored path when nothing is detected`() {
+            // GIVEN
+            storedKiroCliPath = ""
+            detectedKiroCli = null
+            val viewModel = createViewModel()
+
+            // WHEN
+            viewModel.onKiroCliDetectClicked()
+
+            // THEN
+            assertSoftly {
+                storedKiroCliPath shouldBe ""
+                viewModel.state.value.kiroCliStatus shouldBe KiroCliStatus.NotSet
+            }
+        }
+
+        @Test
+        fun `onKiroCliDetectClicked - should store a detected path`() {
+            // GIVEN
+            storedKiroCliPath = "/broken/kiro-cli"
+            detectedKiroCli = Path.of("/opt/homebrew/bin/kiro-cli")
+            val viewModel = createViewModel()
+
+            // WHEN
+            viewModel.onKiroCliDetectClicked()
+
+            // THEN
+            assertSoftly {
+                storedKiroCliPath shouldBe "/opt/homebrew/bin/kiro-cli"
+                viewModel.state.value.kiroCliPath shouldBe "/opt/homebrew/bin/kiro-cli"
+            }
+        }
+    }
+
+    @Nested
+    inner class SpecyInstructions {
+        @Test
+        fun `refreshSpecyInstructions - should show which templates are customized`() {
+            // GIVEN
+            val viewModel = createViewModel()
+            specyInstructionsStore.save(template = WorkThreadInstructionTemplate.Implement, text = "Custom implement")
+
+            // WHEN
+            viewModel.refreshSpecyInstructions()
+
+            // THEN
+            assertSoftly {
+                viewModel.state.value.specyPlanInstructionsCustomized shouldBe false
+                viewModel.state.value.specyImplementInstructionsCustomized shouldBe true
+                viewModel.specyInstructionsStore() shouldBe specyInstructionsStore
+            }
         }
     }
 }

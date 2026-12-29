@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## *2.0.0* - 2026-12-29
+* Added: Specy panel, "Specy: Plan -> Build with Kiro", offered in every project once kiro-cli is set up. Settings holds the kiro-cli location, detected automatically when possible
+* Added: kiro-cli writes a plan to .agents/plans/ and asks its clarifying questions; answer them in the prompt until the plan is right
+* Added: Build Plan has kiro-cli implement the plan in the current project and leaves the changes uncommitted. It uses the IDE's MCP Server tools when they are enabled
+* Added: Specy lists saved plans; double-click one to continue its session, or move it to the Trash. New Plan starts a fresh one
+* Added: After a build, Specy lists the changed files with their line counts; click one to see its diff, or revert them all
+* Added: Attach files and images to the Specy prompt with the + button, by dropping them or by pasting
+* Added: Edit the instructions Specy sends to kiro-cli in Settings, or reset them to the defaults
+* Added: Visual Git's commit details show how many files the commit added, removed and edited
+
 ## *1.27.0* - 2026-12-23
 * Added: "Add Task" on comment threads, with tasks listed under their comment to resolve, edit or delete
 * Added: "Show comment" next to comment tasks in the pull request Tasks section

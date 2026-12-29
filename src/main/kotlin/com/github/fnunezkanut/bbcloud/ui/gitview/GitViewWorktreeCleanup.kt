@@ -8,8 +8,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.git.DiffyWorktreeService
@@ -18,6 +23,7 @@ import com.github.fnunezkanut.bbcloud.git.OpenProjectLocatorImpl
 import com.github.fnunezkanut.bbcloud.git.WorktreeEntry
 import com.github.fnunezkanut.bbcloud.git.WorktreeRemovalResult
 import com.github.fnunezkanut.bbcloud.git.view.BranchWorktreeIndicator
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.decline.IntelliJProjectCloser
 import com.github.fnunezkanut.bbcloud.ui.pullrequest.decline.ProjectCloser
 import com.github.fnunezkanut.bbcloud.ui.worktree.DiffyLinkedWorktreeCleanupService
@@ -69,7 +75,7 @@ internal fun cleanupWarningLines(dirty: List<WorktreeEntry>): List<String> {
 }
 
 /**
- * The button at the bottom of the Visual Git sidebar. Shown whenever [cleanupWorktreeTargets] has something to
+ * The button at the bottom of the Visual Git sidebar, with a one-line label. Shown whenever [cleanupWorktreeTargets] has something to
  * remove; it removes every linked work tree and its folder, then prunes.
  */
 @Composable
@@ -85,7 +91,17 @@ internal fun WorktreeCleanupBar(onClick: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(space = 6.dp)
             ) {
                 Icon(key = AllIconsKeys.General.Delete, contentDescription = null)
-                Text(text = DiffyBundle.message("gitView.worktree.cleanup.button"))
+                // One line: a narrow sidebar ellipsizes the label and shows it in full in a tooltip.
+                val label = DiffyBundle.message("gitView.worktree.cleanup.button")
+                var clipped by remember { mutableStateOf(false) }
+                DiffyTooltip(tooltip = { Text(text = label) }, modifier = Modifier.weight(1f, fill = false), enabled = clipped) {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { layout -> clipped = layout.hasVisualOverflow }
+                    )
+                }
             }
         }
     }

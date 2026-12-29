@@ -1,0 +1,11 @@
+<idea-plugin>
+    <!--
+      Loaded only when the IDE's MCP Server plugin is installed and enabled. It registers the service that tells Specy
+      whether the IDE's MCP server can be offered to kiro-cli (see kiro/IdeMcpServers.kt).
+    -->
+    <extensions defaultExtensionNs="com.intellij">
+        <applicationService
+            serviceInterface="com.github.fnunezkanut.bbcloud.kiro.IdeMcpServerEndpointProvider"
+            serviceImplementation="com.github.fnunezkanut.bbcloud.kiro.mcpserver.McpServerPluginEndpointProvider"/>
+    </extensions>
+</idea-plugin>

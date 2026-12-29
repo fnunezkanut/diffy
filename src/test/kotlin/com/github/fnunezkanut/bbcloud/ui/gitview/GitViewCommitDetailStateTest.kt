@@ -90,4 +90,53 @@ class GitViewCommitDetailStateTest {
             missing.shouldBeNull()
         }
     }
+
+    @Test
+    fun `commitFileCounts - should count each status into its bucket`() {
+        // GIVEN
+        val files = listOf(
+            file(GitCommitFileStatus.ADDED),
+            file(GitCommitFileStatus.ADDED),
+            file(GitCommitFileStatus.DELETED),
+            file(GitCommitFileStatus.MODIFIED)
+        )
+
+        // WHEN
+        val counts = commitFileCounts(files = files)
+
+        // THEN
+        assertSoftly {
+            counts.added shouldBe 2
+            counts.removed shouldBe 1
+            counts.edited shouldBe 1
+        }
+    }
+
+    @Test
+    fun `commitFileCounts - should count renamed, copied and type changed files as edited`() {
+        // GIVEN
+        val files = listOf(
+            file(GitCommitFileStatus.RENAMED),
+            file(GitCommitFileStatus.COPIED),
+            file(GitCommitFileStatus.TYPE_CHANGED)
+        )
+
+        // WHEN
+        val counts = commitFileCounts(files = files)
+
+        // THEN
+        counts shouldBe CommitFileCounts(added = 0, removed = 0, edited = 3)
+    }
+
+    @Test
+    fun `commitFileCounts - should give zeros for no files`() {
+        // GIVEN
+        val files = emptyList<GitCommitFile>()
+
+        // WHEN
+        val counts = commitFileCounts(files = files)
+
+        // THEN
+        counts shouldBe CommitFileCounts(added = 0, removed = 0, edited = 0)
+    }
 }

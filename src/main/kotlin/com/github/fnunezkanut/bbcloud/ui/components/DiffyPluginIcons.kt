@@ -17,6 +17,10 @@ internal object DiffyPluginIcons {
     val prKanbanIcon: Icon
         get() = IconLoader.getIcon("/icons/prKanban.svg", DiffyPluginIcons::class.java)
 
+    /** The Plan -> PR glyph: a green plan sheet whose line runs into a purple pull request. Used by the `.plan` tabs. */
+    val planToPrIcon: Icon
+        get() = IconLoader.getIcon("/icons/planToPr.svg", DiffyPluginIcons::class.java)
+
     /**
      * The Visual Git glyph: a commit graph with a green trunk (two commit rings joined by a straight line) and a purple
      * branch that curves from its own commit ring down to the lower trunk ring. It has no arrow. The rings have the same
@@ -131,6 +135,44 @@ internal object DiffyPluginIcons {
     val prKanban: IntelliJIconKey = IntelliJIconKey(
         oldUiPath = "icons/prKanban.svg",
         newUiPath = "icons/prKanban.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /** The Plan -> PR glyph for Compose (the Pull Requests tab header button and the `.plan` tabs). */
+    val planToPr: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/planToPr.svg",
+        newUiPath = "icons/planToPr.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /**
+     * The kiro-cli glyph in the Plan step footer: the ghost of the official Kiro logo (https://kiro.dev/icon.svg)
+     * without its purple square, in gray with the eyes cut out, so it labels kiro-cli next to gray text. Only the
+     * color and the crop differ from the logo. The `_dark` variant uses a lighter gray.
+     */
+    val kiro: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/kiro.svg",
+        newUiPath = "icons/kiro.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /**
+     * The memory reflection toggle in the Plan step footer while it is on: a brain drawn for this plugin in plugin
+     * purple #8E44AD (`_dark`: #B57EDC).
+     */
+    val memoryReflectionOn: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/memoryReflectionOn.svg",
+        newUiPath = "icons/memoryReflectionOn.svg",
+        iconClass = DiffyPluginIcons::class.java
+    )
+
+    /**
+     * The memory reflection toggle in the Plan step footer while it is off: the same brain in gray, crossed by a
+     * slash, so it does not look like the dimmed toggle shown while kiro-cli works.
+     */
+    val memoryReflectionOff: IntelliJIconKey = IntelliJIconKey(
+        oldUiPath = "icons/memoryReflectionOff.svg",
+        newUiPath = "icons/memoryReflectionOff.svg",
         iconClass = DiffyPluginIcons::class.java
     )
 

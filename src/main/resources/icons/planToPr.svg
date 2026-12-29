@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none">
+  <!-- Diffy Plan -> PR glyph: a green #59A869 plan sheet whose line runs into a purple #8E44AD pull request (plugin icon colors) -->
+  <g stroke="#59A869" stroke-width="1.2" stroke-linecap="round">
+    <rect x="1.6" y="1.6" width="6.8" height="8.4" rx="1.4"/>
+    <line x1="3.5" y1="4.3" x2="6.5" y2="4.3"/>
+    <line x1="3.5" y1="6.3" x2="6.5" y2="6.3"/>
+    <line x1="3.5" y1="8.3" x2="5.5" y2="8.3"/>
+  </g>
+  <g stroke="#8E44AD" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12.5" cy="3.5" r="1.7"/>
+    <circle cx="12.5" cy="12.5" r="1.7"/>
+    <line x1="12.5" y1="5.2" x2="12.5" y2="10.8"/>
+    <path d="M5 10.6 V12.5 A1 1 0 0 0 6 13.5 H10.8"/>
+  </g>
+</svg>

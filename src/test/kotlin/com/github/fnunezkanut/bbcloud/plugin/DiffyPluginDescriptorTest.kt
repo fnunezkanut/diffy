@@ -7,6 +7,7 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Tag
@@ -40,6 +41,7 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.review.DiffyKnownUsersState",
                 "com.github.fnunezkanut.bbcloud.cache.DiffyPullRequestCacheState",
                 "com.github.fnunezkanut.bbcloud.cache.DiffyWorkspaceRepositoryCacheState",
+                "com.github.fnunezkanut.bbcloud.workthread.DiffyWorkThreadRegistryState",
                 "com.github.fnunezkanut.bbcloud.external.DiffyNotificationsState",
                 "com.github.fnunezkanut.bbcloud.git.DiffyWorktreeService",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.decline.DiffyPullRequestDeclineCoordinator",
@@ -94,6 +96,7 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.review.DiffyKnownUsersState",
                 "com.github.fnunezkanut.bbcloud.cache.DiffyPullRequestCacheState",
                 "com.github.fnunezkanut.bbcloud.cache.DiffyWorkspaceRepositoryCacheState",
+                "com.github.fnunezkanut.bbcloud.workthread.DiffyWorkThreadRegistryState",
                 "com.github.fnunezkanut.bbcloud.external.DiffyNotificationsState",
                 "com.github.fnunezkanut.bbcloud.auth.DiffyOAuthLoginService",
                 "com.github.fnunezkanut.bbcloud.external.DiffyBrowserSnapshotStore",
@@ -254,6 +257,7 @@ class DiffyPluginDescriptorTest {
                 "com.github.fnunezkanut.bbcloud.git.DiffyRebaseBackupPruneStartupActivity",
                 "com.github.fnunezkanut.bbcloud.ui.gitview.GitViewSidebarSwapStartupActivity",
                 "com.github.fnunezkanut.bbcloud.ui.gitview.GitViewPendingOpenStartupActivity",
+                "com.github.fnunezkanut.bbcloud.ui.specy.DiffySpecyStartupActivity",
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.projectView.DiffyPullRequestProjectViewRefreshStartupActivity"
             )
         }
@@ -407,6 +411,42 @@ class DiffyPluginDescriptorTest {
     }
 
     @Test
+    fun `mcp server xml - should register only the IDE MCP endpoint provider`() {
+        // GIVEN
+        val descriptor = javaClass.classLoader.getResourceAsStream(MCP_SERVER_DESCRIPTOR_RESOURCE).use { stream ->
+            readRoot(checkNotNull(stream) { "$MCP_SERVER_DESCRIPTOR_RESOURCE is not on the test classpath" })
+        }
+
+        // WHEN
+        val services = descriptor.getElementsByTagName("applicationService")
+        val service = services.item(0) as Element
+        val actionElements = descriptor.getElementsByTagName("action")
+
+        // THEN
+        assertSoftly {
+            services.length shouldBe 1
+            service.getAttribute("serviceInterface") shouldBe "com.github.fnunezkanut.bbcloud.kiro.IdeMcpServerEndpointProvider"
+            service.getAttribute("serviceImplementation") shouldBe "com.github.fnunezkanut.bbcloud.kiro.mcpserver.McpServerPluginEndpointProvider"
+            actionElements.length shouldBe 0
+        }
+    }
+
+    @Test
+    fun `plugin xml - should depend on the MCP Server plugin optionally`() {
+        // GIVEN
+        val descriptor = pluginDescriptor()
+
+        // WHEN
+        val dependency = elements(descriptor, "depends").single { depends -> depends.textContent.trim() == "com.intellij.mcpServer" }
+
+        // THEN
+        assertSoftly {
+            dependency.getAttribute("optional") shouldBe "true"
+            dependency.getAttribute("config-file") shouldBe MCP_SERVER_DESCRIPTOR_RESOURCE.removePrefix("META-INF/")
+        }
+    }
+
+    @Test
     fun `plugin xml - should register PR Kanban after PR Overview in the main toolbar`() {
         // GIVEN
         val descriptor = pluginDescriptor()
@@ -453,6 +493,56 @@ class DiffyPluginDescriptorTest {
             fileType.getAttribute("implementationClass") shouldBe
                 "com.github.fnunezkanut.bbcloud.ui.pullrequest.board.DiffyPullRequestBoardFileType"
             fileType.getAttribute("fieldName") shouldBe "INSTANCE"
+        }
+    }
+
+    @Test
+    fun `plugin xml - should register the Specy tool window and no Plan to PR toolbar action`() {
+        // GIVEN
+        val descriptor = pluginDescriptor()
+
+        // WHEN
+        val extensions = descriptor.getElementsByTagName("extensions").item(0) as Element
+        val services = serviceRegistrations(descriptor).map { it.implementation }
+        val toolWindow = elements(extensions, "toolWindow")
+            .single { element -> element.getAttribute("id") == "Specy" }
+        val fileTypes = elements(extensions, "fileType").map { it.getAttribute("name") }
+        val actions = descriptor.getElementsByTagName("actions").item(0) as Element
+        val actionIds = elements(actions, "action").map { it.getAttribute("id") }
+
+        // THEN Specy sits on the right with the Plan -> PR icon, and the old toolbar button and plan tab are gone
+        assertSoftly {
+            services shouldContain "com.github.fnunezkanut.bbcloud.workthread.DiffyWorkThreadRegistryState"
+            toolWindow.getAttribute("anchor") shouldBe "right"
+            toolWindow.getAttribute("doNotActivateOnStart") shouldBe "true"
+            toolWindow.getAttribute("icon") shouldBe "/icons/planToPr.svg"
+            toolWindow.getAttribute("factoryClass") shouldBe "com.github.fnunezkanut.bbcloud.ui.specy.SpecyToolWindowFactory"
+            actionIds shouldNotContain "Diffy.WorkThread.New"
+            fileTypes shouldNotContain "Diffy Work Thread Plan"
+        }
+    }
+
+    @Test
+    fun `resources - should ship the Plan to PR glyph with both plugin colors`() {
+        // GIVEN both icon sizes
+        val paths = listOf(
+            "/icons/planToPr.svg",
+            "/icons/planToPr@20x20.svg"
+        )
+
+        // WHEN the resources are read
+        val svgs = paths.map { path ->
+            checkNotNull(DiffyPluginIcons::class.java.getResourceAsStream(path)) {
+                "$path is not on the test classpath"
+            }.use { stream -> stream.readBytes().decodeToString() }
+        }
+
+        // THEN each glyph uses the green and purple plugin colors
+        svgs.forEach { svg ->
+            assertSoftly {
+                svg.contains("#59A869") shouldBe true
+                svg.contains("#8E44AD") shouldBe true
+            }
         }
     }
 
@@ -508,6 +598,7 @@ class DiffyPluginDescriptorTest {
     companion object {
         private const val DESCRIPTOR_RESOURCE = "META-INF/plugin.xml"
         private const val AIR_DESCRIPTOR_RESOURCE = "META-INF/diffy-air.xml"
+        private const val MCP_SERVER_DESCRIPTOR_RESOURCE = "META-INF/diffy-mcpServer.xml"
         private const val PLUGIN_ID = "com.github.fnunezkanut.bbcloud"
     }
 }
