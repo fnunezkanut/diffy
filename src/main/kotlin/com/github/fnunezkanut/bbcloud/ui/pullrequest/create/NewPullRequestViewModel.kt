@@ -26,8 +26,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Owns the state and the user interactions of the new pull request form. The service, modal, and navigation seams are
@@ -76,7 +80,12 @@ class NewPullRequestViewModel(
     // Injectable so tests can remove the debounce; the UI keeps the default.
     private val existingCheckDebounceMs: Long = EXISTING_CHECK_DEBOUNCE_MS,
     // Where the description composer runs its input callbacks; null means the EDT. Tests pass an unconfined dispatcher.
-    descriptionCallbackContext: CoroutineContext? = null
+    descriptionCallbackContext: CoroutineContext? = null,
+    // Writes a description from the branch changes ("Generate description with Kiro"); never writes one in tests.
+    private val descriptionGenerator: PullRequestDescriptionGenerator = NoPullRequestDescriptionGenerator,
+    private val descriptionGenerationMessages: NewPullRequestDescriptionGenerationMessages =
+        NewPullRequestDescriptionGenerationMessages.DEFAULT,
+    private val descriptionGenerationTimeout: Duration = DEFAULT_DESCRIPTION_GENERATION_TIMEOUT
 ) {
     val state: MutableState<NewPullRequestUiState> = mutableStateOf(NewPullRequestUiState(title = initialTitle))
 
@@ -119,6 +128,8 @@ class NewPullRequestViewModel(
     private var reviewerCandidatesPrefetch: Deferred<ReviewerCandidates?>? = null
     private var workingTreeJob: Job? = null
     private var lastFailurePromptKey: String? = null
+    private var descriptionGenerationJob: Job? = null
+    private val descriptionGeneration = AtomicInteger()
 
     /** Loads the branches, the current user with the default reviewers, and the popup candidates in parallel. */
     fun start() {
@@ -241,12 +252,90 @@ class NewPullRequestViewModel(
     }
 
     fun onTitleChanged(value: String) {
-        state.value = state.value.copy(title = value)
+        state.value = state.value.copy(title = value, descriptionGenerationError = null)
+    }
+
+    /** Shows or hides the Kiro button; hiding it while a description is being written stops that request. */
+    fun setKiroDescriptionAvailable(available: Boolean) {
+        if (state.value.kiroDescriptionAvailable == available) {
+            return
+        }
+        if (!available) {
+            cancelDescriptionGeneration()
+        }
+        state.value = state.value.copy(kiroDescriptionAvailable = available)
+    }
+
+    /** Starts writing a description, or stops the running request when one is already being written. */
+    fun onGenerateDescriptionClicked() {
+        if (state.value.descriptionGenerating) {
+            cancelDescriptionGeneration()
+            return
+        }
+        if (!NewPullRequestDescriptionGenerationRules.isGenerationEnabled(state.value)) {
+            LOG.info("Ignoring Generate description with Kiro: the new pull request form is not ready for it")
+            return
+        }
+        val source = state.value.selectedSource ?: return
+        val destination = state.value.selectedDestination ?: return
+        LOG.info("User clicked Generate description with Kiro in the new pull request form")
+        val generation = descriptionGeneration.incrementAndGet()
+        state.value = state.value.copy(descriptionGenerating = true, descriptionGenerationError = null)
+        val request = PullRequestDescriptionRequest(title = state.value.title, sourceBranch = source, destinationBranch = destination)
+        descriptionGenerationJob = coroutineScope.launch {
+            val outcome = withTimeoutOrNull(descriptionGenerationTimeout) { descriptionGenerator.generate(request) }
+            onEdtDispatcher { finishDescriptionGeneration(generation = generation, outcome = outcome) }
+        }
+    }
+
+    private fun finishDescriptionGeneration(generation: Int, outcome: PullRequestDescriptionGeneration?) {
+        if (generation != descriptionGeneration.get()) {
+            LOG.debug("Ignoring a stale pull request description result")
+            return
+        }
+        descriptionGenerationJob = null
+        val error: String? = when (outcome) {
+            is PullRequestDescriptionGeneration.Generated -> {
+                descriptionComposer.replaceDraft(outcome.description)
+                null
+            }
+            null -> {
+                LOG.warn("Generating the pull request description with Kiro timed out")
+                descriptionGenerationMessages.timedOut(descriptionGenerationTimeout.inWholeSeconds.toInt())
+            }
+            PullRequestDescriptionGeneration.NotLoggedIn -> {
+                LOG.info("Generating the pull request description stopped: kiro-cli is not logged in")
+                descriptionGenerationMessages.notLoggedIn()
+            }
+            PullRequestDescriptionGeneration.NoChanges -> {
+                LOG.info("Generating the pull request description stopped: no changes between the branches")
+                descriptionGenerationMessages.noChanges()
+            }
+            PullRequestDescriptionGeneration.Failed -> {
+                LOG.warn("Generating the pull request description with Kiro failed")
+                descriptionGenerationMessages.failed()
+            }
+        }
+        state.value = state.value.copy(descriptionGenerating = false, descriptionGenerationError = error)
+    }
+
+    /** Stops a running description request; its late result is ignored. */
+    fun cancelDescriptionGeneration() {
+        val job = descriptionGenerationJob
+        if (job == null && !state.value.descriptionGenerating && state.value.descriptionGenerationError == null) {
+            return
+        }
+        LOG.info("Stopped writing the pull request description with Kiro")
+        descriptionGeneration.incrementAndGet()
+        descriptionGenerationJob = null
+        job?.cancel()
+        state.value = state.value.copy(descriptionGenerating = false, descriptionGenerationError = null)
     }
 
     fun onSourceSelected(index: Int) {
         LOG.info("User selected a source branch in the new pull request form")
         val source = state.value.sourceOptions.getOrNull(index) ?: return
+        cancelDescriptionGeneration()
         val previousSource = state.value.selectedSource
         state.value = state.value.copy(selectedSource = source)
         if (source != previousSource) {
@@ -258,6 +347,7 @@ class NewPullRequestViewModel(
     fun onDestinationSelected(index: Int) {
         LOG.info("User selected a destination branch in the new pull request form")
         val destination = state.value.destinationOptions.getOrNull(index) ?: return
+        cancelDescriptionGeneration()
         val previousSource = state.value.selectedSource
         val sourceOptions = NewPullRequestBranchOptions.sourceOptions(
             branches = branchNames,
@@ -427,6 +517,7 @@ class NewPullRequestViewModel(
 
     fun onCancelClicked() {
         LOG.info("User clicked Cancel in the new pull request form")
+        cancelDescriptionGeneration()
         if (NewPullRequestDraftRules.hasDraft(title = state.value.title, description = descriptionComposer.currentDraft())) {
             if (!confirmDiscardDraft()) {
                 LOG.info("User kept the new pull request draft")
@@ -456,6 +547,7 @@ class NewPullRequestViewModel(
         }
         val source = state.value.selectedSource ?: return
         val destination = state.value.selectedDestination ?: return
+        cancelDescriptionGeneration()
         state.value = state.value.copy(isSubmitting = true, failureMessage = null)
         coroutineScope.launch {
             // Re-check the working tree first: the user may have edited files since the form opened.
@@ -601,5 +693,6 @@ class NewPullRequestViewModel(
         private val LOG = logger<NewPullRequestViewModel>()
 
         private const val EXISTING_CHECK_DEBOUNCE_MS = 300L
+        private val DEFAULT_DESCRIPTION_GENERATION_TIMEOUT = 120.seconds
     }
 }

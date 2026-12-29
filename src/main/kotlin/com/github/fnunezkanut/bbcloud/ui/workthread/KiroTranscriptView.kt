@@ -51,7 +51,6 @@ import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
-import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -63,7 +62,8 @@ import java.nio.file.Path
  * the latest turn is expanded; each earlier turn collapses under a header with its step, start time and credits. A
  * finished turn's status line links the plan file on its own line, with the credits and duration (and the work
  * thread's total) below it; the line is hidden while the plan is open in an editor ([planOpenInEditor]). Other
- * statuses end with an Open plan link while [canOpenPlan] is true (a plan exists and no run is active).
+ * statuses end with an Open plan link while [canOpenPlan] is true (a plan exists and no run is active). While
+ * [onClarify] is not null, kiro-cli's reply that waits for the user ends with a Clarify link that opens the Clarify modal.
  */
 @Composable
 internal fun KiroTranscriptView(
@@ -76,14 +76,15 @@ internal fun KiroTranscriptView(
     canOpenPlan: Boolean,
     onOpenPlan: () -> Unit,
     planOpenInEditor: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClarify: (() -> Unit)? = null
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val turns = transcriptTurns(items = run.transcript.items, turns = run.turns)
         turns.forEachIndexed { index, turn ->
             key("turn:$index") {
                 if (index == turns.lastIndex) {
-                    TurnRows(items = turn.items, projectRoot = projectRoot, onOpenFile = onOpenFile, run = run)
+                    TurnRows(items = turn.items, projectRoot = projectRoot, onOpenFile = onOpenFile, run = run, onClarify = onClarify)
                 } else {
                     EarlierTurn(turn = turn, projectRoot = projectRoot, onOpenFile = onOpenFile)
                 }
@@ -103,10 +104,16 @@ internal fun KiroTranscriptView(
 
 /**
  * The rows of one turn. With [run] (the latest turn only), kiro-cli's reply that waits for the user is framed in the
- * plugin purple ([awaitingReplyRowIndex]).
+ * plugin purple ([awaitingReplyRowIndex]), with a Clarify link below it while [onClarify] is not null.
  */
 @Composable
-private fun TurnRows(items: List<KiroTranscriptItem>, projectRoot: Path, onOpenFile: (String) -> Unit, run: WorkThreadPlanRun? = null) {
+private fun TurnRows(
+    items: List<KiroTranscriptItem>,
+    projectRoot: Path,
+    onOpenFile: (String) -> Unit,
+    run: WorkThreadPlanRun? = null,
+    onClarify: (() -> Unit)? = null
+) {
     val rows = transcriptRows(items = items)
     val awaitingReply = run?.let { latest -> awaitingReplyRowIndex(rows = rows, status = latest.status, kind = latest.kind) }
     rows.forEachIndexed { index, row ->
@@ -123,7 +130,16 @@ private fun TurnRows(items: List<KiroTranscriptItem>, projectRoot: Path, onOpenF
                 is TranscriptRow.Single -> {
                     if (index == awaitingReply) {
                         AwaitingReplyCard {
-                            TranscriptItem(item = row.item, projectRoot = projectRoot, onOpenFile = onOpenFile)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TranscriptItem(item = row.item, projectRoot = projectRoot, onOpenFile = onOpenFile)
+                                if (onClarify != null) {
+                                    Link(
+                                        text = DiffyBundle.message("workThread.clarify.link"),
+                                        onClick = onClarify,
+                                        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
+                                    )
+                                }
+                            }
                         }
                     } else {
                         TranscriptItem(item = row.item, projectRoot = projectRoot, onOpenFile = onOpenFile)
@@ -266,7 +282,7 @@ private fun ToolCallItem(item: KiroTranscriptItem.ToolCall, projectRoot: Path, o
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(key = toolIcon(kind = item.kind), contentDescription = null)
+        Icon(key = KiroToolIcons.icon(kind = item.kind, title = item.title), contentDescription = null)
         Text(text = item.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val path = item.path
         if (path != null) {
@@ -298,7 +314,7 @@ private fun CommandGroupItem(row: TranscriptRow.Commands, projectRoot: Path) {
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(key = if (expanded) AllIconsKeys.General.ChevronDown else AllIconsKeys.General.ChevronRight, contentDescription = null)
-            Icon(key = toolIcon(kind = KiroToolKind.Execute), contentDescription = null)
+            Icon(key = KiroToolIcons.icon(kind = KiroToolKind.Execute, title = ""), contentDescription = null)
             Text(text = DiffyBundle.message("workThread.plan.commands.ran", row.calls.size))
             ToolStatusIcon(status = groupStatus(calls = row.calls))
         }
@@ -343,7 +359,7 @@ private fun CommandToolCallItem(item: KiroTranscriptItem.ToolCall, projectRoot: 
                 Icon(key = if (expanded) AllIconsKeys.General.ChevronDown else AllIconsKeys.General.ChevronRight, contentDescription = null)
             }
             if (showIcon) {
-                Icon(key = toolIcon(kind = item.kind), contentDescription = null)
+                Icon(key = KiroToolIcons.icon(kind = item.kind, title = item.title), contentDescription = null)
             }
             Text(text = item.title, maxLines = 1)
             if (command != null) {
@@ -527,21 +543,6 @@ private fun completedText(kind: WorkThreadTurnKind): String {
 
 // Statuses whose line links the plan file and shows the credits below.
 private val LINKED_STATUSES = setOf(WorkThreadPlanRunStatus.Completed, WorkThreadPlanRunStatus.PartlyImplemented)
-
-private fun toolIcon(kind: KiroToolKind): IconKey {
-    return when (kind) {
-        KiroToolKind.Read -> AllIconsKeys.Actions.Show
-        KiroToolKind.Edit -> AllIconsKeys.Actions.Edit
-        KiroToolKind.Delete -> AllIconsKeys.General.Delete
-        KiroToolKind.Move -> AllIconsKeys.Actions.MoveTo2
-        KiroToolKind.Search -> AllIconsKeys.Actions.Search
-        KiroToolKind.Execute -> AllIconsKeys.Debugger.Console
-        KiroToolKind.Fetch -> AllIconsKeys.General.Web
-        KiroToolKind.Think -> AllIconsKeys.Actions.IntentionBulb
-        KiroToolKind.SwitchMode,
-        KiroToolKind.Other -> AllIconsKeys.Actions.Lightning
-    }
-}
 
 /** [path] relative to [projectRoot] when it is inside it, else as it is. */
 internal fun displayPath(path: String, projectRoot: Path): String {

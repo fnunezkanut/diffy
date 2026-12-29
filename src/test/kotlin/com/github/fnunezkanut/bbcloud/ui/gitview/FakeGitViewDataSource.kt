@@ -19,6 +19,7 @@ import com.github.fnunezkanut.bbcloud.git.view.GitRefEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitRefUpdate
 import com.github.fnunezkanut.bbcloud.git.view.GitRefUpdateOutcome
 import com.github.fnunezkanut.bbcloud.git.view.GitSquashResult
+import com.github.fnunezkanut.bbcloud.git.view.GitStagedChanges
 import com.github.fnunezkanut.bbcloud.git.view.GitStashEntry
 import com.github.fnunezkanut.bbcloud.git.view.GitStatusBranchInfo
 import com.github.fnunezkanut.bbcloud.git.view.GitStatusEntry
@@ -134,6 +135,11 @@ internal class FakeGitViewDataSource(
     val fileDiffResults = mutableMapOf<Pair<String, Boolean>, GitViewResult<GitFileDiff>>()
     val fileDiffCalls = mutableListOf<Triple<String, String?, Boolean>>()
     var fileDiffGate: CompletableDeferred<Unit>? = null
+    var stagedChangesResult: GitViewResult<GitStagedChanges> = GitViewResult.Success(
+        value = GitStagedChanges(files = "M\ta", diff = "diff --git a/a b/a", diffTruncated = false)
+    )
+    var stagedChangesGate: CompletableDeferred<Unit>? = null
+    val stagedChangesCalls = mutableListOf<Int>()
     var untrackedDiffResult: GitViewResult<GitFileDiff> = GitViewResult.Success(value = GitFileDiff.EMPTY)
     val untrackedDiffCalls = mutableListOf<String>()
     var filterAttributeResult: GitViewResult<Boolean> = GitViewResult.Success(value = false)
@@ -520,6 +526,12 @@ internal class FakeGitViewDataSource(
         fileDiffCalls += Triple(path, originalPath, staged)
         fileDiffGate?.await()
         return fileDiffResults[path to staged] ?: GitViewResult.Success(value = GitFileDiff.EMPTY)
+    }
+
+    override suspend fun loadStagedChanges(maxDiffBytes: Int): GitViewResult<GitStagedChanges> {
+        stagedChangesCalls += maxDiffBytes
+        stagedChangesGate?.await()
+        return stagedChangesResult
     }
 
     override suspend fun loadUntrackedFileDiff(path: String): GitViewResult<GitFileDiff> {

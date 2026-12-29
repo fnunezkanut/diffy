@@ -4,12 +4,30 @@ import com.intellij.openapi.util.io.FileUtil
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 /** The option to answer a `session/request_permission` with (null: cancel), and the files it rejected. */
 data class KiroPermissionDecision(val optionId: String?, val rejectedPaths: List<String>)
+
+/** The `session/request_permission` answer: the selected [KiroPermissionDecision.optionId], or cancelled when null. */
+internal fun KiroPermissionDecision.toAcpResult(): JsonObject {
+    val selected = optionId
+    return buildJsonObject {
+        putJsonObject(key = "outcome") {
+            if (selected == null) {
+                put(key = "outcome", value = "cancelled")
+            } else {
+                put(key = "outcome", value = "selected")
+                put(key = "optionId", value = selected)
+            }
+        }
+    }
+}
 
 /**
  * Answers kiro-cli's permission requests while it plans. In supervised mode kiro-cli asks once, at the end of the turn,

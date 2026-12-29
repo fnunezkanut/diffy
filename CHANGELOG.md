@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## *2.1.0* - 2026-12-30
+* Added: Visual Git's commit message box has a "Generate commit message with Kiro" button that writes a short message for the staged changes
+* Added: The new pull request form has a "Generate description with Kiro" button that writes a description from the branch changes
+* Added: Specy's Clarify button opens kiro-cli's questions in a modal; pick an option or type your own answer, and the answers fill the prompt
+
 ## *2.0.0* - 2026-12-29
 * Added: Specy panel, "Specy: Plan -> Build with Kiro", offered in every project once kiro-cli is set up. Settings holds the kiro-cli location, detected automatically when possible
 * Added: kiro-cli writes a plan to .agents/plans/ and asks its clarifying questions; answer them in the prompt until the plan is right

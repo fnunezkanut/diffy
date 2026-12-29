@@ -62,6 +62,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -98,7 +99,10 @@ class GitViewViewModelTest {
         squashMessages: GitViewSquashMessages = GitViewSquashMessages.DEFAULT,
         isBranchProtected: (String) -> Boolean = { false },
         runInBackground: suspend (title: String, block: suspend () -> Unit) -> Unit = { _, block -> block() },
-        repository: GitViewRepository? = null
+        repository: GitViewRepository? = null,
+        commitMessageGenerator: GitViewCommitMessageGenerator = NoGitViewCommitMessageGenerator,
+        commitMessageGenerationMessages: GitViewCommitMessageGenerationMessages = GitViewCommitMessageGenerationMessages.DEFAULT,
+        commitMessageGenerationTimeout: Duration = GitViewViewModel.DEFAULT_COMMIT_MESSAGE_GENERATION_TIMEOUT
     ): GitViewViewModel {
         return GitViewViewModel(
             repository = repository ?: this.repository,
@@ -130,7 +134,10 @@ class GitViewViewModelTest {
             discardHunkInWorkingTree = discardHunkInWorkingTree,
             squashMessages = squashMessages,
             isBranchProtected = isBranchProtected,
-            runInBackground = runInBackground
+            runInBackground = runInBackground,
+            commitMessageGenerator = commitMessageGenerator,
+            commitMessageGenerationMessages = commitMessageGenerationMessages,
+            commitMessageGenerationTimeout = commitMessageGenerationTimeout
         )
     }
 
@@ -1283,6 +1290,250 @@ class GitViewViewModelTest {
                 model.state.value.commitAuthorUpdateInProgress shouldBe false
             }
             gate.complete(Unit)
+        }
+    }
+
+    @Nested
+    inner class GenerateCommitMessage {
+        private val messages = GitViewCommitMessageGenerationMessages(
+            timedOut = { seconds -> "timed out after $seconds s" },
+            failed = { "Kiro failed" },
+            notLoggedIn = { "Kiro login needed" }
+        )
+
+        private fun stagedSource(): FakeGitViewDataSource {
+            return FakeGitViewDataSource(statusEntries = listOf(testEntry("a", index = 'M', workTree = '.')))
+        }
+
+        private fun readyModel(
+            dataSource: FakeGitViewDataSource,
+            generator: GitViewCommitMessageGenerator,
+            timeout: Duration = GitViewViewModel.DEFAULT_COMMIT_MESSAGE_GENERATION_TIMEOUT,
+            coroutineScope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined)
+        ): GitViewViewModel {
+            val model = viewModel(
+                dataSource = dataSource,
+                coroutineScope = coroutineScope,
+                commitMessageGenerator = generator,
+                commitMessageGenerationMessages = messages,
+                commitMessageGenerationTimeout = timeout
+            )
+            model.refresh()
+            model.setKiroCommitMessageAvailable(available = true)
+            return model
+        }
+
+        @Test
+        fun `generateCommitMessage - should put the generated message into the message box`() {
+            // GIVEN
+            val dataSource = stagedSource()
+            val received = mutableListOf<com.github.fnunezkanut.bbcloud.git.view.GitStagedChanges>()
+            val generator = GitViewCommitMessageGenerator { changes ->
+                received += changes
+                CommitMessageGeneration.Generated(message = "Add a\n\nIt adds a.")
+            }
+            val model = readyModel(dataSource = dataSource, generator = generator)
+            model.setCommitMessage(message = "draft")
+
+            // WHEN
+            model.generateCommitMessage()
+
+            // THEN
+            assertSoftly {
+                model.state.value.commitMessage shouldBe "Add a\n\nIt adds a."
+                model.state.value.commitMessageGenerating shouldBe false
+                model.state.value.errorMessage.shouldBeNull()
+                dataSource.stagedChangesCalls shouldContainExactly listOf(GitViewViewModel.COMMIT_MESSAGE_MAX_DIFF_BYTES)
+                received shouldContainExactly listOf((dataSource.stagedChangesResult as GitViewResult.Success).value)
+            }
+        }
+
+        @Test
+        fun `generateCommitMessage - should do nothing while Kiro is unavailable`() {
+            // GIVEN
+            val dataSource = stagedSource()
+            var calls = 0
+            val generator = GitViewCommitMessageGenerator { _ ->
+                calls++
+                CommitMessageGeneration.Failed
+            }
+            val model = readyModel(dataSource = dataSource, generator = generator)
+            model.setKiroCommitMessageAvailable(available = false)
+
+            // WHEN
+            model.generateCommitMessage()
+
+            // THEN
+            assertSoftly {
+                calls shouldBe 0
+                dataSource.stagedChangesCalls.shouldBeEmpty()
+                model.state.value.commitMessageGenerating shouldBe false
+            }
+        }
+
+        @Test
+        fun `generateCommitMessage - should do nothing when nothing is staged`() {
+            // GIVEN
+            val dataSource = FakeGitViewDataSource(statusEntries = listOf(testEntry("a", index = '.', workTree = 'M')))
+            var calls = 0
+            val generator = GitViewCommitMessageGenerator { _ ->
+                calls++
+                CommitMessageGeneration.Failed
+            }
+            val model = readyModel(dataSource = dataSource, generator = generator)
+
+            // WHEN
+            model.generateCommitMessage()
+
+            // THEN
+            assertSoftly {
+                calls shouldBe 0
+                dataSource.stagedChangesCalls.shouldBeEmpty()
+            }
+        }
+
+        @Test
+        fun `generateCommitMessage - should show the timeout error when Kiro does not answer in time`() {
+            // GIVEN
+            val never = CompletableDeferred<CommitMessageGeneration>()
+            val generator = GitViewCommitMessageGenerator { _ -> never.await() }
+            val scope = CoroutineScope(Dispatchers.Default)
+            val model = readyModel(dataSource = stagedSource(), generator = generator, timeout = 50.milliseconds, coroutineScope = scope)
+            val deadline = System.currentTimeMillis() + 5_000
+            while (model.state.value.statusEntries.isEmpty() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10)
+            }
+
+            // WHEN
+            model.generateCommitMessage()
+            val generatingBefore = model.state.value.commitMessageGenerating
+            while (model.state.value.commitMessageGenerating && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10)
+            }
+
+            // THEN
+            assertSoftly {
+                generatingBefore shouldBe true
+                model.state.value.commitMessageGenerating shouldBe false
+                model.state.value.errorMessage shouldBe "timed out after 0 s"
+            }
+            scope.cancel()
+        }
+
+        @Test
+        fun `generateCommitMessage - should show the failure and keep the draft when Kiro fails`() {
+            // GIVEN
+            val model = readyModel(dataSource = stagedSource(), generator = { CommitMessageGeneration.Failed })
+            model.setCommitMessage(message = "draft")
+
+            // WHEN
+            model.generateCommitMessage()
+
+            // THEN
+            assertSoftly {
+                model.state.value.commitMessage shouldBe "draft"
+                model.state.value.errorMessage shouldBe "Kiro failed"
+                model.state.value.commitMessageGenerating shouldBe false
+            }
+        }
+
+        @Test
+        fun `generateCommitMessage - should show the login error and keep the draft when kiro-cli is not logged in`() {
+            // GIVEN
+            val model = readyModel(dataSource = stagedSource(), generator = { CommitMessageGeneration.NotLoggedIn })
+            model.setCommitMessage(message = "draft")
+
+            // WHEN
+            model.generateCommitMessage()
+
+            // THEN
+            assertSoftly {
+                model.state.value.commitMessage shouldBe "draft"
+                model.state.value.errorMessage shouldBe "Kiro login needed"
+            }
+        }
+
+        @Test
+        fun `generateCommitMessage - should fail without asking Kiro when the staged changes cannot be read`() {
+            // GIVEN
+            val dataSource = stagedSource().apply { stagedChangesResult = GitViewResult.Failure(message = "boom") }
+            var calls = 0
+            val generator = GitViewCommitMessageGenerator { _ ->
+                calls++
+                CommitMessageGeneration.Generated(message = "x")
+            }
+            val model = readyModel(dataSource = dataSource, generator = generator)
+
+            // WHEN
+            model.generateCommitMessage()
+
+            // THEN
+            assertSoftly {
+                calls shouldBe 0
+                model.state.value.errorMessage shouldBe "Kiro failed"
+            }
+        }
+
+        @Test
+        fun `generateCommitMessage - should stop on a second click and ignore the late result`() {
+            // GIVEN
+            val gate = CompletableDeferred<CommitMessageGeneration>()
+            val model = readyModel(dataSource = stagedSource(), generator = { gate.await() })
+            model.setCommitMessage(message = "draft")
+            model.generateCommitMessage()
+            val generatingBefore = model.state.value.commitMessageGenerating
+
+            // WHEN
+            model.generateCommitMessage()
+            gate.complete(CommitMessageGeneration.Generated(message = "late"))
+
+            // THEN
+            assertSoftly {
+                generatingBefore shouldBe true
+                model.state.value.commitMessageGenerating shouldBe false
+                model.state.value.commitMessage shouldBe "draft"
+                model.state.value.errorMessage.shouldBeNull()
+            }
+        }
+
+        @Test
+        fun `commitBlocker - should block the commit while Kiro writes the message`() {
+            // GIVEN
+            val gate = CompletableDeferred<CommitMessageGeneration>()
+            val dataSource = stagedSource()
+            val model = readyModel(dataSource = dataSource, generator = { gate.await() })
+            model.setCommitMessage(message = "draft")
+
+            // WHEN
+            model.generateCommitMessage()
+            model.commit()
+
+            // THEN
+            assertSoftly {
+                commitBlocker(state = model.state.value) shouldBe CommitBlocker.IN_PROGRESS
+                dataSource.commitCalls.shouldBeEmpty()
+            }
+            gate.cancel()
+        }
+
+        @Test
+        fun `setKiroCommitMessageAvailable - should stop a running request when Kiro goes away`() {
+            // GIVEN
+            val gate = CompletableDeferred<CommitMessageGeneration>()
+            val model = readyModel(dataSource = stagedSource(), generator = { gate.await() })
+            model.setCommitMessage(message = "draft")
+            model.generateCommitMessage()
+
+            // WHEN
+            model.setKiroCommitMessageAvailable(available = false)
+            gate.complete(CommitMessageGeneration.Generated(message = "late"))
+
+            // THEN
+            assertSoftly {
+                model.state.value.commitMessageGenerating shouldBe false
+                model.state.value.kiroCommitMessageAvailable shouldBe false
+                model.state.value.commitMessage shouldBe "draft"
+            }
         }
     }
 

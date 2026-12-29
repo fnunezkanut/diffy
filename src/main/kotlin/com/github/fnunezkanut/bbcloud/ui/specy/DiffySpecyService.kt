@@ -407,6 +407,7 @@ internal class DiffySpecyService(private val project: Project) : Disposable {
         LOG.debug("Requesting focus for the Specy prompt: $reason")
         scope.launch(Dispatchers.EDT) {
             if (!isSpecyActiveToolWindow()) {
+                LOG.info("Specy is not the active tool window; the prompt focus request was dropped ($reason)")
                 pendingPromptFocus.clear()
                 return@launch
             }

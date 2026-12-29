@@ -16,7 +16,7 @@ class WorktreePullRequestChangesToolWindowFactoryTest {
     fun `isApplicableAsync - should return true for a pull request work tree base path`() {
         // GIVEN
         val project = mockk<Project> {
-            every { basePath } returns "/home/dev/.worktrees/lambda4k--pr-275"
+            every { basePath } returns "/home/dev/.worktrees/sample-repo--pr-275"
         }
 
         // WHEN
@@ -30,7 +30,7 @@ class WorktreePullRequestChangesToolWindowFactoryTest {
     fun `isApplicableAsync - should return false for a regular project`() {
         // GIVEN
         val project = mockk<Project> {
-            every { basePath } returns "/home/dev/projects/lambda4k"
+            every { basePath } returns "/home/dev/projects/sample-repo"
         }
 
         // WHEN

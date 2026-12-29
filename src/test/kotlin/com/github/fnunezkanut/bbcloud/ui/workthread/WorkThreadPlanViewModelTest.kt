@@ -218,6 +218,38 @@ class WorkThreadPlanViewModelTest {
         }
 
         @Test
+        fun `showClarifyButton - should show for questions with options and hide while running or implementing`() {
+            // GIVEN
+            val withOptions = "$withPlan\n## Open questions\n\n1. A?\n- 1a yes (recommended)\n- 1b no\n2. Free text?\n"
+            val withoutOptions = "$withPlan\n## Open questions\n\n1. A?\n"
+            val viewModel = viewModel()
+            viewModel.showRecord(record = record)
+            val implementingViewModel = viewModel()
+            implementingViewModel.showRecord(record = implementing)
+
+            // WHEN
+            viewModel.onPlanFileContent(content = withOptions)
+            val asked = viewModel.state.value
+            viewModel.onRun(run = WorkThreadPlanRun(status = WorkThreadPlanRunStatus.Running, kind = WorkThreadTurnKind.Clarify))
+            val running = viewModel.state.value
+            viewModel.onRun(run = WorkThreadPlanRun(status = WorkThreadPlanRunStatus.Completed, kind = WorkThreadTurnKind.Clarify))
+            viewModel.onPlanFileContent(content = withoutOptions)
+            val unparsed = viewModel.state.value
+            implementingViewModel.onPlanFileContent(content = withOptions)
+            val implementingState = implementingViewModel.state.value
+
+            // THEN
+            assertSoftly {
+                asked.planQuestions.map { question -> question.number } shouldBe listOf(1)
+                asked.showClarifyButton shouldBe true
+                running.showClarifyButton shouldBe false
+                unparsed.planOpenQuestions shouldBe 1
+                unparsed.showClarifyButton shouldBe false
+                implementingState.showClarifyButton shouldBe false
+            }
+        }
+
+        @Test
         fun `isImplementButtonPrimary - should be true again once the plan is implementing`() {
             // GIVEN
             val viewModel = viewModel()

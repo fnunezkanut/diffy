@@ -64,5 +64,8 @@ data class NewPullRequestUiState(
     val workingTree: WorkingTreeCheck = WorkingTreeCheck.Checking,
     val isSubmitting: Boolean = false,
     val failureMessage: String? = null,
-    val avatarRevision: Int = 0
+    val avatarRevision: Int = 0,
+    val kiroDescriptionAvailable: Boolean = false,
+    val descriptionGenerating: Boolean = false,
+    val descriptionGenerationError: String? = null
 )

@@ -7,10 +7,12 @@
 package com.github.fnunezkanut.bbcloud.ui.pullrequest.create
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.main.MainPanelStatusSupport
 import com.github.fnunezkanut.bbcloud.ui.main.MarkdownDraftEditor
 import com.github.fnunezkanut.bbcloud.ui.main.ReviewerIdentityRow
@@ -41,6 +45,7 @@ import org.jetbrains.jewel.ui.component.CheckboxRow
 import org.jetbrains.jewel.ui.component.CircularProgressIndicator
 import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Icon
+import org.jetbrains.jewel.ui.component.IconButton
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.ListComboBox
 import org.jetbrains.jewel.ui.component.OutlinedButton
@@ -69,10 +74,7 @@ internal fun NewPullRequestScreen(viewModel: NewPullRequestViewModel, repository
                 ExistingPullRequestWarning(state = state, viewModel = viewModel)
                 WorkingTreeWarning(state = state, viewModel = viewModel)
                 TitledCardBox(title = DiffyBundle.message("newPr.description.label")) {
-                    MarkdownDraftEditor(
-                        viewModel = viewModel.descriptionComposer,
-                        editorMaxHeight = DESCRIPTION_EDITOR_MAX_HEIGHT
-                    )
+                    DescriptionEditor(state = state, viewModel = viewModel)
                 }
                 ReviewersCard(state = state, viewModel = viewModel)
                 CheckboxRow(
@@ -85,6 +87,52 @@ internal fun NewPullRequestScreen(viewModel: NewPullRequestViewModel, repository
                     Text(text = message, color = MainPanelStatusSupport.errorForeground())
                 }
                 ButtonRow(state = state, viewModel = viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DescriptionEditor(state: NewPullRequestUiState, viewModel: NewPullRequestViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            MarkdownDraftEditor(
+                viewModel = viewModel.descriptionComposer,
+                editorMaxHeight = DESCRIPTION_EDITOR_MAX_HEIGHT
+            )
+            if (state.kiroDescriptionAvailable) {
+                GenerateDescriptionWithKiroButton(
+                    generating = state.descriptionGenerating,
+                    enabled = state.descriptionGenerating || NewPullRequestDescriptionGenerationRules.isGenerationEnabled(state = state),
+                    disabledReason = NewPullRequestDescriptionGenerationRules.disabledReasonKey(state = state)?.let(DiffyBundle::message),
+                    onClick = viewModel::onGenerateDescriptionClicked,
+                    modifier = Modifier.align(alignment = Alignment.TopEnd).padding(top = 4.dp, end = 4.dp)
+                )
+            }
+        }
+        state.descriptionGenerationError?.let { message ->
+            Text(text = message, color = MainPanelStatusSupport.errorForeground())
+        }
+    }
+}
+
+/**
+ * The icon-only "Generate description with Kiro" button in the description editor's top-right corner. While Kiro
+ * writes, it shows a spinner and a click stops the request.
+ */
+@Composable
+private fun GenerateDescriptionWithKiroButton(generating: Boolean, enabled: Boolean, disabledReason: String?, onClick: () -> Unit, modifier: Modifier) {
+    val label = when {
+        generating -> DiffyBundle.message("newPr.description.kiro.stop")
+        !enabled && disabledReason != null -> disabledReason
+        else -> DiffyBundle.message("newPr.description.kiro.generate")
+    }
+    DiffyTooltip(tooltip = { Text(text = label) }, modifier = modifier) {
+        IconButton(onClick = onClick, enabled = enabled) {
+            if (generating) {
+                CircularProgressIndicator()
+            } else {
+                Icon(key = DiffyPluginIcons.kiro, contentDescription = label)
             }
         }
     }

@@ -14,7 +14,7 @@ class GitLogOutputParserTest {
     private val f = GitViewRecordSeparators.FIELD
     private val r = GitViewRecordSeparators.RECORD
 
-    private fun record(hash: String, parents: String, decorations: String, subject: String, author: String = "Fidel Nuñez Kanut"): String {
+    private fun record(hash: String, parents: String, decorations: String, subject: String, author: String = "José Example"): String {
         return listOf(hash, parents, author, "f@example.com", "1796200000", decorations, subject).joinToString(f.toString()) + r + "\n"
     }
 
@@ -36,7 +36,7 @@ class GitLogOutputParserTest {
         assertSoftly(commits.single()) {
             shortHash shouldBe "33989af"
             parents shouldContainExactly listOf("d14f1ba601", "ca4e82f147")
-            authorName shouldBe "Fidel Nuñez Kanut"
+            authorName shouldBe "José Example"
             authorTime shouldBe Instant.fromEpochSeconds(1796200000)
             decorations shouldContainExactly listOf(
                 GitRefDecoration.LocalBranch(name = "1.19.0", isHead = true),

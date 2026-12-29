@@ -4,6 +4,7 @@ package com.github.fnunezkanut.bbcloud.ui.gitview
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.DiffyBundle
 import com.github.fnunezkanut.bbcloud.git.view.GitCommitAuthor
+import com.github.fnunezkanut.bbcloud.ui.components.DiffyPluginIcons
 import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.RoundedBadge
 import com.github.fnunezkanut.bbcloud.ui.components.actionButtonHoverBackground
@@ -82,18 +84,27 @@ internal fun GitViewCommitPanel(viewModel: GitViewViewModel, onAuthorSettings: (
             settingsEnabled = commitAuthorSettingsAvailable(state = state),
             onAuthorSettings = onAuthorSettings
         )
-        TextArea(
-            state = field,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(weight = 1f)
-                .heightIn(min = COMMIT_MESSAGE_MIN_HEIGHT)
-                .onPreviewKeyEvent { event ->
-                    commitShortcut(event = event, field = field, sync = sync, viewModel = viewModel)
-                },
-            enabled = !state.commitInProgress,
-            placeholder = { Text(text = DiffyBundle.message("gitView.commit.message.placeholder")) }
-        )
+        Box(modifier = Modifier.fillMaxWidth().weight(weight = 1f).heightIn(min = COMMIT_MESSAGE_MIN_HEIGHT)) {
+            TextArea(
+                state = field,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onPreviewKeyEvent { event ->
+                        commitShortcut(event = event, field = field, sync = sync, viewModel = viewModel)
+                    },
+                enabled = !state.commitInProgress && !state.commitMessageGenerating,
+                placeholder = { Text(text = DiffyBundle.message("gitView.commit.message.placeholder")) }
+            )
+            if (state.kiroCommitMessageAvailable) {
+                GenerateWithKiroButton(
+                    generating = state.commitMessageGenerating,
+                    enabled = commitMessageGenerationEnabled(state = state),
+                    nothingStaged = stagedFileCount(state = state) == 0,
+                    onClick = viewModel::generateCommitMessage,
+                    modifier = Modifier.align(alignment = Alignment.TopEnd).padding(top = 4.dp, end = 4.dp)
+                )
+            }
+        }
         BottomRow(viewModel = viewModel, onCommit = onCommit)
     }
 }
@@ -121,6 +132,28 @@ private fun commitShortcut(
         viewModel.commit()
     }
     return isCommitKey
+}
+
+/**
+ * The icon-only "Generate commit message with Kiro" button in the message box's top-right corner. While Kiro writes,
+ * it shows a spinner and a click stops the request.
+ */
+@Composable
+private fun GenerateWithKiroButton(generating: Boolean, enabled: Boolean, nothingStaged: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    val label = when {
+        generating -> DiffyBundle.message("gitView.commit.kiro.stop")
+        !enabled && nothingStaged -> DiffyBundle.message("gitView.commit.kiro.nothingStaged")
+        else -> DiffyBundle.message("gitView.commit.kiro.generate")
+    }
+    DiffyTooltip(tooltip = { Text(text = label) }, modifier = modifier) {
+        IconButton(onClick = onClick, enabled = enabled) {
+            if (generating) {
+                CircularProgressIndicator()
+            } else {
+                Icon(key = DiffyPluginIcons.kiro, contentDescription = label)
+            }
+        }
+    }
 }
 
 @Composable

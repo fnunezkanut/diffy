@@ -173,6 +173,10 @@ data class GitViewUiState(
     val commitMessage: String = "",
     val pushAfterCommit: Boolean = false,
     val commitInProgress: Boolean = false,
+    /** True while kiro-cli is set up and logged in, so the commit panel offers "Generate commit message with Kiro". */
+    val kiroCommitMessageAvailable: Boolean = false,
+    /** True while Kiro writes a commit message; the message box is read-only meanwhile. */
+    val commitMessageGenerating: Boolean = false,
     /** True while the commit author setting is being written to the repository config. */
     val commitAuthorUpdateInProgress: Boolean = false,
     /** The files and message of the highlighted commit; [CommitDetailState.None] while no commit is highlighted. */
@@ -219,7 +223,7 @@ enum class CommitBlocker {
 fun commitBlocker(state: GitViewUiState): CommitBlocker? {
     return when {
         state.commitInProgress || state.stagingInProgress || state.commitAuthorUpdateInProgress ||
-            state.squashInProgress || state.squashUndoInProgress -> CommitBlocker.IN_PROGRESS
+            state.squashInProgress || state.squashUndoInProgress || state.commitMessageGenerating -> CommitBlocker.IN_PROGRESS
         state.statusEntries.any { entry -> entry.isConflicted } -> CommitBlocker.CONFLICTS
         state.operationState == GitOperationState.REBASING -> CommitBlocker.REBASING
         state.statusEntries.none { entry -> entry.stageState != GitStageState.UNSTAGED } -> CommitBlocker.NOTHING_STAGED
@@ -227,6 +231,15 @@ fun commitBlocker(state: GitViewUiState): CommitBlocker? {
         state.commitAuthor?.let { author -> author.name.isBlank() || author.email.isBlank() } == true -> CommitBlocker.NO_AUTHOR
         else -> null
     }
+}
+
+/**
+ * True when "Generate commit message with Kiro" can be clicked: Kiro is available, something is staged and no other
+ * write runs. Also true while a message is being written, so the same button can stop it.
+ */
+fun commitMessageGenerationEnabled(state: GitViewUiState): Boolean {
+    return state.kiroCommitMessageAvailable && stagedFileCount(state = state) > 0 && !state.commitInProgress &&
+        !state.stagingInProgress && !state.commitAuthorUpdateInProgress && !state.squashInProgress && !state.squashUndoInProgress
 }
 
 /** How many pending files are checked (fully or partially staged) and would go into the next commit. */

@@ -1,5 +1,6 @@
 package com.github.fnunezkanut.bbcloud.kiro.acp
 
+import io.kotest.assertions.assertSoftly
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -88,5 +89,22 @@ class KiroPermissionPolicyTest {
         // THEN
         accepted shouldBe KiroPermissionDecision(optionId = "accept", rejectedPaths = emptyList())
         decided.optionId shouldBe "reject"
+    }
+
+    @Test
+    fun `toAcpResult - should select the option or cancel without one`() {
+        // GIVEN
+        val selected = KiroPermissionDecision(optionId = "no", rejectedPaths = emptyList())
+        val cancelled = KiroPermissionDecision(optionId = null, rejectedPaths = emptyList())
+
+        // WHEN
+        val selectedJson = selected.toAcpResult().toString()
+        val cancelledJson = cancelled.toAcpResult().toString()
+
+        // THEN
+        assertSoftly {
+            selectedJson shouldBe """{"outcome":{"outcome":"selected","optionId":"no"}}"""
+            cancelledJson shouldBe """{"outcome":{"outcome":"cancelled"}}"""
+        }
     }
 }

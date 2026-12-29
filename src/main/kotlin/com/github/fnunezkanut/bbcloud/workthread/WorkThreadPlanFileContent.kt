@@ -119,9 +119,99 @@ object WorkThreadPlanFileContent {
      * fenced code blocks do not count, and neither does the prompt section.
      */
     fun openQuestions(content: String): Int {
+        return openQuestionSectionLines(content = content).count { line ->
+            NUMBERED_ITEM.containsMatchIn(line) || NUMBERED_SUBHEADING.containsMatchIn(line)
+        }
+    }
+
+    /**
+     * The questions of the `## Open questions` sections (same rules as [openQuestions]) with their lettered options, for
+     * the Clarify modal. Options are lines like `- 3a text`, `3a) text` or `- a) text` below the question; one marked
+     * `(recommended)` is [PlanQuestionOption.recommended] and loses the marker. Unindented prose after the options is
+     * ignored; indented lines continue the last option. A question without any option is left out, so the user answers
+     * it by typing.
+     */
+    fun openQuestionList(content: String): List<PlanQuestion> {
+        val questions = mutableListOf<PlanQuestion>()
+        var number: Int? = null
+        val text = StringBuilder()
+        val options = mutableListOf<PlanQuestionOption>()
+
+        fun flush() {
+            val current = number
+            if (current != null && options.isNotEmpty()) {
+                questions.add(PlanQuestion(number = current, text = cleanText(text = text.toString()), options = options.toList()))
+            }
+            number = null
+            text.clear()
+            options.clear()
+        }
+        openQuestionSectionLines(content = content).forEach { line ->
+            val start = QUESTION_START.find(line) ?: QUESTION_SUBHEADING.find(line)
+            if (start != null) {
+                flush()
+                number = start.groupValues[1].toInt()
+                text.append(start.groupValues[2])
+                return@forEach
+            }
+            val current = number ?: return@forEach
+            if (line.isBlank()) {
+                return@forEach
+            }
+            val option = optionOf(line = line, number = current)
+            when {
+                option != null -> {
+                    options.add(option)
+                }
+                options.isEmpty() -> {
+                    text.append(' ').append(line.trim())
+                }
+                line.first().isWhitespace() && !BULLET.containsMatchIn(line) -> {
+                    val last = options.removeAt(options.lastIndex)
+                    options.add(continued(option = last, line = line))
+                }
+            }
+        }
+        flush()
+        return questions
+    }
+
+    private fun optionOf(line: String, number: Int): PlanQuestionOption? {
+        val numbered = NUMBERED_OPTION.find(line)
+        val (label, rest) = when {
+            numbered != null -> {
+                if (numbered.groupValues[1].toInt() != number) {
+                    return null
+                }
+                "$number${numbered.groupValues[2].lowercase()}" to numbered.groupValues[3]
+            }
+            else -> {
+                val lettered = LETTERED_OPTION.find(line) ?: return null
+                "$number${lettered.groupValues[1].lowercase()}" to lettered.groupValues[2]
+            }
+        }
+        return PlanQuestionOption(
+            label = label,
+            text = cleanText(text = RECOMMENDED.replace(rest, " ")),
+            recommended = RECOMMENDED.containsMatchIn(rest)
+        )
+    }
+
+    private fun continued(option: PlanQuestionOption, line: String): PlanQuestionOption {
+        val recommended = option.recommended || RECOMMENDED.containsMatchIn(line)
+        val text = cleanText(text = option.text + " " + RECOMMENDED.replace(line, " "))
+        return option.copy(text = text, recommended = recommended)
+    }
+
+    private fun cleanText(text: String): String {
+        return text.replace("**", "").replace(WHITESPACE, " ").trim()
+    }
+
+    /** The lines inside the `## Open questions` sections below the prompt section, without headings or fenced code. */
+    private fun openQuestionSectionLines(content: String): List<String> {
         var inFence = false
         var inSection = false
-        var count = 0
+        val lines = mutableListOf<String>()
         planTaskLines(content = content).forEach { line ->
             val trimmed = line.trimStart()
             if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
@@ -135,11 +225,11 @@ object WorkThreadPlanFileContent {
                 inSection = true
             } else if (TOP_LEVEL_HEADING.containsMatchIn(line)) {
                 inSection = false
-            } else if (inSection && (NUMBERED_ITEM.containsMatchIn(line) || NUMBERED_SUBHEADING.containsMatchIn(line))) {
-                count++
+            } else if (inSection) {
+                lines.add(line)
             }
         }
-        return count
+        return lines
     }
 
     private fun planTaskLines(content: String): List<String> {
@@ -160,6 +250,13 @@ object WorkThreadPlanFileContent {
     private val TOP_LEVEL_HEADING = Regex("""^#{1,2}(\s|$)""")
     private val NUMBERED_ITEM = Regex("""^\s{0,3}\d+[.)]\s+\S""")
     private val NUMBERED_SUBHEADING = Regex("""^#{3,6}\s+\d+""")
+    private val QUESTION_START = Regex("""^\s{0,3}(\d+)[.)]\s+(\S.*)$""")
+    private val QUESTION_SUBHEADING = Regex("""^#{3,6}\s+(\d+)[.):]?\s*(.*)$""")
+    private val NUMBERED_OPTION = Regex("""^\s*(?:[-*+]\s+)?(?:\*\*)?(\d+)([a-zA-Z])(?:\*\*)?[.):]?(?:\*\*)?\s+(\S.*)$""")
+    private val LETTERED_OPTION = Regex("""^\s*(?:[-*+]\s+)?(?:\*\*)?\(?([a-zA-Z])[.)](?:\*\*)?\s+(\S.*)$""")
+    private val RECOMMENDED = Regex("""[*_]{0,2}\(recommended\)[*_]{0,2}""", RegexOption.IGNORE_CASE)
+    private val BULLET = Regex("""^\s*[-*+]\s""")
+    private val WHITESPACE = Regex("""\s+""")
 
     private fun normalize(text: String): String {
         return text.replace("\r\n", "\n").replace('\r', '\n')
