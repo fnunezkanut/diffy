@@ -12,6 +12,9 @@ import com.github.fnunezkanut.bbcloud.git.CommitMessageParser
 import com.github.fnunezkanut.bbcloud.git.DiffyBranchCheckoutService
 import com.github.fnunezkanut.bbcloud.git.LastCommitMessageReader
 import com.github.fnunezkanut.bbcloud.git.ParsedCommitMessage
+import com.github.fnunezkanut.bbcloud.kiro.DiffyKiroCliStatusService
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliLoginStatus
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliMinimumVersion
 import com.github.fnunezkanut.bbcloud.ui.DiffyToolWindowPanel
 import com.github.fnunezkanut.bbcloud.ui.main.ReviewerSearchPopup
 import com.github.fnunezkanut.bbcloud.ui.main.ReviewerSearchRequest
@@ -21,6 +24,7 @@ import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -32,6 +36,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.jewel.bridge.compose
 import java.awt.BorderLayout
@@ -140,7 +147,17 @@ class DiffyNewPullRequestSession(
         descriptionPlaceholder = DiffyBundle.message("newPr.description.placeholder"),
         descriptionSubmitLabel = DiffyBundle.message("newPr.description.submit"),
         descriptionSubmitHint = DiffyBundle.message("newPr.description.submitHint"),
-        descriptionFailureMessage = DiffyBundle.message("newPr.description.failed")
+        descriptionFailureMessage = DiffyBundle.message("newPr.description.failed"),
+        descriptionGenerator = KiroPullRequestDescriptionGenerator(
+            scope = coroutineScope,
+            worktreePath = repositoryBasePath?.let(Path::of)
+        ),
+        descriptionGenerationMessages = NewPullRequestDescriptionGenerationMessages(
+            timedOut = { seconds -> DiffyBundle.message("newPr.description.kiro.timedOut", seconds) },
+            failed = { DiffyBundle.message("newPr.description.kiro.failed") },
+            notLoggedIn = { DiffyBundle.message("newPr.description.kiro.notLoggedIn") },
+            noChanges = { DiffyBundle.message("newPr.description.kiro.noChanges") }
+        )
     )
 
     // The ComposePanel must never be asked to size against unbounded height, or the VerticallyScrollableContainer
@@ -165,6 +182,16 @@ class DiffyNewPullRequestSession(
     init {
         Disposer.register(parentDisposable, sessionDisposable)
         LOG.debug("Created new pull request session")
+        val kiroStatus = DiffyKiroCliStatusService.getInstance()
+        kiroStatus.isConfigured()
+        kiroStatus.refreshLogin()
+        coroutineScope.launch(Dispatchers.EDT) {
+            combine(kiroStatus.status, kiroStatus.login) { status, login ->
+                KiroCliMinimumVersion.isSupported(status = status) && login is KiroCliLoginStatus.LoggedIn
+            }
+                .distinctUntilChanged()
+                .collect { available -> viewModel.setKiroDescriptionAvailable(available = available) }
+        }
         viewModel.start()
     }
 

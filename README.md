@@ -41,7 +41,7 @@ Review Bitbucket Cloud pull requests without leaving your JetBrains IDE and its 
 
 ### Plan -> PR with Kiro CLI (requires kiro-cli)
 * **Specy**: the **Specy: Plan -> Build with Kiro** panel on the right side of the IDE, also opened by the Plan -> PR button in the Pull Requests tab. It is offered in every project once `kiro-cli` is set up, and opens straight on the plan prompt
-* **Plan, clarify and implement**: type what you want and press Enter; kiro-cli writes the plan to `.agents/plans/<yyyymmdd-hhmmss>.plan.md` and asks its clarifying questions in the same turn, while Specy shows its thinking, tool calls and messages. Answer or ask for changes in the prompt as often as you like, then click **Build Plan**:
+* **Plan, clarify and implement**: type what you want and press Enter; kiro-cli writes the plan to `.agents/plans/<yyyymmdd-hhmmss>.plan.md` and asks its clarifying questions in the same turn, while Specy shows its thinking, tool calls and messages. Answer or ask for changes in the prompt as often as you like (**Clarify** opens the questions in a modal where you pick an option or type your own answer, and fills the prompt with them), then click **Build Plan**:
 * **Continue existing sessions**: when Specy opens on an empty plan it lists the Markdown files in `.agents/plans/`, newest first; double-click one to continue it and its kiro-cli session, or move it to the Trash with its trash icon. **New Plan** in the Specy title bar starts over.
 
 ### Git tools

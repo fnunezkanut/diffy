@@ -21,6 +21,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -378,6 +379,26 @@ class GitCliGitViewDataSource(
                     }
                 }
             }
+        }
+    }
+
+    override suspend fun loadStagedChanges(maxDiffBytes: Int): GitViewResult<GitStagedChanges> {
+        return withContext(ioDispatcher) {
+            val names = processRunner.run(workingDir = root, arguments = stagedNameStatusArguments())
+            if (!names.success) {
+                return@withContext failure(command = "diff", output = names)
+            }
+            val diffOutput = processRunner.run(workingDir = root, arguments = stagedDiffArguments())
+            if (!diffOutput.success) {
+                return@withContext failure(command = "diff", output = diffOutput)
+            }
+            val files = names.stdoutText
+            val (diff, truncated) = truncateAtLine(bytes = diffOutput.stdout, maxBytes = maxDiffBytes)
+            LOG.debug(
+                "Visual Git read the staged changes: files=${files.lines().count { line -> line.isNotBlank() }}, " +
+                    "diffBytes=${diffOutput.stdout.size}, truncated=$truncated"
+            )
+            GitViewResult.Success(value = GitStagedChanges(files = files, diff = diff, diffTruncated = truncated))
         }
     }
 
@@ -2090,6 +2111,31 @@ class GitCliGitViewDataSource(
                 listOf(path)
             }
             return base + side + listOf("--") + paths.map { value -> "$LITERAL_PATHSPEC_PREFIX$value" }
+        }
+
+        /** The `git diff --cached --name-status` arguments: one status line per staged file. */
+        internal fun stagedNameStatusArguments(): List<String> {
+            return listOf("diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--name-status")
+        }
+
+        /** The `git diff --cached` arguments of the whole staged change, for a commit message. */
+        internal fun stagedDiffArguments(): List<String> {
+            return listOf("diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--unified=3")
+        }
+
+        /**
+         * Decodes at most [maxBytes] of [bytes] as UTF-8, cut after the last newline that fits so no line or multi-byte
+         * character is split. The second value is true when anything was cut.
+         */
+        internal fun truncateAtLine(bytes: ByteArray, maxBytes: Int): Pair<String, Boolean> {
+            if (bytes.size <= maxBytes) {
+                return Pair(String(bytes, StandardCharsets.UTF_8), false)
+            }
+            var end = maxBytes.coerceAtLeast(0)
+            while (end > 0 && bytes[end - 1] != '\n'.code.toByte()) {
+                end--
+            }
+            return Pair(String(bytes, 0, end, StandardCharsets.UTF_8), true)
         }
 
         /** The `git ls-files -s -z` arguments of one literal [path]: mode, blob id and stage of its index entry. */

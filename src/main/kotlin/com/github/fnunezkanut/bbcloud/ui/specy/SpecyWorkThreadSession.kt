@@ -11,8 +11,11 @@ import com.github.fnunezkanut.bbcloud.kiro.KiroSkillCatalog
 import com.github.fnunezkanut.bbcloud.ui.gitview.DiffyGitViewEditorOpener
 import com.github.fnunezkanut.bbcloud.ui.gitview.GitViewRepositoryLocator
 import com.github.fnunezkanut.bbcloud.ui.workthread.BuildChangesDiffOpener
+import com.github.fnunezkanut.bbcloud.ui.workthread.ClarifyAnswer
 import com.github.fnunezkanut.bbcloud.ui.workthread.PromptSendControl
 import com.github.fnunezkanut.bbcloud.ui.workthread.SkillSlashTokens
+import com.github.fnunezkanut.bbcloud.ui.workthread.SpecyClarifyDialog
+import com.github.fnunezkanut.bbcloud.ui.workthread.SpecyClarifyResult
 import com.github.fnunezkanut.bbcloud.ui.workthread.TurnEndNotice
 import com.github.fnunezkanut.bbcloud.ui.workthread.WorkThreadPlanFileOpener
 import com.github.fnunezkanut.bbcloud.ui.workthread.WorkThreadPlanViewModel
@@ -447,6 +450,38 @@ internal class SpecyWorkThreadSession(
                 runService.start(request = request)
             }
         }
+    }
+
+    /**
+     * Clarify, from the button or the link in kiro-cli's reply ([source]): opens the modal for the plan's open
+     * questions. Fill Prompt hands the answers to [onFilled] and focuses the prompt; "Type answers myself" only focuses
+     * it. Call it on the EDT.
+     */
+    fun clarify(source: String, onFilled: (List<ClarifyAnswer>) -> Unit) {
+        val questions = viewModel.state.value.planQuestions
+        LOG.info("User clicked Clarify ($source) in the Specy panel (questions: ${questions.size})")
+        if (questions.isEmpty()) {
+            return
+        }
+        // Shown after the click event finishes, so the Compose click handler is not held inside the modal's event loop.
+        ApplicationManager.getApplication().invokeLater(
+            {
+                if (project.isDisposed) {
+                    return@invokeLater
+                }
+                when (val result = SpecyClarifyDialog(project = project, questions = questions).showAndGetResult()) {
+                    is SpecyClarifyResult.Filled -> {
+                        onFilled(result.answers)
+                        DiffySpecyService.getInstance(project = project).requestPromptFocus(reason = "clarify answers filled")
+                    }
+                    SpecyClarifyResult.Manual -> {
+                        DiffySpecyService.getInstance(project = project).requestPromptFocus(reason = "clarify answers typed by hand")
+                    }
+                    SpecyClarifyResult.Cancelled -> {}
+                }
+            },
+            ModalityState.nonModal()
+        )
     }
 
     /** Commit Changes, shown once every plan step is checked: opens the Visual Git commit view. */

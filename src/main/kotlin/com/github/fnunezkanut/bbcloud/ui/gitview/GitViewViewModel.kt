@@ -53,6 +53,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -65,6 +66,17 @@ class GitViewCommitMessages(val committed: (Int) -> String, val committedAndPush
         val DEFAULT = GitViewCommitMessages(
             committed = { count -> "committed $count" },
             committedAndPushed = { count, target -> "committed $count and pushed $target" }
+        )
+    }
+}
+
+/** User-facing texts when Kiro could not write a commit message; supplied by [GitViewRepositoryPane] from the bundle. */
+class GitViewCommitMessageGenerationMessages(val timedOut: (Int) -> String, val failed: () -> String, val notLoggedIn: () -> String) {
+    companion object {
+        val DEFAULT = GitViewCommitMessageGenerationMessages(
+            timedOut = { seconds -> "timed out after $seconds s" },
+            failed = { "generation failed" },
+            notLoggedIn = { "not logged in" }
         )
     }
 }
@@ -539,6 +551,11 @@ class GitViewViewModel(
     private val operationState: () -> GitOperationState,
     private val jumpTargetNotLoadedMessage: () -> String,
     private val commitMessages: GitViewCommitMessages = GitViewCommitMessages.DEFAULT,
+    /** Writes a commit message for the staged changes ("Generate commit message with Kiro"); never writes one in tests. */
+    private val commitMessageGenerator: GitViewCommitMessageGenerator = NoGitViewCommitMessageGenerator,
+    private val commitMessageGenerationMessages: GitViewCommitMessageGenerationMessages = GitViewCommitMessageGenerationMessages.DEFAULT,
+    /** The limit for reading the staged changes and writing the message together. */
+    private val commitMessageGenerationTimeout: Duration = DEFAULT_COMMIT_MESSAGE_GENERATION_TIMEOUT,
     private val commitAuthorMessages: GitViewCommitAuthorMessages = GitViewCommitAuthorMessages.DEFAULT,
     private val branchDeletionMessages: GitViewBranchDeletionMessages = GitViewBranchDeletionMessages.DEFAULT,
     private val remoteBranchDeletionMessages: GitViewRemoteBranchDeletionMessages = GitViewRemoteBranchDeletionMessages.DEFAULT,
@@ -668,6 +685,12 @@ class GitViewViewModel(
     private var hunkJob: Job? = null
 
     private val hunkGeneration = AtomicInteger(0)
+
+    /** The running "Generate commit message with Kiro" request; cancelled by a second click or when Kiro goes away. */
+    private var commitMessageJob: Job? = null
+
+    /** Bumped for every commit message request and stop, so the result of a stopped request is dropped. */
+    private val commitMessageGeneration = AtomicInteger(0)
 
     /** Commits never change, so their details are cached by hash. Only touched on the EDT. */
     private val detailCache = object : LinkedHashMap<String, GitCommitDetail>(DETAIL_CACHE_SIZE, 0.75f, true) {
@@ -1702,6 +1725,97 @@ class GitViewViewModel(
 
     fun setCommitMessage(message: String) {
         state.value = state.value.copy(commitMessage = message)
+    }
+
+    /** Shows or hides "Generate commit message with Kiro"; hiding it stops a running request. */
+    fun setKiroCommitMessageAvailable(available: Boolean) {
+        val current = state.value
+        if (current.kiroCommitMessageAvailable == available) {
+            return
+        }
+        LOG.debug("Kiro commit message generation available in the Visual Git: $available")
+        if (!available && current.commitMessageGenerating) {
+            stopCommitMessageGeneration()
+        }
+        state.value = state.value.copy(kiroCommitMessageAvailable = available)
+    }
+
+    /**
+     * Asks Kiro for a commit message for the staged changes and puts it into the message box, replacing its text. A
+     * click while a request runs stops it instead.
+     */
+    fun generateCommitMessage() {
+        val current = state.value
+        if (current.commitMessageGenerating) {
+            cancelCommitMessageGeneration()
+            return
+        }
+        if (!commitMessageGenerationEnabled(state = current)) {
+            LOG.info("Generate commit message with Kiro was requested in the Visual Git while unavailable")
+            return
+        }
+        LOG.info("User clicked Generate commit message with Kiro in the Visual Git: staged=${stagedFileCount(state = current)}")
+        val generation = commitMessageGeneration.incrementAndGet()
+        state.value = current.copy(commitMessageGenerating = true)
+        commitMessageJob = coroutineScope.launch {
+            val outcome = withTimeoutOrNull(commitMessageGenerationTimeout) {
+                when (val changes = dataSource.loadStagedChanges(maxDiffBytes = COMMIT_MESSAGE_MAX_DIFF_BYTES)) {
+                    is GitViewResult.Success -> {
+                        commitMessageGenerator.generate(changes = changes.value)
+                    }
+                    is GitViewResult.Failure -> {
+                        LOG.debug("Reading the staged changes for a commit message failed: ${changes.message}")
+                        CommitMessageGeneration.Failed
+                    }
+                }
+            }
+            runOnEdt { finishCommitMessageGeneration(generation = generation, outcome = outcome) }
+        }
+    }
+
+    /** Stops a running "Generate commit message with Kiro" request; its late result is ignored. */
+    fun cancelCommitMessageGeneration() {
+        LOG.info("User stopped generating the commit message with Kiro in the Visual Git")
+        stopCommitMessageGeneration()
+    }
+
+    private fun stopCommitMessageGeneration() {
+        commitMessageGeneration.incrementAndGet()
+        commitMessageJob?.cancel()
+        commitMessageJob = null
+        state.value = state.value.copy(commitMessageGenerating = false)
+    }
+
+    /** [outcome] null means the request reached [commitMessageGenerationTimeout]. */
+    private fun finishCommitMessageGeneration(generation: Int, outcome: CommitMessageGeneration?) {
+        if (generation != commitMessageGeneration.get()) {
+            LOG.debug("Dropped the result of a stopped commit message request")
+            return
+        }
+        commitMessageJob = null
+        val error = when (outcome) {
+            is CommitMessageGeneration.Generated -> {
+                LOG.info("Kiro wrote a commit message in the Visual Git")
+                errorToKeep = null
+                state.value = state.value.copy(commitMessageGenerating = false, commitMessage = outcome.message, errorMessage = null)
+                return
+            }
+            null -> {
+                val seconds = commitMessageGenerationTimeout.inWholeSeconds.toInt()
+                LOG.warn("Kiro did not write a commit message within $seconds s")
+                commitMessageGenerationMessages.timedOut(seconds)
+            }
+            CommitMessageGeneration.NotLoggedIn -> {
+                LOG.info("Kiro could not write a commit message: kiro-cli is not logged in")
+                commitMessageGenerationMessages.notLoggedIn()
+            }
+            CommitMessageGeneration.Failed -> {
+                LOG.warn("Kiro could not write a commit message in the Visual Git")
+                commitMessageGenerationMessages.failed()
+            }
+        }
+        errorToKeep = error
+        state.value = state.value.copy(commitMessageGenerating = false, errorMessage = error, infoMessage = null)
     }
 
     fun setPushAfterCommit(enabled: Boolean) {
@@ -4606,6 +4720,10 @@ class GitViewViewModel(
         const val REMOTE_ONLY_HASHES_LIMIT = 10_000
         val DEFAULT_DEBOUNCE: Duration = 300.milliseconds
         val DEFAULT_OPEN_FEEDBACK_DURATION: Duration = 5.seconds
+        val DEFAULT_COMMIT_MESSAGE_GENERATION_TIMEOUT: Duration = 20.seconds
+
+        /** The staged diff sent to Kiro is cut to this size; the file list is always complete. */
+        const val COMMIT_MESSAGE_MAX_DIFF_BYTES = 48 * 1024
     }
 }
 

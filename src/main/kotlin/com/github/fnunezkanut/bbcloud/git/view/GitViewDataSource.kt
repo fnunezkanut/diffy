@@ -94,6 +94,12 @@ sealed interface RemoteRenameOutcome {
 /** The successful outcome of [GitViewDataSource.pull]: whether git reported that the branch was already up to date. */
 data class GitPullOutcome(val upToDate: Boolean)
 
+/**
+ * What [GitViewDataSource.loadStagedChanges] read: [files] is the `git diff --cached --name-status` output, [diff] the
+ * unified staged diff, cut to its first part when [diffTruncated] is true.
+ */
+data class GitStagedChanges(val files: String, val diff: String, val diffTruncated: Boolean)
+
 /** Everything the git view reads from and writes to one repository. */
 interface GitViewDataSource {
     /** Lists the commits of [scope]; [order] selects `--date-order` or `--topo-order`. */
@@ -202,6 +208,12 @@ interface GitViewDataSource {
      * into one entry. Empty when that side has no changes.
      */
     suspend fun loadFileDiff(path: String, originalPath: String?, staged: Boolean): GitViewResult<GitFileDiff>
+
+    /**
+     * What the next commit contains: the index compared with HEAD, or with the empty tree before the first commit.
+     * The diff is cut on a line boundary to at most [maxDiffBytes] bytes. Read-only.
+     */
+    suspend fun loadStagedChanges(maxDiffBytes: Int): GitViewResult<GitStagedChanges>
 
     /** The synthetic all-added diff of an untracked file; a directory or a path outside the repository fails. */
     suspend fun loadUntrackedFileDiff(path: String): GitViewResult<GitFileDiff>

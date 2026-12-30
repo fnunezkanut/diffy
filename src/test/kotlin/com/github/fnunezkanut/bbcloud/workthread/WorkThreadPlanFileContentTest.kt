@@ -303,6 +303,96 @@ class WorkThreadPlanFileContentTest {
         }
     }
 
+    @Nested
+    inner class OpenQuestionList {
+        private val prompt = WorkThreadPlanFileContent.initial(prompt = "Fix it")
+
+        @Test
+        fun `openQuestionList - should read questions, options and the recommended marker`() {
+            // GIVEN
+            val content = "$prompt\n## Open questions\n\n" +
+                "3. A file institution has a new id\n   but the same name. What should happen?\n" +
+                "   - 3a Treat it as the stored institution. **(recommended)**\n" +
+                "   - 3b Refuse the whole file.\n" +
+                "4) Join instruments?\n" +
+                "- **4a.** No, match by id only (recommended)\n" +
+                "- 4b) Yes, when exactly one\n     stored instrument matches.\n" +
+                "Recommended because ids are stable.\n\n" +
+                "## Edge cases\n\n1. Gap\n   - 1a fix\n"
+
+            // WHEN
+            val questions = WorkThreadPlanFileContent.openQuestionList(content = content)
+
+            // THEN
+            questions shouldBe listOf(
+                PlanQuestion(
+                    number = 3,
+                    text = "A file institution has a new id but the same name. What should happen?",
+                    options = listOf(
+                        PlanQuestionOption(label = "3a", text = "Treat it as the stored institution.", recommended = true),
+                        PlanQuestionOption(label = "3b", text = "Refuse the whole file.", recommended = false)
+                    )
+                ),
+                PlanQuestion(
+                    number = 4,
+                    text = "Join instruments?",
+                    options = listOf(
+                        PlanQuestionOption(label = "4a", text = "No, match by id only", recommended = true),
+                        PlanQuestionOption(label = "4b", text = "Yes, when exactly one stored instrument matches.", recommended = false)
+                    )
+                )
+            )
+        }
+
+        @Test
+        fun `openQuestionList - should accept bare letters and numbered subheadings`() {
+            // GIVEN
+            val content = "$prompt\n## Open questions\n\n### 2. Pick a color\n\n- a) Red\n- (b) Blue (recommended)\n"
+
+            // WHEN
+            val questions = WorkThreadPlanFileContent.openQuestionList(content = content)
+
+            // THEN
+            questions shouldBe listOf(
+                PlanQuestion(
+                    number = 2,
+                    text = "Pick a color",
+                    options = listOf(
+                        PlanQuestionOption(label = "2a", text = "Red", recommended = false),
+                        PlanQuestionOption(label = "2b", text = "Blue", recommended = true)
+                    )
+                )
+            )
+        }
+
+        @Test
+        fun `openQuestionList - should drop questions without options and options of another number`() {
+            // GIVEN
+            val content = "$prompt\n## Open questions\n\n1. Free text question?\n2. Mixed up?\n- 3a wrong number\n3. Ok?\n- 3a yes\n"
+
+            // WHEN
+            val questions = WorkThreadPlanFileContent.openQuestionList(content = content)
+
+            // THEN
+            questions.map { question -> question.number } shouldBe listOf(3)
+        }
+
+        @Test
+        fun `openQuestionList - should ignore fenced code, the prompt section and other sections`() {
+            // GIVEN
+            val fenced = "$prompt\n## Open questions\n\n```\n1. in code\n- 1a no\n```\n"
+            val inPrompt = WorkThreadPlanFileContent.initial(prompt = "## Open questions\n1. mine\n- 1a yes")
+            val otherSection = "$prompt\n## Edge cases\n\n1. Gap\n- 1a fix\n"
+
+            // THEN
+            assertSoftly {
+                WorkThreadPlanFileContent.openQuestionList(content = fenced) shouldBe emptyList()
+                WorkThreadPlanFileContent.openQuestionList(content = inPrompt) shouldBe emptyList()
+                WorkThreadPlanFileContent.openQuestionList(content = otherSection) shouldBe emptyList()
+            }
+        }
+    }
+
     @Test
     fun `initial - should list attached files after the prompt and not make a plan or steps`() {
         // GIVEN

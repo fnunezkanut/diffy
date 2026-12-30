@@ -31,6 +31,9 @@ import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 @Tag("unit")
@@ -110,7 +113,9 @@ class NewPullRequestViewModelTest {
         uploadDescriptionImage: suspend (Path) -> CommentImageUploadResult = {
             CommentImageUploadResult.Rejected(reason = CommentImageRejection.NoRepository)
         },
-        onEdtDispatcher: (() -> Unit) -> Unit = { it() }
+        onEdtDispatcher: (() -> Unit) -> Unit = { it() },
+        descriptionGenerator: PullRequestDescriptionGenerator = NoPullRequestDescriptionGenerator,
+        descriptionGenerationTimeout: Duration = 120.seconds
     ): NewPullRequestViewModel {
         return NewPullRequestViewModel(
             coroutineScope = scope,
@@ -144,8 +149,28 @@ class NewPullRequestViewModelTest {
             avatarCache = avatarCache(),
             popupAvatarCache = avatarCache(),
             existingCheckDebounceMs = 0,
-            descriptionCallbackContext = Dispatchers.Unconfined
+            descriptionCallbackContext = Dispatchers.Unconfined,
+            descriptionGenerator = descriptionGenerator,
+            descriptionGenerationMessages = NewPullRequestDescriptionGenerationMessages(
+                timedOut = { seconds -> "timed out $seconds" },
+                failed = { "failed" },
+                notLoggedIn = { "not logged in" },
+                noChanges = { "no changes" }
+            ),
+            descriptionGenerationTimeout = descriptionGenerationTimeout
         )
+    }
+
+    private suspend fun readyViewModel(
+        scope: CoroutineScope,
+        generator: PullRequestDescriptionGenerator,
+        timeout: Duration = 120.seconds
+    ): NewPullRequestViewModel {
+        val vm = buildViewModel(scope = scope, descriptionGenerator = generator, descriptionGenerationTimeout = timeout)
+        vm.start()
+        drain(scope)
+        vm.setKiroDescriptionAvailable(true)
+        return vm
     }
 
     @Test
@@ -905,6 +930,214 @@ class NewPullRequestViewModelTest {
             assertSoftly {
                 vm.state.value.selectedSource shouldBe "feature/y"
                 vm.state.value.title shouldBe "Commit of feature/y"
+            }
+        }
+
+    @Test
+    fun `onGenerateDescriptionClicked - replaces the draft with the generated description`(): Unit =
+        runBlocking {
+            // GIVEN
+            val requests = mutableListOf<PullRequestDescriptionRequest>()
+            val vm = readyViewModel(
+                scope = this,
+                generator = { request ->
+                    requests.add(request)
+                    PullRequestDescriptionGeneration.Generated(description = "Generated body")
+                }
+            )
+            vm.descriptionComposer.replaceDraft("old")
+
+            // WHEN
+            vm.onGenerateDescriptionClicked()
+            drain(this)
+
+            // THEN
+            assertSoftly {
+                vm.descriptionComposer.currentDraft() shouldBe "Generated body"
+                vm.state.value.descriptionGenerating shouldBe false
+                vm.state.value.descriptionGenerationError shouldBe null
+                requests.single().sourceBranch shouldBe "feature/y"
+                requests.single().destinationBranch shouldBe "main"
+            }
+        }
+
+    @Test
+    fun `onGenerateDescriptionClicked - a second click stops the request and ignores its late result`(): Unit =
+        runBlocking {
+            // GIVEN
+            val gate = CompletableDeferred<Unit>()
+            val vm = readyViewModel(
+                scope = this,
+                generator = {
+                    gate.await()
+                    PullRequestDescriptionGeneration.Generated(description = "late")
+                }
+            )
+            vm.onGenerateDescriptionClicked()
+            val generatingAfterFirstClick = vm.state.value.descriptionGenerating
+
+            // WHEN
+            vm.onGenerateDescriptionClicked()
+            gate.complete(Unit)
+            drain(this)
+
+            // THEN
+            assertSoftly {
+                generatingAfterFirstClick shouldBe true
+                vm.state.value.descriptionGenerating shouldBe false
+                vm.descriptionComposer.currentDraft() shouldBe ""
+            }
+        }
+
+    @Test
+    fun `onSourceSelected - stops a running description request`(): Unit =
+        runBlocking {
+            // GIVEN
+            val gate = CompletableDeferred<Unit>()
+            val vm = readyViewModel(
+                scope = this,
+                generator = {
+                    gate.await()
+                    PullRequestDescriptionGeneration.Generated(description = "late")
+                }
+            )
+            vm.onGenerateDescriptionClicked()
+
+            // WHEN
+            vm.onSourceSelected(vm.state.value.sourceOptions.indexOf("feature/x"))
+            gate.complete(Unit)
+            drain(this)
+
+            // THEN
+            assertSoftly {
+                vm.state.value.descriptionGenerating shouldBe false
+                vm.descriptionComposer.currentDraft() shouldBe ""
+            }
+        }
+
+    @Test
+    fun `onGenerateDescriptionClicked - shows the timed out message`(): Unit =
+        runBlocking {
+            // GIVEN
+            val vm = readyViewModel(
+                scope = this,
+                generator = {
+                    CompletableDeferred<Unit>().await()
+                    PullRequestDescriptionGeneration.Failed
+                },
+                timeout = 50.milliseconds
+            )
+
+            // WHEN
+            vm.onGenerateDescriptionClicked()
+            drain(this)
+
+            // THEN
+            assertSoftly {
+                vm.state.value.descriptionGenerating shouldBe false
+                vm.state.value.descriptionGenerationError shouldBe "timed out 0"
+            }
+        }
+
+    @Test
+    fun `onGenerateDescriptionClicked - shows a message for each failed outcome`(): Unit =
+        runBlocking {
+            // GIVEN
+            val outcomes = listOf(
+                PullRequestDescriptionGeneration.NotLoggedIn to "not logged in",
+                PullRequestDescriptionGeneration.NoChanges to "no changes",
+                PullRequestDescriptionGeneration.Failed to "failed"
+            )
+            outcomes.forEach { (outcome, message) ->
+                val vm = readyViewModel(scope = this, generator = { outcome })
+
+                // WHEN
+                vm.onGenerateDescriptionClicked()
+                drain(this)
+
+                // THEN
+                vm.state.value.descriptionGenerationError shouldBe message
+            }
+        }
+
+    @Test
+    fun `onGenerateDescriptionClicked - does nothing when Kiro is unavailable or the branches are not loaded`(): Unit =
+        runBlocking {
+            // GIVEN
+            var calls = 0
+            val generator = PullRequestDescriptionGenerator {
+                calls++
+                PullRequestDescriptionGeneration.Failed
+            }
+            val unavailable = buildViewModel(scope = this, descriptionGenerator = generator)
+            unavailable.start()
+            drain(this)
+            val notLoaded = buildViewModel(scope = this, loadBranches = { null }, descriptionGenerator = generator)
+            notLoaded.setKiroDescriptionAvailable(true)
+            notLoaded.start()
+            drain(this)
+
+            // WHEN
+            unavailable.onGenerateDescriptionClicked()
+            notLoaded.onGenerateDescriptionClicked()
+            drain(this)
+
+            // THEN
+            calls shouldBe 0
+        }
+
+    @Test
+    fun `setKiroDescriptionAvailable - false stops a running request`(): Unit =
+        runBlocking {
+            // GIVEN
+            val gate = CompletableDeferred<Unit>()
+            val vm = readyViewModel(
+                scope = this,
+                generator = {
+                    gate.await()
+                    PullRequestDescriptionGeneration.Generated(description = "late")
+                }
+            )
+            vm.onGenerateDescriptionClicked()
+
+            // WHEN
+            vm.setKiroDescriptionAvailable(false)
+            gate.complete(Unit)
+            drain(this)
+
+            // THEN
+            assertSoftly {
+                vm.state.value.kiroDescriptionAvailable shouldBe false
+                vm.state.value.descriptionGenerating shouldBe false
+                vm.descriptionComposer.currentDraft() shouldBe ""
+            }
+        }
+
+    @Test
+    fun `onCreatePullRequestClicked - stops a running description request`(): Unit =
+        runBlocking {
+            // GIVEN
+            val gate = CompletableDeferred<Unit>()
+            val vm = readyViewModel(
+                scope = this,
+                generator = {
+                    gate.await()
+                    PullRequestDescriptionGeneration.Generated(description = "late")
+                }
+            )
+            vm.onTitleChanged("Title")
+            drain(this)
+            vm.onGenerateDescriptionClicked()
+
+            // WHEN
+            vm.onCreatePullRequestClicked()
+            gate.complete(Unit)
+            drain(this)
+
+            // THEN
+            assertSoftly {
+                vm.state.value.descriptionGenerating shouldBe false
+                vm.descriptionComposer.currentDraft() shouldBe ""
             }
         }
 

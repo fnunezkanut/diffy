@@ -308,6 +308,106 @@ class GitCliGitViewDataSourceTest {
     }
 
     @Nested
+    inner class StagedChanges {
+        private fun stagedRunner(calls: MutableList<List<String>>, names: GitProcessOutput, diff: GitProcessOutput): GitViewProcessRunner {
+            return GitViewProcessRunner { _, arguments ->
+                calls += arguments
+                if (arguments.contains("--name-status")) {
+                    names
+                } else {
+                    diff
+                }
+            }
+        }
+
+        @Test
+        fun `loadStagedChanges - should run the name-status and diff commands in order`() {
+            // GIVEN
+            val calls = mutableListOf<List<String>>()
+            val runner = stagedRunner(
+                calls = calls,
+                names = processOutput(exitCode = 0, stderr = "", stdout = "M\ta.txt\n"),
+                diff = processOutput(exitCode = 0, stderr = "", stdout = "diff --git a/a.txt b/a.txt\n")
+            )
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = runner).loadStagedChanges(maxDiffBytes = 1024) }
+
+            // THEN
+            assertSoftly {
+                calls shouldContainExactly listOf(
+                    GitCliGitViewDataSource.stagedNameStatusArguments(),
+                    GitCliGitViewDataSource.stagedDiffArguments()
+                )
+                result shouldBe GitViewResult.Success(
+                    value = GitStagedChanges(files = "M\ta.txt\n", diff = "diff --git a/a.txt b/a.txt\n", diffTruncated = false)
+                )
+            }
+        }
+
+        @Test
+        fun `loadStagedChanges - should fail when the name-status run fails`() {
+            // GIVEN
+            val calls = mutableListOf<List<String>>()
+            val runner = stagedRunner(
+                calls = calls,
+                names = processOutput(exitCode = 128, stderr = "fatal: boom"),
+                diff = processOutput(exitCode = 0, stderr = "")
+            )
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = runner).loadStagedChanges(maxDiffBytes = 1024) }
+
+            // THEN
+            assertSoftly {
+                result shouldBe GitViewResult.Failure(message = "fatal: boom")
+                calls shouldHaveSize 1
+            }
+        }
+
+        @Test
+        fun `loadStagedChanges - should cut a large diff at the last newline`() {
+            // GIVEN
+            val calls = mutableListOf<List<String>>()
+            val runner = stagedRunner(
+                calls = calls,
+                names = processOutput(exitCode = 0, stderr = "", stdout = "M\ta\n"),
+                diff = processOutput(exitCode = 0, stderr = "", stdout = "line1\nline2\nline3\n")
+            )
+
+            // WHEN
+            val result = runBlocking { dataSource(processRunner = runner).loadStagedChanges(maxDiffBytes = 14) }
+
+            // THEN
+            result shouldBe GitViewResult.Success(value = GitStagedChanges(files = "M\ta\n", diff = "line1\nline2\n", diffTruncated = true))
+        }
+
+        @Test
+        fun `truncateAtLine - should return a small diff whole`() {
+            // GIVEN
+            val bytes = "one\ntwo\n".toByteArray()
+
+            // WHEN
+            val result = GitCliGitViewDataSource.truncateAtLine(bytes = bytes, maxBytes = bytes.size)
+
+            // THEN
+            result shouldBe Pair("one\ntwo\n", false)
+        }
+
+        @Test
+        fun `truncateAtLine - should not split a multi-byte character at the cut point`() {
+            // GIVEN
+            val bytes = "ab\n\u00e9\u00e9\n".toByteArray(Charsets.UTF_8)
+
+            // WHEN
+            val result = GitCliGitViewDataSource.truncateAtLine(bytes = bytes, maxBytes = 4)
+
+            // THEN
+            result shouldBe Pair("ab\n", true)
+        }
+    }
+
+    @Nested
     inner class CommitDetail {
         private val hash = "2cbe2bae9131bbf0c84e1c4af621c73ecff230db"
 

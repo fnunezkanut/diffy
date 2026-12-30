@@ -314,7 +314,7 @@ class WorkThreadTurnInstructionsTest {
         }
 
         @Test
-        fun `load - should not mention vera and should prefer rg`() {
+        fun `load - should not mention vera, dejared or context7 and should prefer rg`() {
             // GIVEN
             val kinds = WorkThreadTurnKind.entries
 
@@ -325,6 +325,8 @@ class WorkThreadTurnInstructionsTest {
             assertSoftly {
                 templates.forEach { (_, template) ->
                     template shouldNotContain "vera"
+                    template shouldNotContain "dejared"
+                    template shouldNotContain "context7"
                     template shouldContain "prefer `rg` (ripgrep) over `grep` when it is installed"
                 }
             }

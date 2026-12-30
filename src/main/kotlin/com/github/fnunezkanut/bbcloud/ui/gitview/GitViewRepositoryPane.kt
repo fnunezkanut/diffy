@@ -38,6 +38,9 @@ import com.github.fnunezkanut.bbcloud.git.view.WorktreeLocation
 import com.github.fnunezkanut.bbcloud.git.view.hunkDiscardEdit
 import com.github.fnunezkanut.bbcloud.git.view.isRemoteHead
 import com.github.fnunezkanut.bbcloud.git.view.remoteBranchName
+import com.github.fnunezkanut.bbcloud.kiro.DiffyKiroCliStatusService
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliLoginStatus
+import com.github.fnunezkanut.bbcloud.kiro.KiroCliMinimumVersion
 import com.github.fnunezkanut.bbcloud.project.BranchWorktreeLayout
 import com.github.fnunezkanut.bbcloud.project.LocalRepositoryProjectOpener
 import com.github.fnunezkanut.bbcloud.settings.DiffySettings
@@ -86,6 +89,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -217,6 +221,12 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         commitMessages = GitViewCommitMessages(
             committed = { count -> DiffyBundle.message("gitView.commit.done", count) },
             committedAndPushed = { count, target -> DiffyBundle.message("gitView.commit.doneAndPushed", count, target) }
+        ),
+        commitMessageGenerator = KiroGitViewCommitMessageGenerator(scope = coroutineScope),
+        commitMessageGenerationMessages = GitViewCommitMessageGenerationMessages(
+            timedOut = { seconds -> DiffyBundle.message("gitView.commit.kiro.timedOut", seconds) },
+            failed = { DiffyBundle.message("gitView.commit.kiro.failed") },
+            notLoggedIn = { DiffyBundle.message("gitView.commit.kiro.notLoggedIn") }
         ),
         commitAuthorMessages = GitViewCommitAuthorMessages(
             overridden = { DiffyBundle.message("gitView.commit.author.done.overridden") },
@@ -808,6 +818,16 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
                     tableSplitter.repaint()
                 }
         }
+        val kiroStatus = DiffyKiroCliStatusService.getInstance()
+        kiroStatus.isConfigured()
+        kiroStatus.refreshLogin()
+        coroutineScope.launch(Dispatchers.EDT) {
+            combine(kiroStatus.status, kiroStatus.login) { status, login ->
+                KiroCliMinimumVersion.isSupported(status = status) && login is KiroCliLoginStatus.LoggedIn
+            }
+                .distinctUntilChanged()
+                .collect { available -> viewModel.setKiroCommitMessageAvailable(available = available) }
+        }
         LOG.debug("Created the Visual Git layout")
         viewModel.refresh()
         viewModel.fetchOnOpen()
@@ -876,6 +896,8 @@ internal class GitViewRepositoryPane(private val project: Project, val repositor
         // always raise a git4idea repository event.
         val wasStale = viewModel.state.value.isStale
         viewModel.setTabSelected(selected = true)
+        // A login made in a terminal shows "Generate commit message with Kiro"; the service throttles the check.
+        DiffyKiroCliStatusService.getInstance().refreshLogin()
         if (!wasStale) {
             viewModel.requestRefresh(reason = "tab selected")
         }

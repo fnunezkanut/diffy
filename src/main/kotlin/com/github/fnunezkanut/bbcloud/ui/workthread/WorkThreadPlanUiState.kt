@@ -3,6 +3,7 @@ package com.github.fnunezkanut.bbcloud.ui.workthread
 import com.github.fnunezkanut.bbcloud.kiro.KiroCliLoginStatus
 import com.github.fnunezkanut.bbcloud.kiro.KiroCliModel
 import com.github.fnunezkanut.bbcloud.kiro.KiroCliSessionOptionsState
+import com.github.fnunezkanut.bbcloud.workthread.PlanQuestion
 import com.github.fnunezkanut.bbcloud.workthread.SpecyPlanEntry
 import com.github.fnunezkanut.bbcloud.workthread.WorkThreadPlanFile
 import com.github.fnunezkanut.bbcloud.workthread.WorkThreadPlanRequest
@@ -27,6 +28,8 @@ data class WorkThreadPlanUiState(
     val planStepsRemaining: Int? = null,
     // The numbered questions in the plan's `## Open questions` sections; null before a plan is written.
     val planOpenQuestions: Int? = null,
+    // The open questions with lettered options that parsed, for the Clarify modal; empty before a plan is written.
+    val planQuestions: List<PlanQuestion> = emptyList(),
     // The plan's total checkboxes; null before a plan is written, zero for a plan without tasks.
     val planStepsTotal: Int? = null,
     // Whether the plan file is open in an editor tab of this project.
@@ -139,6 +142,13 @@ data class WorkThreadPlanUiState(
      */
     val isAwaitingClarification: Boolean
         get() = planWritten && !isImplementing && (planOpenQuestions ?: 0) > 0
+
+    /**
+     * The primary Clarify button above Build Plan opens the modal that answers kiro-cli's questions. It needs questions
+     * whose options parsed; otherwise the user answers by typing in the prompt.
+     */
+    val showClarifyButton: Boolean
+        get() = !isRunning && record != null && isAwaitingClarification && planQuestions.isNotEmpty()
 
     /** Build Plan is a primary button, unless kiro-cli waits for answers to its questions. */
     val isImplementButtonPrimary: Boolean

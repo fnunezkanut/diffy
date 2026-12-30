@@ -75,6 +75,7 @@ class WorkThreadPlanViewModel(private val projectRoot: Path) {
             null
         }
         val openQuestions = if (content != null && written) WorkThreadPlanFileContent.openQuestions(content = content) else null
+        val questions = if (content != null && written) WorkThreadPlanFileContent.openQuestionList(content = content) else emptyList()
         if (mutableState.value.planOpenQuestions != openQuestions) {
             LOG.debug("Work thread plan open questions: $openQuestions")
         }
@@ -83,7 +84,8 @@ class WorkThreadPlanViewModel(private val projectRoot: Path) {
                 current.planWritten == written &&
                     current.planStepsTotal == steps?.total &&
                     current.planStepsRemaining == steps?.unchecked &&
-                    current.planOpenQuestions == openQuestions -> {
+                    current.planOpenQuestions == openQuestions &&
+                    current.planQuestions == questions -> {
                     current
                 }
                 // A running Plan or Clarify turn owns planWritten; only its step count follows the file.
@@ -91,7 +93,8 @@ class WorkThreadPlanViewModel(private val projectRoot: Path) {
                     current.copy(
                         planStepsTotal = steps?.total,
                         planStepsRemaining = steps?.unchecked,
-                        planOpenQuestions = openQuestions
+                        planOpenQuestions = openQuestions,
+                        planQuestions = questions
                     )
                 }
                 else -> {
@@ -100,7 +103,8 @@ class WorkThreadPlanViewModel(private val projectRoot: Path) {
                         planWritten = written,
                         planStepsTotal = steps?.total,
                         planStepsRemaining = steps?.unchecked,
-                        planOpenQuestions = openQuestions
+                        planOpenQuestions = openQuestions,
+                        planQuestions = questions
                     )
                 }
             }

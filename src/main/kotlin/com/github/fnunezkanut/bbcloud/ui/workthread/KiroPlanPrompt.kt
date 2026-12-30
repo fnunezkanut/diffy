@@ -69,6 +69,8 @@ import com.github.fnunezkanut.bbcloud.ui.components.DiffyTooltip
 import com.github.fnunezkanut.bbcloud.ui.components.actionButtonHoverBackground
 import com.github.fnunezkanut.bbcloud.ui.components.labelDisabledForeground
 import com.github.fnunezkanut.bbcloud.ui.components.pluginPurple
+import com.github.fnunezkanut.bbcloud.ui.components.rememberBorderedOutlinedButtonStyle
+import com.github.fnunezkanut.bbcloud.ui.components.warningOrange
 import com.github.fnunezkanut.bbcloud.workthread.SpecyPromptAttachmentPolicy
 import com.github.fnunezkanut.bbcloud.workthread.WorkThreadPlanRunStatus
 import com.github.fnunezkanut.bbcloud.workthread.WorkThreadTurnKind
@@ -83,10 +85,10 @@ import kotlinx.coroutines.flow.collectLatest
 import org.jetbrains.jewel.foundation.ExperimentalJewelApi
 import org.jetbrains.jewel.foundation.LocalComponent
 import org.jetbrains.jewel.foundation.theme.JewelTheme
-import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.MenuScope
+import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.PopupMenu
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextArea
@@ -112,8 +114,8 @@ internal enum class PromptSendControl {
  * The work thread's prompt, shown at every step and laid out like the JetBrains Air chat input: a bordered prompt with
  * a send button (Enter sends, Shift+Enter adds a line). The border turns into the IDE's blue focus ring while the
  * prompt has focus, and the placeholder's second line says how to add a new line ("Press ⇧⏎ for a new line", with the
- * shortcut written the way the OS shows it). While kiro-cli works, a full-width primary "Stop kiro-cli"
- * button takes the prompt's place (disabled while the session is being restored or is already stopping). Below it
+ * shortcut written the way the OS shows it). While kiro-cli works, a full-width "Stop kiro-cli" button with an
+ * orange border takes the prompt's place (disabled while the session is being restored or is already stopping). Below it
  * the Kiro icon with the kiro-cli version (the name "kiro-cli" shows on hover) and the choices for the session: the model, the
  * reasoning effort when the model has one, and a brain icon that turns memory reflection on or off when `kiro-cli`
  * offers it. The placeholder says what the prompt sends at the current step: the plan
@@ -553,10 +555,12 @@ internal fun stopKiroCliLabel(status: WorkThreadPlanRunStatus): String {
 @Composable
 private fun StopKiroCliButton(status: WorkThreadPlanRunStatus, onStop: () -> Unit) {
     val enabled = stopKiroCliEnabled(status = status)
-    val contentColor = if (enabled) JewelTheme.defaultButtonStyle.colors.content else labelDisabledForeground()
-    DefaultButton(
+    // Enabled: the theme's normal button text and the Stop icon's own red; disabled: both gray.
+    val contentColor = if (enabled) Color.Unspecified else labelDisabledForeground()
+    OutlinedButton(
         onClick = onStop,
         enabled = enabled,
+        style = rememberBorderedOutlinedButtonStyle(color = warningOrange()),
         modifier = Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space = 6.dp)) {
@@ -564,7 +568,7 @@ private fun StopKiroCliButton(status: WorkThreadPlanRunStatus, onStop: () -> Uni
             Text(
                 text = stopKiroCliLabel(status = status),
                 color = contentColor,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -877,7 +881,7 @@ private suspend fun focusPromptWithRetry(focusRequester: FocusRequester, canTake
             }
         }
     }
-    LOG.debug("The Specy prompt was not focused after $attempt attempt(s): $reason")
+    LOG.info("The Specy prompt was not focused after $attempt attempt(s): $reason")
 }
 
 private const val FOCUS_SETTLE_MILLIS = 20L

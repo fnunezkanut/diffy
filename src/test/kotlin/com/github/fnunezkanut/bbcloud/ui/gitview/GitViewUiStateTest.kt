@@ -868,6 +868,22 @@ class GitViewUiStateTest {
         }
 
         @Test
+        fun `commitBlocker - should report in progress while Kiro writes the message`() {
+            commitBlocker(commitState { copy(commitMessageGenerating = true) }) shouldBe CommitBlocker.IN_PROGRESS
+        }
+
+        @Test
+        fun `commitMessageGenerationEnabled - should need Kiro, a staged file and no running commit`() {
+            assertSoftly {
+                commitMessageGenerationEnabled(commitState { copy(kiroCommitMessageAvailable = true) }) shouldBe true
+                commitMessageGenerationEnabled(commitState { copy(kiroCommitMessageAvailable = true, commitMessageGenerating = true) }) shouldBe true
+                commitMessageGenerationEnabled(commitState()) shouldBe false
+                commitMessageGenerationEnabled(commitState(entries = listOf(testEntry("a"))) { copy(kiroCommitMessageAvailable = true) }) shouldBe false
+                commitMessageGenerationEnabled(commitState { copy(kiroCommitMessageAvailable = true, commitInProgress = true) }) shouldBe false
+            }
+        }
+
+        @Test
         fun `commitAuthorSettingsAvailable - should require a loaded author and no running writes`() {
             assertSoftly {
                 commitAuthorSettingsAvailable(commitState(author = null)) shouldBe false

@@ -118,6 +118,11 @@ internal fun pluginPurple(): Color {
     return JBColor(0xFF8E44AD.toInt(), 0xFFB794F4.toInt()).toComposeColor()
 }
 
+/** The orange of Visual Git's "Discard selected" button and deleted-file icon, for buttons that stop or undo work. */
+internal fun warningOrange(): Color {
+    return JBColor(0xFFBC4C00.toInt(), 0xFFF0883E.toInt()).toComposeColor()
+}
+
 /** The theme-aware selection background of a focused list row, following the established JBColor-to-Compose idiom. */
 internal fun selectionBackground(): Color {
     return Color(JBUI.CurrentTheme.List.Selection.background(true).rgb)

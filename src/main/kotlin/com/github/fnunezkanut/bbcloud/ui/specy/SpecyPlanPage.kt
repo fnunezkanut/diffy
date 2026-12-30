@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.fnunezkanut.bbcloud.kiro.KiroSkillCatalog
 import com.github.fnunezkanut.bbcloud.ui.workthread.BuildChangesBox
+import com.github.fnunezkanut.bbcloud.ui.workthread.ClarifyAnswersFormat
 import com.github.fnunezkanut.bbcloud.ui.workthread.ImplementPlanButton
 import com.github.fnunezkanut.bbcloud.ui.workthread.KiroPlanPrompt
 import com.github.fnunezkanut.bbcloud.ui.workthread.KiroTranscriptView
@@ -36,7 +38,8 @@ import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
 /**
  * The plan page of the Specy panel, laid out like the JetBrains Air chat: the kiro-cli transcript scrolls in the space
  * above the bottom part, which is the prompt, or the Stop kiro-cli button while kiro-cli works. Once a plan is written, the full-width Build Plan button shows
- * above the prompt; once every step is checked, a Commit Changes button takes its place in a git project
+ * above the prompt, with the primary Clarify button ([SpecyClarifyButton]) above it while kiro-cli waits for answers
+ * to questions that parsed; once every step is checked, a Commit Changes button takes its place in a git project
  * ([SpecyCommitChangesButton]) and opens the Visual Git commit view. While the page has no turn, its top lists the plan files to continue ([SpecySessionsHeader]). Once the page shows a plan or a
  * turn, the full-width Start New Plan button sits at the very top ([SpecyStartNewPlanButton]). While kiro-cli is not
  * logged in to Kiro, the login banner ([SpecyKiroLoginBanner]) sits above everything and sending is disabled. After a
@@ -53,6 +56,12 @@ internal fun ColumnScope.SpecyPlanPage(state: WorkThreadPlanUiState, session: Sp
     LaunchedEffect(skillSuggestions) {
         // Reads the skills once so the placeholder can mention `/`; every new `/` reads them again.
         skillSuggestions.refresh(coroutineScope = skillScope)
+    }
+    val onClarify: (String) -> Unit = { source ->
+        session.clarify(source = source) { answers ->
+            val text = ClarifyAnswersFormat.format(answers = answers, earlierText = promptState.text.toString())
+            promptState.setTextAndPlaceCursorAtEnd(text)
+        }
     }
     val transcriptScroll = rememberScrollState()
     // Follows new output while the user is at the bottom; scrolling up stops that until they scroll back down.
@@ -115,7 +124,8 @@ internal fun ColumnScope.SpecyPlanPage(state: WorkThreadPlanUiState, session: Sp
                 canOpenPlan = state.canOpenPlan,
                 onOpenPlan = { session.openPlan() },
                 planOpenInEditor = state.planOpenInEditor,
-                modifier = Modifier.padding(end = 12.dp)
+                modifier = Modifier.padding(end = 12.dp),
+                onClarify = if (state.showClarifyButton) ({ onClarify("reply link") }) else null
             )
         }
     }
@@ -126,6 +136,9 @@ internal fun ColumnScope.SpecyPlanPage(state: WorkThreadPlanUiState, session: Sp
                 onOpenFile = { index -> session.openBuildChange(index = index) },
                 onRevert = { session.revertBuild() }
             )
+        }
+        if (state.showClarifyButton) {
+            SpecyClarifyButton(onClick = { onClarify("button") })
         }
         if (state.showImplementButton) {
             ImplementPlanButton(
